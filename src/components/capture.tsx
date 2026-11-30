@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { CornerDownLeft, Plus } from 'lucide-react'
 import { toast } from 'sonner'
+import { TYPE_ICON } from '@/components/item-types'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { cn } from '@/lib/utils'
 import { dayLabel, parseCapture, parseList, repeatLabel, today, type Parsed } from '@/lib/parse'
@@ -18,6 +19,8 @@ export function Capture({ inputRef, className, announce }: {
 }) {
   const s = useStash()
   const [raw, setRaw] = useState('')
+  /** The kind picked by hand on the chip; null lets the line decide. Cleared once a line is filed. */
+  const [forced, setForced] = useState<ItemType | null>(null)
 
   const parsed = useMemo(() => parseCapture(raw.replace(TICK, ''), s.projects), [raw, s.projects])
 
@@ -28,7 +31,9 @@ export function Capture({ inputRef, className, announce }: {
     s.sel === 'ideas' ? 'idea'
       : s.sel === 'tasks' || s.sel === 'today' || TICK.test(text) || line.due ? 'task'
         : 'idea'
-  const type = typeOf(raw, parsed)
+  const type = forced ?? typeOf(raw, parsed)
+  const TypeIcon = TYPE_ICON[type]
+  const KINDS = Object.keys(TYPE_ICON) as ItemType[]
 
   // what the parser understood, shown before you commit to it
   const understood = [
@@ -47,13 +52,17 @@ export function Capture({ inputRef, className, announce }: {
   const onToday = (s.sel === 'today' || s.sel === 'tasks') && !announce
 
   // a line off the clipboard brought its own checkbox; a typed one is whatever it says it is
-  const make = (line: Parsed, done: boolean | null = null, kind: ItemType = type): Item => itemOf(line, {
-    type: done === null ? kind : 'task',
+  const make = (line: Parsed, done: boolean | null = null, kind: ItemType = type): Item => {
+    const t = done === null ? kind : 'task'
+    return itemOf(line, {
+    type: t,
     pid: pidOf(line),
-    due: line.due ?? (onToday ? today() : null),
+    // only a task takes today's date for standing in Tasks — an idea picked on the chip stays undated
+    due: line.due ?? (onToday && t === 'task' ? today() : null),
     done: !!done,
     doneAt: done ? Date.now() : null,
-  })
+    })
+  }
 
   /* # and @ finish themselves here the same way they do in the search field: the word being typed
      is matched against the tags and projects that exist, so filing something is not a memory test.
@@ -105,9 +114,10 @@ export function Capture({ inputRef, className, announce }: {
     // can mean something else by the time Enter is pressed
     const now = parseCapture(raw.replace(TICK, ''), s.projects)
     if (!now.text) return
-    const it = make(now, null, typeOf(raw, now))
+    const it = make(now, null, forced ?? typeOf(raw, now))
     addItem(it)
     setRaw('')
+    setForced(null)
     if (announce) toast(`Added to ${it.pid ? project(s, it.pid)?.name ?? 'Stash' : it.due ? 'your lists' : 'Inbox'}`)
   }
 
@@ -160,8 +170,20 @@ export function Capture({ inputRef, className, announce }: {
               ))}
             </span>
           ) : null}
-          {/* what it will be, said quietly before it is — so a plain line becoming an idea is no surprise */}
-          {raw.trim() && <span className="text-muted-foreground font-mono text-xs">{type}</span>}
+          {/* what it will be, said before it is — and a click turns it to the next kind when the guess is wrong */}
+          {!locked && (
+            <button
+              type="button"
+              aria-label={`Kind: ${type}. Click to change`}
+              onMouseDown={(e) => e.preventDefault()}   // keep the caret in the field
+              onClick={() => setForced(KINDS[(KINDS.indexOf(type) + 1) % KINDS.length])}
+              className={cn('hover:bg-muted hover:text-foreground flex h-8 items-center gap-1.5 rounded-md px-2 font-mono text-xs transition-colors',
+                forced ? 'text-foreground' : 'text-muted-foreground')}
+            >
+              <TypeIcon className="size-3.5" />
+              {type}
+            </button>
+          )}
           {raw.trim() && (
             <kbd className="text-muted-foreground px-1.5 py-0.5 font-mono text-[10px]">
               <CornerDownLeft className="inline size-3" />

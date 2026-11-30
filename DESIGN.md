@@ -62,8 +62,7 @@ on its top edge and show on hover; ⌘Z, E and Esc work while it has focus.
 
 ## Layout and spacing
 
-- **Rows:** tasks wear their circle, a line with a page behind it wears a page icon, a plain idea wears
-  nothing. The row the keyboard is on is a soft background only — never an accent bar at its edge.
+- **Rows:** tasks wear their circle, ideas their bulb, notes their sticky note. The row the keyboard is on is a soft background only — never an accent bar at its edge.
 - **Tool page shell:** `flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pt-3 pb-8
   *:shrink-0 md:px-8`. The page scrolls inside itself; the document never scrolls.
 - Sections are separated by `gap-6` and, where a band ends, a `border-b pb-7`.

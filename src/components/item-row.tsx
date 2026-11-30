@@ -1,7 +1,7 @@
 import { memo, useState } from 'react'
 import { toast } from 'sonner'
 import {
-  CalendarOff, CalendarPlus, Check, Copy, CornerDownRight, FileText, Flag, Inbox, ListTodo,
+  CalendarOff, CalendarPlus, Check, Copy, CornerDownRight, Flag, Inbox, ListTodo,
   Maximize2, PencilLine, Repeat, RotateCcw, Share2, Trash2,
 } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -162,10 +162,9 @@ function ItemRowBase({ it, selected, marked, reorder, projects, sel, onSelect, o
                 <ListTodo className="size-3.5" />
               </span>
             ) : (
-              /* A line with a page behind it says so; a plain idea is just its words, lined up with
-                 the rest — a marker on every row would be a column of noise. */
+              // every kind wears its own mark, so an idea and a note can be told apart at a glance
               <span className="text-muted-foreground flex size-4 items-center justify-center">
-                {(it.type === 'note' || it.note.trim()) && <FileText className="size-3.5" />}
+                {(() => { const I = TYPE_ICON[it.type]; return <I className="size-3.5" /> })()}
               </span>
             )}
           </span>
