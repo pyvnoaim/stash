@@ -117,7 +117,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .popover { position: absolute; z-index: 5; left: 50px; width: 220px; padding: 4px; display: flex; flex-direction: column; gap: 1px; background: var(--pop); border-radius: 12px; box-shadow: var(--pop-edge); }
 
 /* the list */
-.list { flex: 0 0 320px; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.list { flex: 0 0 320px; min-width: 0; display: flex; flex-direction: column; min-height: 0; padding: 8px 6px 6px; border-radius: 16px; background: color-mix(in oklab, var(--fg) 3%, transparent); box-shadow: var(--edge); }
 .list-head { display: flex; align-items: baseline; justify-content: space-between; padding: 6px 12px 10px; }
 .list-head b { font-size: 14px; font-weight: 500; }
 .list-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; }

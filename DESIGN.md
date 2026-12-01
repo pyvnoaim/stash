@@ -12,10 +12,12 @@ calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/ap
 | Ground | `--bg`, `--glass` | the window. In the Mac app `--glass` is clear and the `.sidebar` material shows through (Stash.swift) |
 | Sheet | `--card` + `--edge` | the open note, Tasks, Settings, Subscriptions: the solid panels, everything else is ground |
 | Float | `--pop` + `--pop-edge` | menus and toasts, the only things with a shadow |
+| Panel | `--fg` at 3% + `--edge` | the note list: set apart from the sidebar, lighter than a sheet |
 | Hairline | `--line` | see-through, so it blends on any surface |
 | Tree lines | `--tree` | solid, never see-through: overlapping strokes showed as knots |
 
-- The sidebar, the top bar and the note list sit on the ground. Only sheets are solid.
+- The sidebar and the top bar sit on the ground. The note list is a panel: a faint fill and a
+  hairline edge, see-through, so it reads apart from the sidebar. Only sheets are solid.
 - One accent (`--acc`, citron): focus, a ticked checkbox, the caret, a selected picture. Nothing else.
 - Hover is a faint fill (`--hover`), selection a slightly stronger one (`--sel`). No side bars, ever.
 
