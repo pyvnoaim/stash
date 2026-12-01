@@ -45,6 +45,12 @@ class Chip extends WidgetType {
   }
 }
 
+/** A list's "- " drawn as a dot, hung in the margin so wrapped lines line up with the text. */
+class Dot extends WidgetType {
+  eq() { return true }
+  toDOM() { const s = document.createElement('span'); s.className = 'cm-dot'; s.textContent = '•'; return s }
+}
+
 class Picture extends WidgetType {
   readonly src: string
   readonly alt: string
@@ -68,8 +74,11 @@ const line = (cls: string) => Decoration.line({ class: cls })
 function decorate(view: EditorView): DecorationSet {
   const out: Range<Decoration>[] = []
   const sel = view.state.selection
-  const active = new Set(sel.ranges.map((r) => view.state.doc.lineAt(r.head).number))
-  const cursorIn = (from: number, to: number) => sel.ranges.some((r) => r.head >= from && r.head <= to)
+  /* without focus there is no line you are on: the idle cursor sits at the start of the text, and
+     that line kept its markers showing while you only read the note */
+  const ranges = view.hasFocus ? sel.ranges : []
+  const active = new Set(ranges.map((r) => view.state.doc.lineAt(r.head).number))
+  const cursorIn = (from: number, to: number) => ranges.some((r) => r.head >= from && r.head <= to)
   for (const { from, to } of view.visibleRanges) {
     for (let pos = from; pos <= to;) {
       const ln = view.state.doc.lineAt(pos)
@@ -79,6 +88,7 @@ function decorate(view: EditorView): DecorationSet {
       const h = text.match(/^(#{1,3}) /)
       const task = text.match(/^(\s*)- \[([ xX])\] /)
       const quote = text.match(/^> /)
+      const li = !task && text.match(/^(\s*)[-*] /)
       /* a picture on a line of its own is always the picture, never its markdown: the cursor on its
          line outlines it, and Backspace or Delete takes it whole (the range is atomic, see below) */
       const pic = text.match(/^!\[([^\]]*)\]\(((?:\/api\/blob\/[0-9a-f]{32})|https:\/\/[^)\s]+)\)\s*$/)
@@ -98,6 +108,11 @@ function decorate(view: EditorView): DecorationSet {
         out.push(Decoration.replace({ widget: new Check(done, at) }).range(at, at + 6))
         if (done && ln.to > at + 6) out.push(mark('cm-done').range(at + 6, ln.to))
         body = task[0].length
+      } else if (li) {
+        const at = ln.from + li[1].length
+        out.push(line('cm-li').range(ln.from))
+        out.push(Decoration.replace({ widget: new Dot() }).range(at, at + 2))
+        body = li[0].length
       } else if (quote) {
         out.push(line('cm-quote').range(ln.from))
         if (!on) out.push(hide.range(ln.from, ln.from + 2))
@@ -137,7 +152,7 @@ function decorate(view: EditorView): DecorationSet {
 const styling = ViewPlugin.fromClass(class {
   decorations: DecorationSet
   constructor(view: EditorView) { this.decorations = decorate(view) }
-  update(u: ViewUpdate) { if (u.docChanged || u.viewportChanged || u.selectionSet) this.decorations = decorate(u.view) }
+  update(u: ViewUpdate) { if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged) this.decorations = decorate(u.view) }
 }, {
   decorations: (v) => v.decorations,
   // the cursor steps over a picture and a delete removes all of it, rather than eating its markdown a letter at a time

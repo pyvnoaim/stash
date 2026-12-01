@@ -869,7 +869,16 @@ export default function App() {
 
   // theme
   useEffect(() => {
-    const apply = () => document.documentElement.dataset.theme = s.ui.theme === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : s.ui.theme
+    /* One cross-fade of the whole window instead of every element easing its own colours on its own
+       clock, which read as lag. Element transitions are held off while the new look is captured. */
+    const apply = () => {
+      const root = document.documentElement
+      const t = s.ui.theme === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : s.ui.theme
+      if (root.dataset.theme === t) return
+      const swap = () => { root.classList.add('theming'); root.dataset.theme = t; requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theming'))) }
+      if (!root.dataset.theme || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) swap()
+      else document.startViewTransition(swap)
+    }
     apply()
     const m = matchMedia('(prefers-color-scheme: dark)')
     m.addEventListener('change', apply)
