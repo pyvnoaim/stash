@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  CalendarDays, ChevronLeft, ChevronRight, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, X, type LucideIcon,
+  AlignLeft, AtSign, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, X, type LucideIcon,
 } from 'lucide-react'
 import { Editor } from './editor.tsx'
 import * as core from '../lib/core.ts'
 import { signIn } from './sync.ts'
+import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, pinClip, readClips, removeClip, thumbUrl, type Clip } from './mac.ts'
 import {
   addFolder, addSub, addTag, purge, toast, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, inFolder, live, move, openTasks,
   remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
@@ -127,6 +128,8 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
   ]
   const toggle = (k: string) => setUi({ fold: { ...s.ui.fold, [k]: !s.ui.fold[k] } })
   const bottom: Node[] = [
+    // what was copied on this Mac: only in the Mac app, where there is a clipboard to watch
+    ...(mac ? [{ key: 'clips', label: 'Clipboard', icon: ClipboardList, on: v.kind === 'clips', go: () => setView({ kind: 'clips' }) }] : []),
     { key: 'subs', label: 'Subscriptions', icon: P.subs, on: v.kind === 'subs', go: () => setView({ kind: 'subs' }) },
     { key: 'trash', label: 'Trash', icon: P.trash, on: v.kind === 'trash', go: () => setView({ kind: 'trash' }) },
     { key: 'settings', label: 'Settings', icon: P.settings, on: v.kind === 'settings', go: () => setView({ kind: 'settings' }) },
@@ -381,6 +384,199 @@ function TasksSheet({ s }: { s: State }) {
               ))}
             </div>
           ))}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/* ---------- the clipboard: newest first, by day, on this Mac only ---------- */
+type ClipKind = 'text' | 'code' | 'link' | 'email' | 'phone' | 'color' | 'image' | 'file'
+/** What a copied text is, read off its shape: a colour, an address, a number, code, or just text. */
+function kindOf(c: Clip): ClipKind {
+  if (c.kind !== 'text') return c.kind
+  const s = c.text.trim()
+  if (/^(#[0-9a-f]{3}|#[0-9a-f]{4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgba?|hsla?|oklch|oklab)\([^)]{3,60}\))$/i.test(s)) return 'color'
+  if (/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(s)) return 'email'
+  // a date or a time is not a phone number, however many digits it has
+  if (/^\+?[\d\s()./-]{7,20}$/.test(s) && (s.match(/\d/g) ?? []).length >= 7 && !/^\d{1,4}[./-]\d{1,2}[./-]\d{1,4}$/.test(s)) return 'phone'
+  const lines = s.split('\n')
+  if (lines.length >= 2 && lines.filter((l) => /[{};]\s*$|^\s{2,}\S|=>|^\s*(const|let|var|function|import|export|def|class|return|if|for)\b|<\/?[a-z][\w-]*[\s>]/.test(l)).length >= Math.min(2, lines.length)) return 'code'
+  return 'text'
+}
+const CLIP_ICON: Record<ClipKind, LucideIcon> = { text: AlignLeft, code: Code, link: Link2, email: AtSign, phone: Phone, color: Palette, image: ImageIcon, file: FileIcon }
+const FILTERS = [['all', 'All'], ['text', 'Text'], ['link', 'Links'], ['image', 'Pictures'], ['file', 'Files']] as const
+const filterOf = (k: ClipKind) => (k === 'link' ? 'link' : k === 'image' ? 'image' : k === 'file' ? 'file' : 'text')
+
+function AppIcon({ bundle, size = 16 }: { bundle?: string | null, size?: number }) {
+  const [src, setSrc] = useState<string | null>(null)
+  useEffect(() => {
+    setSrc(null)
+    if (!bundle) return
+    let live = true
+    void appIcon(bundle).then((x) => { if (live) setSrc(x) })
+    return () => { live = false }
+  }, [bundle])
+  return src ? <img src={src} alt="" width={size} height={size} style={{ flex: 'none' }} /> : null
+}
+
+function ClipsView({ q }: { q: string }) {
+  const [clips, setClips] = useState<Clip[] | null>(null)
+  const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>('all')
+  const [sel, setSel] = useState<string | null>(null)
+  const [arm, setArm] = useState(false) // "Clear all" asks once more, since it cannot be undone
+  const [shown_, setShown_] = useState<Set<string>>(new Set()) // secrets you asked to see, this visit only
+  useEffect(() => {
+    const load = () => void readClips().then(setClips)
+    load()
+    // one change at a time, as the app reports it; anything else reads the whole list again
+    return onClips((ch) => setClips((list) => (list && applyClip(list, ch)) ?? (load(), list)))
+  }, [])
+  useEffect(() => { if (!arm) return; const t = setTimeout(() => setArm(false), 3000); return () => clearTimeout(t) }, [arm])
+  const needle = q.trim().toLowerCase()
+  const reveal = (id: string) => setShown_(new Set([...shown_, id]))
+  const hidden = (c: Clip) => !!c.secret && !shown_.has(c.id)
+  const shown = (clips ?? []).filter((c) => (filter === 'all' || filterOf(kindOf(c)) === filter)
+    && (!needle || c.text.toLowerCase().includes(needle) || (c.title ?? '').toLowerCase().includes(needle) || (c.app ?? '').toLowerCase().includes(needle)))
+  // pinned first, then newest first by day
+  const pinned = shown.filter((c) => c.pinned), rest = shown.filter((c) => !c.pinned)
+  const day = (t: number) => {
+    const d = new Date(t), now = new Date(), y = new Date(); y.setDate(y.getDate() - 1)
+    if (d.toDateString() === now.toDateString()) return 'Today'
+    if (d.toDateString() === y.toDateString()) return 'Yesterday'
+    return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
+  }
+  const groups: { label: string, clips: Clip[] }[] = pinned.length ? [{ label: 'Pinned', clips: pinned }] : []
+  for (const c of rest) { const l = day(c.date); if (groups.at(-1)?.label !== l) groups.push({ label: l, clips: [] }); groups.at(-1)!.clips.push(c) }
+  const order = groups.flatMap((g) => g.clips)
+  const cur = order.find((c) => c.id === sel) ?? order[0]
+  const copy = async (c: Clip) => { if (await copyClip(c.id)) toast(c.kind === 'image' ? 'Picture copied' : 'Copied') }
+  const remove = (c: Clip) => { const i = order.indexOf(c); setSel(order[i + 1]?.id ?? order[i - 1]?.id ?? null); void removeClip(c.id) }
+
+  // the keyboard, while nothing is being typed: ↑↓ move, Enter copies, ⌫ removes, P pins
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement
+      if ((el.closest('input, textarea, select, .cm-editor, button, a, [role="button"]') && !el.closest('.clip-row')) || e.metaKey || e.ctrlKey || e.altKey || !cur) return
+      if (e.repeat && (e.key === 'Backspace' || e.key === 'Delete' || e.key === 'Enter')) return
+      const i = order.indexOf(cur)
+      if (e.key === 'ArrowDown' && order[i + 1]) { e.preventDefault(); setSel(order[i + 1].id) }
+      else if (e.key === 'ArrowUp' && i > 0) { e.preventDefault(); setSel(order[i - 1].id) }
+      else if (e.key === 'Enter') { e.preventDefault(); void copy(cur) }
+      else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); remove(cur) }
+      else if (e.key.toLowerCase() === 'p') { e.preventDefault(); void pinClip(cur.id, !cur.pinned) }
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  })
+  // keep the selected row in view as the keys move it
+  useEffect(() => { document.querySelector('.clip-row.on')?.scrollIntoView({ block: 'nearest' }) }, [cur?.id])
+
+  const time = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  return (
+    <>
+      <section className="list" aria-label="Clipboard">
+        <div className="list-head"><b>Clipboard</b><span className="muted" style={{ fontSize: 13 }}>{shown.length}</span></div>
+        <div className="chips" role="group" aria-label="Show">
+          {FILTERS.map(([k, label]) => <button key={k} type="button" aria-pressed={filter === k} className={'fchip' + (filter === k ? ' on' : '')} onClick={() => setFilter(k)}>{label}</button>)}
+        </div>
+        <div className="list-body scroll">
+          {clips && !shown.length && <p className="muted" style={{ padding: '8px 12px', fontSize: 14 }}>{needle || filter !== 'all' ? 'Nothing copied matches.' : 'Nothing copied yet. Copy something anywhere on this Mac and it shows up here.'}</p>}
+          {groups.map((g) => (
+            <div key={g.label}>
+              <div className="clip-day">{g.label}</div>
+              {g.clips.map((c) => {
+                const k = kindOf(c)
+                const I = CLIP_ICON[k]
+                const host = k === 'link' ? URL.parse(c.text)?.hostname.replace(/^www\./, '') : null
+                const secret = hidden(c)
+                return (
+                  <button key={c.id} type="button" className={'item clip-row' + (c.id === cur?.id ? ' on' : '')} onClick={() => setSel(c.id)} onDoubleClick={() => void copy(c)}>
+                    {secret ? <span className="clip-icon"><Icon d={Lock} size={15} /></span>
+                      : thumbUrl(c) ? <img className="clip-thumb" src={thumbUrl(c)!} alt="" loading="lazy" />
+                      : k === 'color' ? <span className="clip-icon" style={{ background: c.text.trim() }} />
+                      : <span className="clip-icon"><Icon d={I} size={15} /></span>}
+                    <span className="clip-body">
+                      <span className={'clip-line' + (k === 'code' && !secret ? ' mono' : '')}>{secret ? 'Hidden: looks like a code or a key' : k === 'image' ? 'Picture' : k === 'link' ? (c.title || host || c.text) : c.text}</span>
+                      <small className="muted clip-meta">
+                        {c.pinned && <Icon d={Pin} size={11} />}
+                        <AppIcon bundle={c.bundle} size={12} />
+                        <span className="one">{k === 'link' && c.title ? host : c.app}</span>
+                        <span style={{ marginLeft: 'auto', flex: 'none' }}>{time(c.date)}</span>
+                      </small>
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          ))}
+        </div>
+        <div className="keys" style={{ opacity: 1 }}><span><b>↑↓</b> move</span><span><b>⏎</b> copy</span><span><b>P</b> pin</span><span><b>⌫</b> remove</span></div>
+      </section>
+      {cur ? <ClipPreview c={cur} hidden={hidden(cur)} onReveal={() => reveal(cur.id)} onCopy={() => void copy(cur)} onRemove={() => remove(cur)} arm={arm} onClear={() => { if (arm) { void clearClips(); setArm(false) } else setArm(true) }} />
+        : <section className="sheet"><div className="plain"><div><h1>Clipboard</h1><p>What you copy on this Mac shows up here. It stays on this Mac and never syncs.</p></div></div></section>}
+    </>
+  )
+}
+
+function ClipPreview({ c, hidden, onReveal, onCopy, onRemove, arm, onClear }: { c: Clip, hidden: boolean, onReveal: () => void, onCopy: () => void, onRemove: () => void, arm: boolean, onClear: () => void }) {
+  const k = kindOf(c)
+  // a picture comes off disk at full size; a copied image file is asked for, since it lives elsewhere
+  const [full, setFull] = useState<string | null>(null)
+  useEffect(() => {
+    setFull(null)
+    if (c.kind !== 'file' || !c.thumb) return
+    let live = true
+    void clipImage(c.id).then((x) => { if (live) setFull(x) })
+    return () => { live = false }
+  }, [c.id, c.kind, c.thumb])
+  const when = new Date(c.date).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  const words = c.text.trim() ? c.text.trim().split(/\s+/).length : 0
+  return (
+    <section className="sheet" aria-label="Copied item">
+      <div className="clip-bar">
+        <span className="muted clip-meta" style={{ fontSize: 13 }}><AppIcon bundle={c.bundle} size={16} />{c.app ?? 'Copied'} · {when}</span>
+        <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+          <button type="button" className="btn" onClick={onClear} style={arm ? { color: 'var(--red)' } : undefined}>{arm ? 'Clear all but pinned?' : 'Clear all'}</button>
+          <button type="button" className="btn" onClick={() => void pinClip(c.id, !c.pinned)}><Icon d={c.pinned ? PinOff : Pin} size={14} /> {c.pinned ? 'Unpin' : 'Pin'}</button>
+          {k === 'link' && <a className="btn" href={c.text} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, textDecoration: 'none' }}><Icon d={ExternalLink} size={14} /> Open</a>}
+          {k === 'email' && <a className="btn" href={'mailto:' + c.text.trim()} style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>Write</a>}
+          <button type="button" className="btn" aria-label="Remove" title="Remove" onClick={onRemove}><Icon d={Trash2} size={14} /></button>
+          <button type="button" className="btn primary" style={{ height: 32, marginTop: 0 }} onClick={onCopy}>Copy</button>
+        </span>
+      </div>
+      <div className="sheet-scroll scroll">
+        <div className="clip-view">
+          {hidden ? (
+            <div className="clip-secret">
+              <Icon d={Lock} size={20} />
+              <p>This looks like a one-time code or a key, so it is hidden. It is kept on this Mac only.</p>
+              <button type="button" className="btn" onClick={onReveal}>Show</button>
+            </div>
+          ) : k === 'image' || (k === 'file' && c.thumb) ? <img className="clip-full" src={k === 'image' ? imageUrl(c) ?? thumbUrl(c) ?? '' : full ?? thumbUrl(c) ?? ''} alt={c.text || 'Copied picture'} />
+            : k === 'color' ? (
+              <div style={{ display: 'flex', gap: 20, alignItems: 'center' }}>
+                <span className="swatch" style={{ background: c.text.trim() }} />
+                <span style={{ font: '500 22px/1.3 ui-monospace, SF Mono, Menlo, monospace' }}>{c.text.trim()}</span>
+              </div>
+            ) : k === 'link' ? (
+              <div>
+                <h2 className="clip-title">{c.title ?? URL.parse(c.text)?.hostname ?? c.text}</h2>
+                <a className="lnk" href={c.text} target="_blank" rel="noreferrer" style={{ wordBreak: 'break-all', fontSize: 14 }}>{c.text}</a>
+              </div>
+            ) : k === 'file' ? (
+              <div><h2 className="clip-title">{c.text}</h2><p className="muted" style={{ wordBreak: 'break-all', fontSize: 13 }}>{c.path}</p></div>
+            ) : (
+              <pre className={'clip-pre' + (k === 'code' ? ' mono' : '')}>{c.text}</pre>
+            )}
+          {!hidden && (k === 'text' || k === 'code') && (
+            <p className="muted" style={{ fontSize: 12, marginTop: 16, display: 'flex', flexWrap: 'wrap', gap: '4px 10px' }}>
+              <span>{c.text.length.toLocaleString()} characters · {words.toLocaleString()} words</span>
+              {c.rich && <span>Formatting kept: copies back formatted</span>}
+              {c.cut && <span>Very long: only the first 50,000 characters were kept</span>}
+              {c.source && <a className="lnk" href={c.source} target="_blank" rel="noreferrer" style={{ color: 'var(--muted)' }}>From {URL.parse(c.source)?.hostname.replace(/^www\./, '') ?? 'a page'}</a>}
+            </p>
+          )}
         </div>
       </div>
     </section>
@@ -655,6 +851,8 @@ export default function App() {
   }, [cur])
 
   const onSearchKey = (e: React.KeyboardEvent) => {
+    // on Clipboard the field only filters: Enter does not make a note, the arrows are the list's
+    if (s.view.kind === 'clips') { if (e.key === 'Escape') setQuery(''); return }
     const i = list.findIndex((n) => n.id === cur?.id)
     if (e.key === 'Enter') {
       e.preventDefault()
@@ -682,7 +880,7 @@ export default function App() {
           <Icon d={P.search} />
           <input ref={search} type="text" aria-label="Search or create a note" placeholder="Search or create" value={s.q}
             onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} />
-          <span className="hint">{q ? `${list.length} ${list.length === 1 ? 'note' : 'notes'}` : !focus && <kbd className="cap">⌘F</kbd>}</span>
+          <span className="hint">{q ? (v.kind === 'clips' ? '' : `${list.length} ${list.length === 1 ? 'note' : 'notes'}`) : !focus && <kbd className="cap">⌘F</kbd>}</span>
         </label>
         {s.sync === 'offline' && <span className="muted" style={{ flex: 'none', fontSize: 12, padding: '0 6px' }} title="Changes are kept on this device and go up when the server answers again">Offline</span>}
       </header>
@@ -724,6 +922,7 @@ export default function App() {
           )}
           {v.kind === 'tasks' && <TasksSheet s={s} />}
           {(v.kind === 'trash' || v.kind === 'subs' || v.kind === 'settings') && <OtherSheet s={s} />}
+          {v.kind === 'clips' && <ClipsView q={s.q} />}
         </div>
       </div>
 

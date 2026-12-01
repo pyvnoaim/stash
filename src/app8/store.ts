@@ -11,7 +11,7 @@ export { tagsOf, titleOf }
 
 export type View = { kind: 'notes', folder: string | null, tag: string | null }
   | { kind: 'tasks', scope: 'today' | 'week' | null }
-  | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' }
+  | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' } | { kind: 'clips' }
 
 export interface Ui {
   theme: 'system' | 'light' | 'dark'
@@ -157,6 +157,8 @@ export const setView = (view: View) => {
   set({ view, q: '', sel: view.kind === 'notes' ? (visibleNotes(s)[0]?.id ?? null) : state.sel })
 }
 export const setQuery = (q: string) => {
+  // the clipboard filters by the same field, and stays the clipboard while it does
+  if (state.view.kind === 'clips') { set({ q }); return }
   const list = visibleNotes({ ...state, q, view: state.view.kind === 'notes' ? state.view : { kind: 'notes', folder: null, tag: null } })
   set({ q, view: state.view.kind === 'notes' ? state.view : { kind: 'notes', folder: null, tag: null }, sel: list[0]?.id ?? state.sel })
 }

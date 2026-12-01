@@ -18,12 +18,16 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   var window: NSWindow!
   var web: WKWebView!
   var side: DragStrip!
+  var clipboard: Clipboard!
 
   func applicationDidFinishLaunching(_ note: Notification) {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .default()   // persistent: localStorage and the session cookie survive a quit
     // its presence is also how the page knows it is in the app
     config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "stash")
+    // the clipboard's pictures, loaded by the page straight from disk (Clipboard.Files)
+    clipboard = Clipboard()
+    config.setURLSchemeHandler(Clipboard.Files(dir: clipboard.dir), forURLScheme: "stash-clip")
     web = WKWebView(frame: .zero, configuration: config)
     web.navigationDelegate = self
     web.uiDelegate = self
@@ -93,6 +97,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     center.removeAllPendingNotificationRequests()
     center.removeAllDeliveredNotifications()
     web.load(URLRequest(url: home))
+    clipboard.changed = { [weak self] change in self?.send("stash:clips", change) }
     Task { await update() }
     Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in Task { @MainActor in await self.update() } }
   }
@@ -340,6 +345,25 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     case "relaunch":
       relaunch()
       return (true, nil)
+    case "clips":
+      // as JSON text: the page parses it, and a Codable round-trip keeps the shapes exact
+      let json = (try? JSONEncoder().encode(clipboard.clips)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+      return (json, nil)
+    case "copyClip":
+      return (clipboard.copy(body["id"] as? String ?? ""), nil)
+    case "removeClip":
+      clipboard.remove(body["id"] as? String ?? "")
+      return (true, nil)
+    case "clearClips":
+      clipboard.clear()
+      return (true, nil)
+    case "pinClip":
+      clipboard.pin(body["id"] as? String ?? "", body["on"] as? Bool ?? false)
+      return (true, nil)
+    case "clipImage":
+      return (await clipboard.fullImage(body["id"] as? String ?? ""), nil)
+    case "appIcon":
+      return (Clipboard.icon(body["bundle"] as? String ?? ""), nil)
     default:
       return (nil, "unknown op")
     }
@@ -417,4 +441,428 @@ MainActor.assumeIsolated {
   NSApplication.shared.delegate = delegate
   NSApplication.shared.setActivationPolicy(.regular)
   NSApplication.shared.run()
+}
+
+// MARK: clipboard
+
+/// One thing that was copied, as the page lists it. Kept on this Mac only: it never syncs.
+/// Pictures, previews and rich text live in files beside the index, never inside it.
+struct Clip: Codable {
+  let id: String
+  let kind: String          // text | link | image | file
+  var text: String          // the text, the link, or the file's name; empty for a picture
+  let app: String?          // what was in front when it was copied
+  let bundle: String?       // that app's bundle id, for its icon
+  let date: Double          // ms since 1970, the way the page counts
+  var image: String? = nil  // the full picture, `<sha256>.png`
+  var thumb: String? = nil  // a small preview, `<name>.jpg`, served as stash-clip://thumb/<name>
+  var path: String? = nil   // a copied file's path
+  var pinned: Bool? = nil   // pinned ones stay on top and are never pushed out
+  var title: String? = nil  // a link's page title, fetched once
+  var source: String? = nil // the page a text was copied from, when the browser says
+  var rich: [String]? = nil // "html", "rtf": the formatted copy kept beside the text, `<id>.html` / `<id>.rtf`
+  var secret: Bool? = nil   // looks like a one-time code or a key: the page hides it until asked
+  var cut: Bool? = nil      // the text was longer than kept, and was cut
+}
+
+/**
+ * The clipboard, watched: macOS has no change notification, so `changeCount` is polled, as every
+ * clipboard app does (0.7s, with slack so the system can batch it, and not at all while the screen
+ * is locked or asleep). Newest first, 300 kept plus whatever is pinned; the same text copied again
+ * moves to the top. Nothing is kept from what a password manager marks as concealed, or while a
+ * password manager is in front; what looks like a code or a key is kept but flagged secret.
+ *
+ * On disk, in Application Support/Stash/clips: `index.json` (the list, small: no picture data),
+ * and one file per picture, preview and rich copy. The page is told each change as it happens
+ * (`stash:clips` with the change), and loads pictures straight from disk through stash-clip://.
+ */
+@MainActor
+final class Clipboard {
+  static let keep = 300
+  static let maxText = 50_000, maxRich = 2_000_000, maxImage = 30_000_000
+  /// Password managers and the like: nothing is recorded while one of them is in front.
+  static let shy: Set<String> = [
+    "com.1password.1password", "com.agilebits.onepassword7", "com.agilebits.onepassword-osx", "com.bitwarden.desktop",
+    "com.apple.keychainaccess", "com.apple.Passwords", "com.lastpass.LastPass", "com.dashlane.Dashlane",
+    "org.keepassxc.keepassxc", "com.callpod.keepermac", "in.sinew.Enpass-Desktop", "com.nordpass.macos.NordPass",
+  ]
+  private(set) var clips: [Clip] = []
+  private var seen = NSPasteboard.general.changeCount
+  private var paused = false
+  let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "Stash/clips")
+  private var index: URL { dir.appending(path: "index.json") }
+  /// Told each change, as JSON the page applies: {"added": clip} {"updated": clip} {"removed": id} or {} for "reload".
+  var changed: (String) -> Void = { _ in }
+
+  init() {
+    let fm = FileManager.default
+    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    if fm.fileExists(atPath: index.path) {
+      if let list = try? JSONDecoder().decode([Clip].self, from: Data(contentsOf: index)) { clips = list }
+      else {
+        // unreadable (cut short, or from a newer build): set aside whole, never written over
+        try? fm.removeItem(at: dir.appending(path: "index.json.bad"))
+        try? fm.moveItem(at: index, to: dir.appending(path: "index.json.bad"))
+      }
+    } else { clips = migrate() }
+    let timer = Timer(timeInterval: 0.7, repeats: true) { _ in Task { @MainActor in self.look() } }
+    timer.tolerance = 0.3
+    RunLoop.main.add(timer, forMode: .common)
+    // asleep or locked: nobody is copying, so nothing is asked
+    let ws = NSWorkspace.shared.notificationCenter, dn = DistributedNotificationCenter.default()
+    for (center, off, on) in [(ws, NSWorkspace.screensDidSleepNotification.rawValue, NSWorkspace.screensDidWakeNotification.rawValue),
+                              (dn, "com.apple.screenIsLocked", "com.apple.screenIsUnlocked")] as [(NotificationCenter, String, String)] {
+      center.addObserver(forName: .init(off), object: nil, queue: .main) { _ in MainActor.assumeIsolated { self.paused = true } }
+      center.addObserver(forName: .init(on), object: nil, queue: .main) { _ in MainActor.assumeIsolated { self.paused = false } }
+    }
+  }
+
+  /// The first version kept everything in one clips.json, previews inside it as base64: split it out once.
+  private func migrate() -> [Clip] {
+    struct Old: Codable { let id: String; let kind: String; let text: String; let thumb: String?; let app: String?; let date: Double
+      var image: String?; var path: String?; var bundle: String?; var pinned: Bool?; var title: String? }
+    let old = dir.appending(path: "clips.json")
+    guard let data = try? Data(contentsOf: old), let list = try? JSONDecoder().decode([Old].self, from: data) else { return [] }
+    let out = list.map { o -> Clip in
+      var c = Clip(id: o.id, kind: o.kind, text: o.text, app: o.app, bundle: o.bundle, date: o.date, image: o.image, path: o.path, pinned: o.pinned, title: o.title)
+      if let t = o.thumb, let comma = t.firstIndex(of: ","), let jpg = Data(base64Encoded: String(t[t.index(after: comma)...])) {
+        try? jpg.write(to: dir.appending(path: o.id + ".jpg")); c.thumb = o.id + ".jpg"
+      }
+      return c
+    }
+    clips = out
+    // the old file goes only once the new index is safely written
+    if save() { try? FileManager.default.removeItem(at: old) }
+    return out
+  }
+
+  @discardableResult private func save() -> Bool { (try? JSONEncoder().encode(clips).write(to: index, options: .atomic)) != nil }
+  private func json(_ c: Clip) -> String { (try? JSONEncoder().encode(c)).map { String(decoding: $0, as: UTF8.self) } ?? "null" }
+  private func tell(_ key: String, _ value: String) { changed("{\"\(key)\":\(value)}") }
+
+  private func look() {
+    let pb = NSPasteboard.general
+    guard !paused, pb.changeCount != seen else { return }
+    seen = pb.changeCount
+    let types = pb.types ?? []
+    // password managers and one-time codes say so: nspasteboard.org's markers
+    if types.contains(where: { ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType", "org.nspasteboard.AutoGeneratedType"].contains($0.rawValue) }) { return }
+    let front = NSWorkspace.shared.frontmostApplication
+    if let b = front?.bundleIdentifier, Self.shy.contains(b) { return }
+    let app = front?.localizedName, bundle = front?.bundleIdentifier
+    let now = Date().timeIntervalSince1970 * 1000
+    let id = UUID().uuidString
+
+    if let url = (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first {
+      add(Clip(id: id, kind: "file", text: url.lastPathComponent, app: app, bundle: bundle, date: now, path: url.path))
+      // only a picture under 50 MB gets a preview, made off the main thread: a video, a folder or a
+      // file on a slow share is never read
+      if Self.isPicture(url) {
+        let dest = dir.appending(path: id + ".jpg")
+        Task {
+          let ok = await Task.detached { Self.previewFile(url, to: dest, max: 480) }.value
+          guard ok, let i = clips.firstIndex(where: { $0.id == id }) else { return }
+          clips[i].thumb = id + ".jpg"; save(); tell("updated", json(clips[i]))
+        }
+      }
+    } else if types.contains(where: { [.png, .tiff].contains($0) }), !types.contains(.string) || types.contains(.png),
+              let raw = pb.data(forType: .png) ?? pb.data(forType: .tiff), raw.count <= Self.maxImage,
+              let rep = NSBitmapImageRep(data: raw), let png = rep.representation(using: .png, properties: [:]) {
+      let name = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined() + ".png"
+      let dest = dir.appending(path: name)
+      if !FileManager.default.fileExists(atPath: dest.path) { try? png.write(to: dest) }
+      // the same picture again: to the top, one row
+      let was = clips.first(where: { $0.image == name })
+      if let w = was { drop(w.id, keepFiles: true) }
+      var c = Clip(id: id, kind: "image", text: "", app: app, bundle: bundle, date: now, image: name, pinned: was?.pinned)
+      if let img = NSImage(data: png) { c.thumb = writeThumb(img, String(name.dropLast(4))) }
+      add(c)
+    } else if var s = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+      var cut: Bool? = nil
+      if s.count > Self.maxText { s = String(s.prefix(Self.maxText)); cut = true }
+      let link = !s.contains(where: \.isWhitespace) && (s.hasPrefix("http://") || s.hasPrefix("https://"))
+      let was = clips.first { $0.text == s && $0.kind != "file" }
+      if let w = was { drop(w.id, keepFiles: false) }
+      var c = Clip(id: id, kind: link ? "link" : "text", text: s, app: app, bundle: bundle, date: now, pinned: was?.pinned, title: was?.title)
+      c.cut = cut
+      c.secret = Self.secret(s) ? true : nil
+      // the page it came from, where the browser says (Chromium-family browsers do)
+      c.source = pb.string(forType: .init("org.chromium.source-url")).flatMap { $0.hasPrefix("http") ? $0 : nil }
+      // the formatted copy, kept beside the text so copying it back pastes formatted
+      var rich: [String] = []
+      if let h = pb.string(forType: .html), h.utf8.count <= Self.maxRich { try? h.write(to: dir.appending(path: id + ".html"), atomically: true, encoding: .utf8); rich.append("html") }
+      if let r = pb.data(forType: .rtf), r.count <= Self.maxRich { try? r.write(to: dir.appending(path: id + ".rtf")); rich.append("rtf") }
+      c.rich = rich.isEmpty ? nil : rich
+      add(c)
+      if link && c.title == nil && c.secret == nil { title(for: c.id, s) }
+    }
+  }
+
+  /// A local picture file, not too big to read: decided from its type and size, never by opening it.
+  nonisolated static func isPicture(_ url: URL) -> Bool {
+    guard let v = try? url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey, .isUbiquitousItemKey, .volumeIsLocalKey]),
+          v.contentType?.conforms(to: .image) == true, (v.fileSize ?? .max) < 50_000_000, v.volumeIsLocal != false else { return false }
+    return true
+  }
+  /// A JPEG preview of an image file, at most `max` points, by ImageIO (which reads only what it needs).
+  nonisolated static func previewFile(_ url: URL, to dest: URL, max: Int) -> Bool {
+    guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+          let img = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: max, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary),
+          let out = CGImageDestinationCreateWithURL(dest as CFURL, "public.jpeg" as CFString, 1, nil) else { return false }
+    CGImageDestinationAddImage(out, img, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+    return CGImageDestinationFinalize(out)
+  }
+
+  /// Looks like something not to show on screen: a one-time code, an API key or token, a private key.
+  static func secret(_ s: String) -> Bool {
+    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    if t.range(of: "^\\d{6,8}$", options: .regularExpression) != nil { return true }
+    if t.contains("PRIVATE KEY-----") { return true }
+    let prefixes = ["sk-", "sk_live_", "sk_test_", "rk_live_", "ghp_", "gho_", "ghs_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "xoxa-", "AKIA", "AIza", "stk_", "npm_", "pypi-", "eyJ"]
+    if !t.contains(where: \.isWhitespace) && t.count >= 20 && prefixes.contains(where: { t.hasPrefix($0) }) { return true }
+    // one long run of letters and digits mixed, no spaces: a key or token by its look
+    if !t.contains(where: \.isWhitespace), t.count >= 32, t.count <= 512, !t.hasPrefix("http"),
+       t.range(of: "^[A-Za-z0-9_\\-+/=.]+$", options: .regularExpression) != nil,
+       t.contains(where: \.isNumber), t.contains(where: \.isLetter) { return true }
+    return false
+  }
+
+  private func add(_ c: Clip) {
+    clips.insert(c, at: 0)
+    // the newest 300 unpinned, and every pinned one whatever its age
+    var unpinned = 0
+    var gone: [Clip] = []
+    clips = clips.filter { x in
+      if x.pinned == true { return true }
+      unpinned += 1
+      if unpinned <= Self.keep { return true }
+      gone.append(x); return false
+    }
+    for g in gone { deleteFiles(g) }
+    save()
+    tell("added", json(c))
+    for g in gone { tell("removed", "\"\(g.id)\"") }
+  }
+
+  /// A picture, shrunk to fit 240 points, written as `<name>.jpg` for the list and the preview.
+  private func writeThumb(_ img: NSImage, _ name: String) -> String? {
+    let s = img.size
+    guard s.width > 0, s.height > 0 else { return nil }
+    let k = min(1, 480 / max(s.width, s.height))
+    let out = NSImage(size: NSSize(width: s.width * k, height: s.height * k))
+    out.lockFocus(); img.draw(in: NSRect(origin: .zero, size: out.size)); out.unlockFocus()
+    guard let tiff = out.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+          let jpg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else { return nil }
+    let file = name + ".jpg"
+    try? jpg.write(to: dir.appending(path: file))
+    return file
+  }
+
+  /// A file this index no longer mentions goes; one another clip still points at stays.
+  private func deleteFiles(_ c: Clip) {
+    let others = clips.filter { $0.id != c.id }
+    if let i = c.image, !others.contains(where: { $0.image == i }) { try? FileManager.default.removeItem(at: dir.appending(path: i)) }
+    if let th = c.thumb, !others.contains(where: { $0.thumb == th }) { try? FileManager.default.removeItem(at: dir.appending(path: th)) }
+    for r in c.rich ?? [] { try? FileManager.default.removeItem(at: dir.appending(path: c.id + "." + r)) }
+  }
+
+  /// Out of the list (and its files, unless the new copy of it reuses them).
+  private func drop(_ id: String, keepFiles: Bool) {
+    guard let c = clips.first(where: { $0.id == id }) else { return }
+    clips.removeAll { $0.id == id }
+    if !keepFiles { deleteFiles(c) } else { for r in c.rich ?? [] { try? FileManager.default.removeItem(at: dir.appending(path: c.id + "." + r)) } }
+    tell("removed", "\"\(id)\"")
+  }
+
+  /// A link's page title: one GET, at most 512 KB read, five seconds, then never again for that clip.
+  /// Only for an ordinary public page: never a host on this Mac or its network (by name, and by
+  /// every address it resolves to), never a link that looks like it does something when opened
+  /// (a sign-in, confirm or unsubscribe link would be used up by the fetch), no redirects followed,
+  /// no cookies sent.
+  private func title(for id: String, _ link: String) {
+    guard let url = URL(string: link), ["http", "https"].contains(url.scheme ?? ""),
+          let host = url.host(percentEncoded: false)?.lowercased(), Self.publicName(host), !Self.acts(url) else { return }
+    var req = URLRequest(url: url, timeoutInterval: 5)
+    req.setValue("bytes=0-524287", forHTTPHeaderField: "Range")
+    Task {
+      guard await Self.resolvesPublic(host) else { return }
+      let watch = Connected()
+      guard let (data, res) = try? await Self.session.data(for: req, delegate: watch), (res as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
+            // a name that answered with a public address for the check and a private one for the request (DNS rebinding) gets nothing kept
+            let peer = watch.address, Self.publicAddress(peer) else { return }
+      let html = String(decoding: data.prefix(524_288), as: UTF8.self)
+      guard let r = html.range(of: "<title[^>]*>([^<]{1,300})</title>", options: [.regularExpression, .caseInsensitive]) else { return }
+      let raw = String(html[r]).replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+      let decoded = Self.entities(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !decoded.isEmpty, let i = clips.firstIndex(where: { $0.id == id }) else { return }
+      clips[i].title = decoded
+      save(); tell("updated", json(clips[i]))
+    }
+  }
+
+  /// HTML entities in a title: named ones, &#NNN; and &#xHH;, with &amp; last so "&amp;lt;" stays "&lt;".
+  static func entities(_ s: String) -> String {
+    var out = s
+    let named = ["&quot;": "\"", "&#39;": "'", "&apos;": "'", "&lt;": "<", "&gt;": ">", "&nbsp;": " ", "&ndash;": "–", "&mdash;": "—", "&hellip;": "…", "&middot;": "·"]
+    for (k, v) in named { out = out.replacingOccurrences(of: k, with: v) }
+    while let r = out.range(of: "&#(x[0-9a-fA-F]{1,6}|[0-9]{1,7});", options: .regularExpression) {
+      let code = String(out[r].dropFirst(2).dropLast())
+      let n = code.hasPrefix("x") ? UInt32(code.dropFirst(), radix: 16) : UInt32(code)
+      out.replaceSubrange(r, with: n.flatMap(Unicode.Scalar.init).map { String(Character($0)) } ?? "")
+    }
+    return out.replacingOccurrences(of: "&amp;", with: "&")
+  }
+
+  /// No cookies, no cache, and a redirect is not followed (it could point anywhere, this Mac included).
+  private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+  /// Which address a request really went to, read off the task's metrics.
+  final class Connected: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    var address: String?
+    func urlSession(_ s: URLSession, task: URLSessionTask, didFinishCollecting m: URLSessionTaskMetrics) {
+      address = m.transactionMetrics.last?.remoteAddress
+    }
+    func urlSession(_ s: URLSession, task: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse, newRequest: URLRequest) async -> URLRequest? { nil }
+  }
+  /// An address as text, public or not, by the same rules as `resolvesPublic`.
+  nonisolated static func publicAddress(_ a: String) -> Bool {
+    var v4 = in_addr(), v6 = in6_addr()
+    if inet_pton(AF_INET, a, &v4) == 1 { return publicV4(UInt32(bigEndian: v4.s_addr)) }
+    if inet_pton(AF_INET6, a, &v6) == 1 { return publicV6(withUnsafeBytes(of: v6) { Array($0) }) }
+    return false
+  }
+  nonisolated static func publicV4(_ a: UInt32) -> Bool {
+    let b0 = a >> 24, b1 = (a >> 16) & 0xff, b2 = (a >> 8) & 0xff
+    return !(b0 == 0 || b0 == 10 || b0 == 127 || (b0 == 169 && b1 == 254) || (b0 == 172 && (16...31).contains(b1)) || (b0 == 192 && b1 == 168)
+      || (b0 == 100 && (64...127).contains(b1)) || (b0 == 198 && (18...19).contains(b1)) || (b0 == 192 && b1 == 0 && b2 == 0) || b0 >= 224)
+  }
+  nonisolated static func publicV6(_ b: [UInt8]) -> Bool {
+    let zeros = b[0..<10].allSatisfy { $0 == 0 }
+    if zeros && b[10] == 0xff && b[11] == 0xff { return publicV4(UInt32(b[12]) << 24 | UInt32(b[13]) << 16 | UInt32(b[14]) << 8 | UInt32(b[15])) } // ::ffff:a.b.c.d
+    if zeros && b[10] == 0 && b[11] == 0 { return false }                                   // ::, ::1 and the old ::a.b.c.d
+    if b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b { return false }        // NAT64 64:ff9b::/96
+    if b[0] == 0x20 && b[1] == 0x02 { return false }                                        // 6to4 2002::/16
+    return !((b[0] & 0xfe) == 0xfc || (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) || b[0] == 0xff)
+  }
+  final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ s: URLSession, task: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse, newRequest: URLRequest) async -> URLRequest? { nil }
+  }
+
+  /// A name that cannot be this Mac or its network: not localhost, not .local / .lan / .home / .internal, not a bare word.
+  static func publicName(_ host: String) -> Bool {
+    if host == "localhost" || !host.contains(".") && !host.contains(":") { return false }
+    for end in [".localhost", ".local", ".lan", ".home", ".internal", ".intranet", ".corp", ".home.arpa"] where host.hasSuffix(end) { return false }
+    return true
+  }
+
+  /// A link that does something when it is opened: signing in, confirming, resetting, unsubscribing.
+  static func acts(_ url: URL) -> Bool {
+    let s = (url.path + "?" + (url.query ?? "")).lowercased()
+    return ["token", "login", "signin", "sign-in", "magic", "verify", "confirm", "reset", "unsubscribe", "auth", "otp", "code=", "key=", "invite", "activate", "logout"].contains { s.contains($0) }
+  }
+
+  /// Every address the name resolves to is a public one (so a public-looking name pointed at this
+  /// network is refused too).
+  static func resolvesPublic(_ host: String) async -> Bool {
+    await Task.detached {
+      var hints = addrinfo(ai_flags: 0, ai_family: AF_UNSPEC, ai_socktype: SOCK_STREAM, ai_protocol: 0, ai_addrlen: 0, ai_canonname: nil, ai_addr: nil, ai_next: nil)
+      var res: UnsafeMutablePointer<addrinfo>?
+      guard getaddrinfo(host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")), nil, &hints, &res) == 0, let first = res else { return false }
+      defer { freeaddrinfo(first) }
+      var any = false
+      for p in sequence(first: first, next: { $0.pointee.ai_next }) {
+        any = true
+        if p.pointee.ai_family == AF_INET {
+          let a = p.pointee.ai_addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+          if !publicV4(a) { return false }
+        } else if p.pointee.ai_family == AF_INET6 {
+          let bytes = p.pointee.ai_addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { s in withUnsafeBytes(of: s.pointee.sin6_addr) { Array($0) } }
+          if !publicV6(bytes) { return false }
+        } else { return false }
+      }
+      return any
+    }.value
+  }
+
+  func pin(_ id: String, _ on: Bool) {
+    guard let i = clips.firstIndex(where: { $0.id == id }) else { return }
+    clips[i].pinned = on ? true : nil
+    save(); tell("updated", json(clips[i]))
+  }
+
+  /// A copied image file's whole picture for the preview, at most 2000 points, made off the main thread.
+  func fullImage(_ id: String) async -> String? {
+    guard let c = clips.first(where: { $0.id == id }), let p = c.path else { return nil }
+    let url = URL(fileURLWithPath: p), tmp = FileManager.default.temporaryDirectory.appending(path: "stash-preview-\(id).jpg")
+    guard Self.isPicture(url) else { return nil }
+    return await Task.detached { () -> String? in
+      defer { try? FileManager.default.removeItem(at: tmp) }
+      guard Self.previewFile(url, to: tmp, max: 2000), let data = try? Data(contentsOf: tmp) else { return nil }
+      return "data:image/jpeg;base64," + data.base64EncodedString()
+    }.value
+  }
+
+  /// An app's icon by bundle id, 64 points, as a PNG data URL; asked once per app by the page.
+  static func icon(_ bundle: String) -> String? {
+    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { return nil }
+    let img = NSWorkspace.shared.icon(forFile: url.path)
+    let out = NSImage(size: NSSize(width: 64, height: 64))
+    out.lockFocus(); img.draw(in: NSRect(x: 0, y: 0, width: 64, height: 64)); out.unlockFocus()
+    guard let tiff = out.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) else { return nil }
+    return "data:image/png;base64," + png.base64EncodedString()
+  }
+
+  /// Put one back on the clipboard, formatting and all, without listing it again as a new copy.
+  func copy(_ id: String) -> Bool {
+    guard let c = clips.first(where: { $0.id == id }) else { return false }
+    let pb = NSPasteboard.general
+    pb.clearContents()
+    switch c.kind {
+    case "image": if let i = c.image, let img = NSImage(contentsOf: dir.appending(path: i)) { pb.writeObjects([img]) }
+    case "file": if let p = c.path { pb.writeObjects([URL(fileURLWithPath: p) as NSURL]) }
+    default:
+      pb.setString(c.text, forType: .string)
+      if c.rich?.contains("html") == true, let h = try? String(contentsOf: dir.appending(path: c.id + ".html"), encoding: .utf8) { pb.setString(h, forType: .html) }
+      if c.rich?.contains("rtf") == true, let r = try? Data(contentsOf: dir.appending(path: c.id + ".rtf")) { pb.setData(r, forType: .rtf) }
+    }
+    seen = pb.changeCount
+    // and to the top, as the thing most recently copied
+    if let i = clips.firstIndex(where: { $0.id == id }), i > 0 {
+      let x = clips.remove(at: i); clips.insert(x, at: 0); save()
+      tell("removed", "\"\(id)\""); tell("added", json(x))
+    }
+    return true
+  }
+
+  func remove(_ id: String) {
+    guard let c = clips.first(where: { $0.id == id }) else { return }
+    clips.removeAll { $0.id == id }
+    deleteFiles(c)
+    save(); tell("removed", "\"\(id)\"")
+  }
+
+  /// Everything but what is pinned.
+  func clear() {
+    let gone = clips.filter { $0.pinned != true }
+    clips = clips.filter { $0.pinned == true }
+    for c in gone { deleteFiles(c) }
+    save(); changed("{}")
+  }
+
+  /// The page's `<img src="stash-clip://thumb/x.jpg">` and `stash-clip://image/<sha>.png`, served
+  /// from the clips folder and nowhere else: a name is letters, digits, dashes and one dot.
+  final class Files: NSObject, WKURLSchemeHandler {
+    let dir: URL
+    init(dir: URL) { self.dir = dir }
+    func webView(_ w: WKWebView, start task: WKURLSchemeTask) {
+      let name = task.request.url?.lastPathComponent ?? ""
+      guard name.range(of: "^[A-Za-z0-9-]+\\.(jpg|png)$", options: .regularExpression) != nil,
+            let data = try? Data(contentsOf: dir.appending(path: name)) else {
+        task.didFailWithError(URLError(.fileDoesNotExist)); return
+      }
+      task.didReceive(URLResponse(url: task.request.url!, mimeType: name.hasSuffix(".png") ? "image/png" : "image/jpeg", expectedContentLength: data.count, textEncodingName: nil))
+      task.didReceive(data)
+      task.didFinish()
+    }
+    func webView(_ w: WKWebView, stop task: WKURLSchemeTask) {}
+  }
 }

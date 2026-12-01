@@ -937,10 +937,11 @@ export function start({
         'cache-control': forever ? 'public, max-age=31536000, immutable' : 'no-cache',
         'x-content-type-options': 'nosniff',
         // set here rather than in the proxy, so they hold whatever terminates TLS in front.
-        // wasm-unsafe-eval is pdf.js; nothing off this origin may load.
+        // wasm-unsafe-eval is pdf.js; nothing off this origin may load. stash-clip: is the Mac app's
+        // own clipboard pictures, served from disk by the app (Stash.swift, ClipFiles); a browser has no such scheme.
         ...(ext === 'html' && {
           'content-security-policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
-            + "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+            + "style-src 'self' 'unsafe-inline'; img-src 'self' data: stash-clip:; "
             + "connect-src 'self'; "
             + 'frame-ancestors \'none\'',
           'referrer-policy': 'no-referrer',

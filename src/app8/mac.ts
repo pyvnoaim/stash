@@ -6,9 +6,50 @@
 import { getState, setUi, setView, toast } from './store.ts'
 
 type Op = { op: 'relaunch' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number }
+  | { op: 'clips' } | { op: 'copyClip', id: string } | { op: 'removeClip', id: string } | { op: 'clearClips' }
+  | { op: 'pinClip', id: string, on: boolean } | { op: 'clipImage', id: string } | { op: 'appIcon', bundle: string }
 const handler = (window as { webkit?: { messageHandlers?: { stash?: { postMessage(m: Op): Promise<unknown> } } } }).webkit?.messageHandlers?.stash
 export const mac = !!handler
 const native = (m: Op) => void handler?.postMessage(m).catch(() => {})
+
+/* ---------- the clipboard: kept by the app, on this Mac only (Stash.swift, Clipboard) ---------- */
+export interface Clip {
+  id: string, kind: 'text' | 'link' | 'image' | 'file', text: string, app?: string | null, date: number, bundle?: string | null
+  thumb?: string | null, image?: string | null, path?: string | null, pinned?: boolean | null, title?: string | null
+  source?: string | null, rich?: string[] | null, secret?: boolean | null, cut?: boolean | null
+}
+/** Pictures come straight off disk through the Mac app's own scheme (Stash.swift, Clipboard.Files). */
+export const thumbUrl = (c: Clip) => (c.thumb ? 'stash-clip://thumb/' + c.thumb : null)
+export const imageUrl = (c: Clip) => (c.image ? 'stash-clip://image/' + c.image : null)
+/** One change, as the app reports it: added, updated, removed, or {} for "read the whole list again". */
+export type ClipChange = { added?: Clip, updated?: Clip, removed?: string }
+export function applyClip(list: Clip[], ch: ClipChange): Clip[] | null {
+  if (ch.added) return [ch.added, ...list.filter((c) => c.id !== ch.added!.id)]
+  if (ch.updated) return list.map((c) => (c.id === ch.updated!.id ? ch.updated! : c))
+  if (ch.removed) return list.filter((c) => c.id !== ch.removed)
+  return null
+}
+export const readClips = async (): Promise<Clip[]> => {
+  if (!handler) return []
+  try { return JSON.parse(String(await handler.postMessage({ op: 'clips' }))) } catch { return [] }
+}
+export const copyClip = (id: string) => handler?.postMessage({ op: 'copyClip', id }).catch(() => false)
+export const removeClip = (id: string) => handler?.postMessage({ op: 'removeClip', id }).catch(() => {})
+export const clearClips = () => handler?.postMessage({ op: 'clearClips' }).catch(() => {})
+export const pinClip = (id: string, on: boolean) => handler?.postMessage({ op: 'pinClip', id, on }).catch(() => {})
+export const clipImage = async (id: string) => (handler ? String(await handler.postMessage({ op: 'clipImage', id }).catch(() => '')) || null : null)
+const icons = new Map<string, Promise<string | null>>()
+/** An app's icon, asked of the Mac app once per app and remembered. */
+export const appIcon = (bundle: string) => {
+  if (!icons.has(bundle)) icons.set(bundle, handler ? handler.postMessage({ op: 'appIcon', bundle }).then((x) => (x ? String(x) : null)).catch(() => null) : Promise.resolve(null))
+  return icons.get(bundle)!
+}
+/** Told by the app each change, as it happens. */
+export const onClips = (f: (ch: ClipChange) => void) => {
+  const on = (e: Event) => { try { f(JSON.parse(String((e as CustomEvent).detail || '{}'))) } catch { f({}) } }
+  addEventListener('stash:clips', on)
+  return () => removeEventListener('stash:clips', on)
+}
 
 export function startMac(focusSearch: () => void) {
   if (!handler) return
