@@ -11,7 +11,7 @@ export { FOLDER_COLORS, tagsOf, titleOf }
 
 export type View = { kind: 'notes', folder: string | null, tag: string | null }
   | { kind: 'tasks', scope: 'today' | 'week' | null }
-  | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' } | { kind: 'clips' }
+  | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' } | { kind: 'clips' } | { kind: 'graph' }
 
 export interface Ui {
   theme: 'system' | 'light' | 'dark'

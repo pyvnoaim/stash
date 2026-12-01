@@ -46,6 +46,14 @@ calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/ap
 - **Pages**: every sheet holds one centred column, a note at 66ch, Tasks, Trash, Subscriptions,
   Settings and the Clipboard at 720px, so a wide window keeps its content in the middle instead of
   leaving the right half empty. The sheet's padding and the note list's width grow with the window.
+- **Graph** (`graph.tsx`, a row under Notes): every note a dot in its folder's colour, sized by its
+  links, notes of a folder gathered round one spot (a sub-folder beside its parent), a link a line,
+  in the folder's colour inside a folder and grey between them. The dozen best-linked notes show
+  their names; hover lights a note and its neighbours and fades the rest; a click opens a card
+  (title, folder, Links to, Linked from, Open note); a double-click opens the note; a drag pulls the
+  note and its links follow on springs, settling back home on release. The page opens with the dots
+  blooming out of their folders. Folder chips dim all but one; notes without links are hidden
+  until asked for. The layout is the same on every visit, so it is one you learn.
 - **Trash**: each note with when it was deleted and the days it has left; Restore and Delete now
   show on hover.
 - **Narrow windows and phones**: one thing at a time. The list, or the note with "‹ Notes"; the

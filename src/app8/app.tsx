@@ -1,8 +1,9 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlignLeft, AtSign, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, X, type LucideIcon,
+  AlignLeft, AtSign, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, Waypoints, X, type LucideIcon,
 } from 'lucide-react'
 import { Editor } from './editor.tsx'
+import { GraphSheet } from './graph.tsx'
 import * as core from '../lib/core.ts'
 import { mentionIn } from '../lib/notes.ts'
 import { signIn } from './sync.ts'
@@ -16,7 +17,7 @@ import {
 /* ---------- icons: Lucide, one outline set, the stroke matched to the text beside it ---------- */
 const P = {
   notes: FileText, tasks: SquareCheck, today: Sun, week: CalendarDays, folder: Folder, tag: Hash,
-  subs: CreditCard, trash: Trash2, settings: Settings2, search: Search, side: PanelLeft, x: X, chev: ChevronRight,
+  graph: Waypoints, subs: CreditCard, trash: Trash2, settings: Settings2, search: Search, side: PanelLeft, x: X, chev: ChevronRight,
 } satisfies Record<string, LucideIcon>
 const Icon = ({ d: I, size = 16, w = 1.5, style }: { d: LucideIcon, size?: number, w?: number, style?: React.CSSProperties }) => (
   <I size={size} strokeWidth={w} aria-hidden="true" style={style} />
@@ -137,6 +138,7 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
   })
   const tree: Node[] = [
     { key: 'notes', label: 'Notes', icon: P.notes, n: notes.length, on: v.kind === 'notes' && !v.folder && !v.tag, go: () => setView({ kind: 'notes', folder: null, tag: null }), drop: null },
+    { key: 'graph', label: 'Graph', icon: P.graph, on: v.kind === 'graph', go: () => setView({ kind: 'graph' }) },
     { key: 'tasks', label: 'Tasks', icon: P.tasks, n: count(['over', 'today', 'week', 'later', 'none']), fold: 'tasks', on: v.kind === 'tasks' && !v.scope, go: () => setView({ kind: 'tasks', scope: null }), kids: [
       { key: 'today', label: 'Today', icon: P.today, n: count(['over', 'today']) || '', late, on: v.kind === 'tasks' && v.scope === 'today', go: () => setView({ kind: 'tasks', scope: 'today' }) },
       { key: 'week', label: 'This week', icon: P.week, n: count(['over', 'today', 'week']) || '', on: v.kind === 'tasks' && v.scope === 'week', go: () => setView({ kind: 'tasks', scope: 'week' }) },
@@ -250,6 +252,7 @@ function Rail({ s, off }: { s: State, off: boolean }) {
   return (
     <nav aria-label="Sidebar" aria-hidden={off} className={'rail' + (off ? ' off' : '')}>
       {btn('Notes', P.notes, v.kind === 'notes' && !v.folder && !v.tag, () => setView({ kind: 'notes', folder: null, tag: null }))}
+      {btn('Graph', P.graph, v.kind === 'graph', () => setView({ kind: 'graph' }))}
       {btn('Today', P.today, v.kind === 'tasks' && v.scope === 'today', () => setView({ kind: 'tasks', scope: 'today' }), today)}
       {btn('This week', P.week, v.kind === 'tasks' && v.scope === 'week', () => setView({ kind: 'tasks', scope: 'week' }))}
       {btn('All tasks', P.tasks, v.kind === 'tasks' && !v.scope, () => setView({ kind: 'tasks', scope: null }))}
@@ -906,7 +909,9 @@ export default function App() {
     return () => m.removeEventListener('change', on)
   }, [])
   // going somewhere else in the sidebar closes the drawer and puts the note away
-  useEffect(() => { setDrawer(false); setReading(false) }, [s.view])
+  // a new view starts at its list, unless a note was opened from another page (the Graph) to be read
+  const keepReading = useRef(false)
+  useEffect(() => { setDrawer(false); setReading(keepReading.current); keepReading.current = false }, [s.view])
   const openNote = (id: string) => { select(id); setReading(true) }
   const actRef = useRef({ openNote, setMenu, setDragging })
   actRef.current = { openNote, setMenu, setDragging }
@@ -1025,6 +1030,7 @@ export default function App() {
             </>
           )}
           {v.kind === 'tasks' && <TasksSheet s={s} />}
+          {v.kind === 'graph' && <GraphSheet s={s} onOpen={(id) => { keepReading.current = true; openNote(id) }} />}
           {(v.kind === 'trash' || v.kind === 'subs' || v.kind === 'settings') && <OtherSheet s={s} />}
           {v.kind === 'clips' && <ClipsView q={s.q} />}
         </div>
