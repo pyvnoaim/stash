@@ -1,0 +1,240 @@
+/**
+ * The note editor: CodeMirror over plain markdown, styled as you type. Markers (`##`, `**`, `[[ ]]`,
+ * `> `) step aside on every line but the one you are on; a checkbox is a real box; `@2026-12-04`
+ * reads as a date chip until the cursor is inside it; `@friday ` turns into a date as you type.
+ * The note's first line, its title, lives in its own field above this, so the text here is the rest.
+ */
+import { useEffect, useRef } from 'react'
+import { EditorState, RangeSetBuilder, type Range } from '@codemirror/state'
+import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
+import { markdown } from '@codemirror/lang-markdown'
+import { resolveDay } from '../lib/notes.ts'
+import { bucket, dayLabel, toast, uploadPicture } from './store.ts'
+
+class Check extends WidgetType {
+  readonly on: boolean
+  readonly pos: number
+  constructor(on: boolean, pos: number) { super(); this.on = on; this.pos = pos }
+  eq(o: Check) { return o.on === this.on && o.pos === this.pos }
+  toDOM(view: EditorView) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'chk' + (this.on ? ' on' : '')
+    b.setAttribute('role', 'checkbox')
+    b.setAttribute('aria-checked', String(this.on))
+    b.setAttribute('aria-label', 'Done')
+    b.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3 4.7-5"/></svg>'
+    b.onmousedown = (e) => {
+      e.preventDefault()
+      view.dispatch({ changes: { from: this.pos + 3, to: this.pos + 4, insert: this.on ? ' ' : 'x' } })
+    }
+    return b
+  }
+  ignoreEvent() { return false }
+}
+
+class Chip extends WidgetType {
+  readonly iso: string
+  constructor(iso: string) { super(); this.iso = iso }
+  eq(o: Chip) { return o.iso === this.iso }
+  toDOM() {
+    const s = document.createElement('span')
+    s.className = 'chip' + (bucket(this.iso) === 'over' ? ' late' : '')
+    s.textContent = dayLabel(this.iso)
+    return s
+  }
+}
+
+class Picture extends WidgetType {
+  readonly src: string
+  readonly alt: string
+  readonly on: boolean
+  constructor(src: string, alt: string, on: boolean) { super(); this.src = src; this.alt = alt; this.on = on }
+  eq(o: Picture) { return o.src === this.src && o.alt === this.alt && o.on === this.on }
+  toDOM() {
+    const img = document.createElement('img')
+    img.className = 'cm-pic' + (this.on ? ' on' : '')
+    img.src = this.src
+    img.alt = this.alt
+    img.loading = 'lazy'
+    return img
+  }
+}
+
+const hide = Decoration.replace({})
+const mark = (cls: string, attrs?: Record<string, string>) => Decoration.mark({ class: cls, attributes: attrs })
+const line = (cls: string) => Decoration.line({ class: cls })
+
+function decorate(view: EditorView): DecorationSet {
+  const out: Range<Decoration>[] = []
+  const sel = view.state.selection
+  const active = new Set(sel.ranges.map((r) => view.state.doc.lineAt(r.head).number))
+  const cursorIn = (from: number, to: number) => sel.ranges.some((r) => r.head >= from && r.head <= to)
+  for (const { from, to } of view.visibleRanges) {
+    for (let pos = from; pos <= to;) {
+      const ln = view.state.doc.lineAt(pos)
+      const text = ln.text
+      const on = active.has(ln.number)
+      let body = 0 // where the inline part of the line starts
+      const h = text.match(/^(#{1,3}) /)
+      const task = text.match(/^(\s*)- \[([ xX])\] /)
+      const quote = text.match(/^> /)
+      /* a picture on a line of its own is always the picture, never its markdown: the cursor on its
+         line outlines it, and Backspace or Delete takes it whole (the range is atomic, see below) */
+      const pic = text.match(/^!\[([^\]]*)\]\(((?:\/api\/blob\/[0-9a-f]{32})|https:\/\/[^)\s]+)\)\s*$/)
+      if (pic) {
+        out.push(Decoration.replace({ widget: new Picture(pic[2], pic[1], on) }).range(ln.from, ln.to))
+        pos = ln.to + 1
+        continue
+      } else if (h) {
+        out.push(line('cm-h' + h[1].length).range(ln.from))
+        out.push((on ? mark('cm-mark') : hide).range(ln.from, ln.from + h[0].length))
+        body = h[0].length
+      } else if (task) {
+        const at = ln.from + task[1].length
+        const done = task[2] !== ' '
+        // wrapped lines of a task hang under its text, not under its box
+        out.push(line('cm-task').range(ln.from))
+        out.push(Decoration.replace({ widget: new Check(done, at) }).range(at, at + 6))
+        if (done && ln.to > at + 6) out.push(mark('cm-done').range(at + 6, ln.to))
+        body = task[0].length
+      } else if (quote) {
+        out.push(line('cm-quote').range(ln.from))
+        if (!on) out.push(hide.range(ln.from, ln.from + 2))
+        body = 2
+      }
+      const inline = /\*\*([^*]+)\*\*|`([^`]+)`|\[\[([^\]]+)\]\]|(?<![\p{L}\p{N}])#(\p{L}[\p{L}\p{N}_-]*)|@(\d{4}-\d{2}-\d{2})/gu
+      for (const m of text.slice(body).matchAll(inline)) {
+        const s = ln.from + body + m.index!
+        const e = s + m[0].length
+        if (m[1] !== undefined) {
+          if (!on) out.push(hide.range(s, s + 2))
+          out.push(mark('cm-strong').range(s + 2, e - 2))
+          if (!on) out.push(hide.range(e - 2, e))
+        } else if (m[2] !== undefined) out.push(mark('cm-code').range(s, e))
+        else if (m[3] !== undefined) {
+          if (!on) out.push(hide.range(s, s + 2))
+          out.push(mark('cm-link', { 'data-link': m[3] }).range(s + 2, e - 2))
+          if (!on) out.push(hide.range(e - 2, e))
+        } else if (m[4] !== undefined) out.push(mark('cm-tag', { 'data-tag': m[4].toLowerCase() }).range(s, e))
+        else if (m[5] !== undefined && !cursorIn(s, e)) out.push(Decoration.replace({ widget: new Chip(m[5]) }).range(s, e))
+      }
+      pos = ln.to + 1
+    }
+  }
+  // RangeSetBuilder needs them in order, and a replace must come before marks that start with it
+  out.sort((a, b) => a.from - b.from || a.value.startSide - b.value.startSide)
+  const b = new RangeSetBuilder<Decoration>()
+  let last = -1
+  for (const r of out) {
+    if (r.from < last && r.value.spec.widget) continue // never let two replacements overlap
+    b.add(r.from, r.to, r.value)
+    if (r.value.spec.widget || r.value === hide) last = r.to
+  }
+  return b.finish()
+}
+
+const styling = ViewPlugin.fromClass(class {
+  decorations: DecorationSet
+  constructor(view: EditorView) { this.decorations = decorate(view) }
+  update(u: ViewUpdate) { if (u.docChanged || u.viewportChanged || u.selectionSet) this.decorations = decorate(u.view) }
+}, {
+  decorations: (v) => v.decorations,
+  // the cursor steps over a picture and a delete removes all of it, rather than eating its markdown a letter at a time
+  provide: (p) => EditorView.atomicRanges.of((view) => view.plugin(p)?.decorations ?? Decoration.none),
+})
+
+const dates = EditorView.inputHandler.of((view, from, to, text) => {
+  if (text !== ' ' && text !== '\n') return false
+  const ln = view.state.doc.lineAt(from)
+  const m = ln.text.slice(0, from - ln.from).match(/@([a-zA-Z]+)$/)
+  const iso = m && resolveDay(m[1])
+  if (!iso) return false
+  const start = from - m![1].length
+  view.dispatch({ changes: { from: start, to, insert: iso + text }, selection: { anchor: start + iso.length + text.length } })
+  return true
+})
+
+function insertPictures(v: EditorView, files: File[], e: Event, at?: number) {
+  const pics = files.filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type))
+  if (!pics.length) return false
+  e.preventDefault()
+  void (async () => {
+    for (const f of pics) {
+      try {
+        const url = await uploadPicture(f)
+        const pos = at ?? v.state.selection.main.head
+        const line = v.state.doc.lineAt(pos)
+        const text = (line.text ? '\n' : '') + `![](${url})\n`
+        v.dispatch({ changes: { from: line.to, insert: text }, selection: { anchor: line.to + text.length } })
+      } catch (err) { toast(`Picture not added: ${(err as Error).message}`) }
+    }
+  })()
+  return true
+}
+
+export function Editor({ id, text, onChange, onLink, onTag, focusRef }: {
+  id: string
+  text: string
+  onChange: (text: string) => void
+  onLink: (title: string) => void
+  onTag: (tag: string) => void
+  focusRef?: React.MutableRefObject<((end?: boolean) => void) | null>
+}) {
+  const host = useRef<HTMLDivElement>(null)
+  const view = useRef<EditorView | null>(null)
+  const cb = useRef({ onChange, onLink, onTag })
+  cb.current = { onChange, onLink, onTag }
+
+  // one editor per note: its own undo history, never a neighbour's
+  useEffect(() => {
+    const v = new EditorView({
+      parent: host.current!,
+      state: EditorState.create({
+        doc: text,
+        extensions: [
+          history(),
+          keymap.of([...defaultKeymap, ...historyKeymap]),
+          markdown(),
+          EditorView.lineWrapping,
+          placeholder('Write…'),
+          styling,
+          dates,
+          EditorView.contentAttributes.of({ 'aria-label': 'Note', spellcheck: 'true' }),
+          EditorView.updateListener.of((u) => { if (u.docChanged) cb.current.onChange(u.state.doc.toString()) }),
+          EditorView.domEventHandlers({
+            // a picture pasted or dropped goes up to the server and lands as its own line
+            paste: (e, v) => insertPictures(v, [...(e.clipboardData?.files ?? [])], e),
+            drop: (e, v) => insertPictures(v, [...(e.dataTransfer?.files ?? [])], e, v.posAtCoords({ x: e.clientX, y: e.clientY }) ?? undefined),
+            mousedown: (e) => {
+              const t = e.target as HTMLElement
+              const link = t.closest('[data-link]')?.getAttribute('data-link')
+              const tag = t.closest('[data-tag]')?.getAttribute('data-tag')
+              if (link && (e.metaKey || e.ctrlKey || !view.current?.hasFocus)) { e.preventDefault(); cb.current.onLink(link); return true }
+              if (tag && (e.metaKey || e.ctrlKey)) { e.preventDefault(); cb.current.onTag(tag); return true }
+              return false
+            },
+          }),
+        ],
+      }),
+    })
+    view.current = v
+    if (focusRef) focusRef.current = (end?: boolean) => { v.focus(); v.dispatch({ selection: { anchor: end ? v.state.doc.length : 0 } }) }
+    return () => { v.destroy(); view.current = null }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id])
+
+  // an edit from elsewhere (a box ticked in Tasks, a tag added above) reaches the open editor
+  useEffect(() => {
+    const v = view.current
+    if (v && v.state.doc.toString() !== text) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text } })
+  }, [text])
+
+  // the whole empty space under the text is the editor: a click there lands at the end
+  return (
+    <div className="ed" onMouseDown={(e) => {
+      if (e.target === e.currentTarget && view.current) { e.preventDefault(); view.current.focus(); view.current.dispatch({ selection: { anchor: view.current.state.doc.length } }) }
+    }}><div ref={host} /></div>
+  )
+}

@@ -1,5 +1,7 @@
 // npm test — the MCP server against the real one: a capture out here has to land in /state, and
 // come back through the store's own rules (the parser, the repeat, the read-back after a write).
+// These are the Stash 7 tools, which only answer with STASH_V8=0 since the switch to 8.
+process.env.STASH_V8 = '0'
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

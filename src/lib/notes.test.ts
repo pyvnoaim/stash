@@ -1,0 +1,74 @@
+// npm test — the Stash 7 → 8 migration: nothing may go missing on the way over
+import assert from 'node:assert/strict'
+import { account, migrate, resolveDay, tagsOf, titleOf } from './notes.ts'
+
+const item = (p: Record<string, unknown>) => ({
+  id: 'i', type: 'idea', text: 'x', note: '', pid: null, due: null, at: null, repeat: null,
+  flag: false, tags: [], done: false, doneAt: null, ts: 1000, editedAt: null, ...p,
+})
+
+// load() empties trash older than TRASH_DAYS, so the deleted item has to be recent
+const delAt = Date.now() - 60_000
+const v1 = {
+  v: 1,
+  projects: [{ id: 'p1', name: 'Work', color: '#ff0000', parent: null }, { id: 'p2', name: 'Stash', color: null, parent: 'p1' }],
+  items: [
+    item({ id: 'a', type: 'idea', text: 'Lisbon trip', note: 'Tram 28 early.', tags: ['travel'] }),
+    item({ id: 'b', type: 'task', text: 'send invoice', pid: 'p1', due: '2026-11-30', tags: ['money'] }),
+    item({ id: 'c', type: 'task', text: 'book room', pid: 'p1', done: true, doneAt: 2000 }),
+    item({ id: 'd', type: 'task', text: 'Rebuild plan', note: 'Steps:\n- data', pid: 'p2', due: '2026-12-04', at: '09:30', flag: true }),
+    item({ id: 'e', type: 'task', text: 'buy milk' }),
+    item({ id: 'g', type: 'task', text: 'pay rent', due: '2026-12-01', at: '09:00', repeat: 'month', flag: true }),
+    item({ id: 'f', type: 'note', text: 'Server setup', note: 'ghcr #server', tags: ['server'] }),
+  ],
+  trash: [item({ id: 't', type: 'task', text: 'old thing', delAt })],
+  subs: [{ id: 's', kind: 'expense', name: 'Fastmail', cost: 5, cycle: 'monthly', due: null }],
+  deletes: [],
+}
+
+const doc = migrate(v1)
+const byId = (id: string) => doc.notes.find((n) => n.id === id)!
+
+// an idea with a page: title, text, its tags as a last line
+assert.equal(byId('a').body, '# Lisbon trip\n\nTram 28 early.\n\n#travel\n')
+assert.equal(titleOf(byId('a')), 'Lisbon trip')
+// a tag already written in the text is not written twice
+assert.equal(byId('f').body, '# Server setup\n\nghcr #server\n')
+// a task with a page keeps its date as the note's date, and what has no place yet rides along
+assert.equal(byId('d').due, '2026-12-04')
+assert.equal(byId('d').folder, 'p2')
+assert.deepEqual(byId('d').was, { at: '09:30', flag: true })
+// page-less tasks become one checklist per folder, dated and tagged; finished ones are left behind
+assert.equal(byId('tasks-p1').body, '# Work tasks\n\n- [ ] send invoice @2026-11-30 #money\n')
+assert.equal(doc.notes.some((n) => n.body.includes('book room')), false)
+assert.equal(byId('tasks-p1').folder, 'p1')
+// a page-less task keeps its hour, repeat and flag, written where they can be read
+assert.equal(byId('tasks-none').body, '# Tasks\n\n- [ ] buy milk\n- [ ] pay rent @2026-12-01 (09:00, every month, flagged)\n')
+// the trash stays the trash
+assert.equal(byId('t').deletedAt, delAt)
+// folders keep their ids and nesting, subscriptions come over untouched
+assert.deepEqual(doc.folders.map((f) => [f.id, f.parent]), [['p1', null], ['p2', 'p1']])
+assert.deepEqual(doc.subs, v1.subs)
+// migrating twice gives the same document
+assert.deepEqual(migrate(v1), doc)
+
+// and the accounting finds every item
+const a = account(v1, doc)
+assert.deepEqual(a.lost, [])
+assert.equal(a.done, 1)
+assert.equal(a.notes, 5) // a, d, f, and two checklists
+assert.equal(a.trashed, 1)
+
+// tags: words after #, not headings
+assert.deepEqual(tagsOf('# Title\n\nsome #Work and #ux-ideas, not a#b or ticket #8673'), ['work', 'ux-ideas'])
+
+// junk still comes out as a whole, empty document
+assert.deepEqual(migrate(null), { v: 2, notes: [], folders: [], subs: [], deletes: [] })
+
+// dates as people type them, from Tuesday 1 December 2026
+assert.equal(resolveDay('today', '2026-12-01'), '2026-12-01')
+assert.equal(resolveDay('tomorrow', '2026-12-01'), '2026-12-02')
+assert.equal(resolveDay('fri', '2026-12-01'), '2026-12-04')
+assert.equal(resolveDay('tuesday', '2026-12-01'), '2026-12-08') // the next one, not today
+assert.equal(resolveDay('2026-12-24', '2026-12-01'), '2026-12-24')
+assert.equal(resolveDay('xmas', '2026-12-01'), null)

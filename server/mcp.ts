@@ -15,6 +15,7 @@ import { realpathSync } from 'node:fs'
 import * as core from '../src/lib/core.ts'
 import type { Item, ItemType, State } from '../src/lib/core.ts'
 import { parseCapture } from '../src/lib/parse.ts'
+import { tools8 } from './mcp8.ts'
 
 const UA = 'stash-mcp'   // names this client in the sessions list, so it can be revoked on sight
 
@@ -33,7 +34,7 @@ const envCfg = () => ({
  * one of these built from the environment, and the hosted /mcp route builds one per user. The
  * session cookie lives here; the document is pulled fresh on every call.
  */
-export function createStash({ url, user, pass, via }: { url: string, user: string, pass: string, via?: string }) {
+export function createStash({ url, user, pass, via, session, v8 = process.env.STASH_V8 !== '0' }: { url: string, user: string, pass: string, via?: string, v8?: boolean, /** a Claude key's way in: the server mints the session, no password involved */ session?: () => string }) {
 
 let cookie = ''
 
@@ -44,6 +45,7 @@ let signingIn: Promise<void> | undefined
 const login = () => (signingIn ??= signIn().finally(() => { signingIn = undefined }))
 
 async function signIn() {
+  if (session) { cookie = `stash_s=${session()}`; return }
   if (!user || !pass) throw new Error('STASH_USER and STASH_PASS are not set')
   const r = await fetch(`${url}/api/login`, {
     // `via`: the address the hosted /mcp route was called from, for the server's login limiter
@@ -136,6 +138,14 @@ const asProject = (s: State, name: unknown) => {
  *  a documented fallback for. Moving up means `server/discover`, per-request `_meta` versions and
  *  `resultType` on every result, so it is a number that changes with the code, not ahead of it. */
 const PROTOCOL = '2025-06-18'
+
+const INSTRUCTIONS8 = [
+  "Stash is the user's notes. Each note is markdown: its first line is the title (`# Title`), `#tag` anywhere tags it, and `- [ ] task` lines are tasks.",
+  'A date after a task (or a note\'s own `due`) is written `@2026-12-04`; `@friday`, `@tomorrow` and `@today` are turned into dates for you. Dated tasks show in Today and This week.',
+  'Find before you change: stash_read { query } shows the matching lines; stash_read { note } gives the full text.',
+  'Change as little as possible: stash_edit { replace: { find, with } } for a phrase, { tick } for a task, { append } to add. Only send `body` to rewrite a whole note.',
+  'Deleting moves a note to the trash for 14 days (stash_read { trash: true } lists it, stash_edit { trash: false } restores it).',
+].join('\n')
 
 /** Reads nothing of yours can be lost to — the shape a client needs to know it may call this one
  *  without asking. The default is the opposite, so only the tools that carry it are safe. */
@@ -359,6 +369,9 @@ const tools: Record<string, {
 
 }
 
+// Stash 8's tools once its notes live as records; the Stash 7 ones until the switch-over
+const active: Record<string, { description: string, schema: any, annotations?: Record<string, boolean | string>, run: (a: any) => Promise<unknown> }> = v8 ? tools8(api) : tools
+
 return async function rpc(m: any): Promise<any> {
   const id = m?.id
   const reply = (result: unknown) => ({ jsonrpc: '2.0', id, result })
@@ -375,22 +388,24 @@ return async function rpc(m: any): Promise<any> {
              handshake the spec still keeps for exactly this. */
           protocolVersion: PROTOCOL,
           capabilities: { tools: {} },
-          serverInfo: { name: 'stash', version: '1' },
+          serverInfo: { name: 'stash', version: v8 ? '8' : '1' },
+          // read once per session, before any tool: what a note is, so the first call is the right one
+          ...(v8 && { instructions: INSTRUCTIONS8 }),
         })
       case 'ping':
         return reply({})
       case 'tools/list':
         return reply({
-          tools: Object.entries(tools).map(([name, t]) => ({
+          tools: Object.entries(active).map(([name, t]) => ({
             name, description: t.description, inputSchema: t.schema,
             ...(t.annotations && { annotations: t.annotations }),
           })),
         })
       case 'tools/call': {
-        const t = tools[m.params?.name]
+        const t = active[m.params?.name]
         if (!t) throw new Error(`no such tool: ${m.params?.name}`)
         const out = await t.run(m.params?.arguments ?? {})
-        return reply({ content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] })
+        return reply({ content: [{ type: 'text', text: JSON.stringify(out, null, v8 ? undefined : 2) }] })
       }
       default:
         // a notification (no id) is not answered at all, which is what the spec asks for

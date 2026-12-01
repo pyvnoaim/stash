@@ -1,0 +1,164 @@
+/**
+ * Stash 8's document: notes in folders, and nothing else to choose between.
+ *
+ * A note is markdown. Its first line is its title (`# Title`), `#tags` live in the text, and a
+ * checkbox can carry a date (`- [ ] call the bank @2026-12-04`). The note itself can also have a
+ * date, which puts it in Today and This week beside the dated checkboxes. Subscriptions ride along
+ * unchanged.
+ *
+ * `migrate` turns a Stash 7 document into this one without dropping anything: every item becomes a
+ * note or a checkbox in one, the trash stays the trash, projects become folders under the same ids.
+ */
+import * as core from './core.ts'
+import { repeatLabel } from './parse.ts'
+
+export interface Note {
+  id: string
+  /** Markdown. The first line is the title, as `# Title`. */
+  body: string
+  /** A folder id, or null for none. */
+  folder: string | null
+  /** 'YYYY-MM-DD' or null. */
+  due: string | null
+  created: number
+  edited: number
+  /** Set while the note is in the trash; the sweep empties it after TRASH_DAYS. */
+  deletedAt?: number
+  /**
+   * What Stash 7 knew about the item that this format has no place for yet: a time on its date,
+   * a repeat, a flag. Kept so nothing is lost on the way over; the UI ignores it.
+   */
+  was?: { at?: string, repeat?: string, flag?: true }
+}
+
+export interface Folder {
+  id: string
+  name: string
+  parent: string | null
+  color: string | null
+}
+
+export interface Doc {
+  v: 2
+  notes: Note[]
+  folders: Folder[]
+  subs: core.Sub[]
+  deletes: core.Delete[]
+}
+
+export const TRASH_DAYS = core.TRASH_DAYS
+
+const localToday = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+/** `today`, `tomorrow`, `fri`, `friday` → 'YYYY-MM-DD', the next such day; a date passes through. */
+export function resolveDay(word: string, today = localToday()): string | null {
+  const w = word.toLowerCase()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(w)) return w
+  const d = new Date(today + 'T12:00:00')
+  if (w === 'today') return today
+  if (w === 'tomorrow' || w === 'tmr') { d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10) }
+  const i = WEEKDAYS.findIndex((x) => w.length >= 3 && x.startsWith(w))
+  if (i < 0) return null
+  d.setDate(d.getDate() + (((i - d.getDay()) + 7) % 7 || 7))
+  return d.toISOString().slice(0, 10)
+}
+
+export const titleOf = (n: Pick<Note, 'body'>) => n.body.split('\n', 1)[0].replace(/^#\s+/, '').trim()
+
+/** `#tag` words in the text, lower case, each once. A heading's `# ` is not a tag, nor is `#8673`. */
+export const tagsOf = (body: string) =>
+  [...new Set([...body.matchAll(/(?:^|\s)#(\p{L}[\p{L}\p{N}_-]*)/gu)].map((m) => m[1].toLowerCase()))]
+
+const tagLine = (tags: string[], has: string) => {
+  const missing = tags.filter((t) => !tagsOf(has).includes(t.toLowerCase()))
+  return missing.length ? missing.map((t) => '#' + t).join(' ') : ''
+}
+
+/** One line of a checklist for a task with no page: its text, its date, its tags. */
+function checkbox(it: core.Item): string {
+  const parts = [`- [ ] ${it.text.trim()}`]
+  if (it.due) parts.push('@' + it.due)
+  /* What Stash 8 has no field for stays readable on the line itself, so nothing is lost: the hour,
+     the repeat ("every month"), the flag. */
+  const extra = [it.at, it.repeat && repeatLabel(it.repeat), it.flag && 'flagged'].filter(Boolean)
+  if (extra.length) parts.push(`(${extra.join(', ')})`)
+  const tags = tagLine(it.tags, it.text)
+  if (tags) parts.push(tags)
+  return parts.join(' ')
+}
+
+function noteFrom(it: core.Item & { delAt?: number }): Note {
+  const tags = tagLine(it.tags, it.text + '\n' + it.note)
+  const body = ['# ' + it.text.trim(), it.note.trim(), tags].filter(Boolean).join('\n\n') + '\n'
+  const was: Note['was'] = {}
+  if (it.at) was.at = it.at
+  if (it.repeat) was.repeat = it.repeat
+  if (it.flag) was.flag = true
+  return {
+    id: it.id, body, folder: it.pid, due: it.due, created: it.ts, edited: it.editedAt ?? it.ts,
+    ...(it.delAt ? { deletedAt: it.delAt } : {}),
+    ...(Object.keys(was).length ? { was } : {}),
+  }
+}
+
+/**
+ * Stash 7 → Stash 8. Anything `core.load` accepts comes out as a whole Doc.
+ *
+ * - An idea or a note becomes a note: its line is the title, its page the text, its tags a last line.
+ * - A task with a page becomes a note the same way, dated with the task's date.
+ * - Tasks with no page are what a checklist is made of: one "Tasks" note per folder (and one for
+ *   no folder), a `- [ ]` line each, the date as `@YYYY-MM-DD`. Its id is stable (`tasks-<folder>`),
+ *   so migrating twice gives the same note rather than a second one.
+ * - Finished tasks are left behind, paged or not: the user's call, the backup still has them.
+ * - The trash keeps its items as notes with `deletedAt`, paged or not.
+ */
+export function migrate(data: unknown): Doc {
+  const st = core.load(data)
+  const notes: Note[] = []
+  const lists = new Map<string, core.Item[]>()
+  for (const it of st.items) {
+    if (it.done) continue
+    if (it.type === 'task' && !it.note.trim()) {
+      const key = it.pid ?? ''
+      lists.set(key, [...(lists.get(key) ?? []), it])
+    } else notes.push(noteFrom(it))
+  }
+  for (const [pid, tasks] of lists) {
+    const folder = pid ? st.projects.find((p) => p.id === pid) : null
+    notes.push({
+      id: 'tasks-' + (pid || 'none'),
+      body: `# ${folder ? folder.name + ' tasks' : 'Tasks'}\n\n${tasks.map(checkbox).join('\n')}\n`,
+      folder: pid || null,
+      due: null,
+      created: Math.min(...tasks.map((t) => t.ts)),
+      edited: Math.max(...tasks.map((t) => t.editedAt ?? t.ts)),
+    })
+  }
+  for (const it of st.trash) notes.push(noteFrom(it))
+  return {
+    v: 2,
+    notes,
+    folders: st.projects.map((p) => ({ id: p.id, name: p.name, parent: p.parent, color: p.color })),
+    subs: st.subs,
+    deletes: st.deletes,
+  }
+}
+
+/** Every Stash 7 item and where it ended up, so a migration can be checked rather than trusted. */
+export function account(data: unknown, doc: Doc) {
+  const st = core.load(data)
+  const lost: string[] = []
+  let done = 0
+  const inBody = (text: string) => doc.notes.some((n) => n.body.includes(text.trim()))
+  for (const it of [...st.items, ...st.trash]) {
+    if (it.done && !('delAt' in it)) { done++; continue }
+    const kept = doc.notes.some((n) => n.id === it.id) || inBody(it.text)
+    if (!kept) lost.push(it.id + ' ' + it.text)
+  }
+  return {
+    items: st.items.length, trash: st.trash.length, projects: st.projects.length, subs: st.subs.length,
+    notes: doc.notes.filter((n) => !n.deletedAt).length, trashed: doc.notes.filter((n) => n.deletedAt).length,
+    checklists: doc.notes.filter((n) => n.id.startsWith('tasks-')).length,
+    folders: doc.folders.length, done, lost,
+  }
+}

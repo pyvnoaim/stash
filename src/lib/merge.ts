@@ -1,0 +1,98 @@
+/**
+ * A three-way merge of lines, shared by the server (two devices pushing the same note) and the
+ * client (a note typed into again while its last push was in flight).
+ */
+
+/** Longest common subsequence of two line arrays, as matched index pairs. */
+function lcs(a: string[], b: string[]): [number, number][] {
+  // ponytail: O(n·m) table; fine for notes of a few thousand lines, Myers if one ever grows past that
+  const n = a.length, m = b.length
+  const t = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1))
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) t[i][j] = a[i] === b[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1])
+  const out: [number, number][] = []
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (a[i] === b[j]) { out.push([i, j]); i++; j++ } else if (t[i + 1][j] >= t[i][j + 1]) i++; else j++
+  }
+  return out
+}
+
+/** Hunks that turn `base` into `next`: base lines [from, to) become `lines`. */
+function hunks(base: string[], next: string[]) {
+  const out: { from: number, to: number, lines: string[] }[] = []
+  let i = 0, j = 0
+  for (const [bi, nj] of [...lcs(base, next), [base.length, next.length] as [number, number]]) {
+    if (bi > i || nj > j) out.push({ from: i, to: bi, lines: next.slice(j, nj) })
+    i = bi + 1; j = nj + 1
+  }
+  return out
+}
+
+/**
+ * Merge two edits of one text made from the same `base`. Changes to different lines both land;
+ * where both changed the same lines, `theirs` (the newer write) wins. Returns the merged text and
+ * whether anything had to be decided.
+ */
+export function merge3(base: string, ours: string, theirs: string): { text: string, clash: boolean } {
+  if (ours === theirs || base === theirs) return { text: ours, clash: false }
+  if (base === ours) return { text: theirs, clash: false }
+  const b = base.split('\n')
+  type H = { from: number, to: number, lines: string[], who: 'ours' | 'theirs' }
+  const all: H[] = [
+    ...hunks(b, ours.split('\n')).map((h) => ({ ...h, who: 'ours' as const })),
+    ...hunks(b, theirs.split('\n')).map((h) => ({ ...h, who: 'theirs' as const })),
+  ].sort((x, y) => x.from - y.from || x.to - y.to)
+  // base[start, end) with these hunks applied
+  const apply = (start: number, end: number, hs: H[]) => {
+    const out: string[] = []
+    let at = start
+    for (const h of hs) { out.push(...b.slice(at, h.from), ...h.lines); at = h.to }
+    return [...out, ...b.slice(at, end)]
+  }
+  const out: string[] = []
+  let at = 0, clash = false
+  for (let i = 0; i < all.length;) {
+    // hunks whose stretches of base overlap, or that insert at the same point, are decided together
+    const start = all[i].from
+    let end = all[i].to
+    let j = i + 1
+    while (j < all.length && (all[j].from < end || all[j].from === start)) { end = Math.max(end, all[j].to); j++ }
+    const group = all.slice(i, j)
+    const o = group.filter((h) => h.who === 'ours'), t = group.filter((h) => h.who === 'theirs')
+    out.push(...b.slice(at, start))
+    if (!o.length || !t.length) out.push(...apply(start, end, group))
+    else {
+      const mine = apply(start, end, o), yours = apply(start, end, t)
+      if (mine.join('\n') !== yours.join('\n')) clash = true
+      out.push(...yours)
+    }
+    at = end
+    i = j
+  }
+  out.push(...b.slice(at))
+  return { text: out.join('\n'), clash }
+}
+
+
+/**
+ * Three-way merge of a record's fields: a field the newer write left as it was in `base` keeps the
+ * stored value (another device changed it); otherwise the newer write's value wins. `body` is merged
+ * line by line. Without a base to compare against, the newer write is taken whole.
+ */
+export function mergeFields(base: Record<string, unknown> | null, ours: Record<string, unknown>, theirs: Record<string, unknown>) {
+  if (!base) return { data: theirs, clash: false }
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  const out: Record<string, unknown> = {}
+  let clash = false
+  for (const k of new Set([...Object.keys(ours), ...Object.keys(theirs), ...Object.keys(base)])) {
+    if (k === 'body' && typeof base.body === 'string' && typeof ours.body === 'string' && typeof theirs.body === 'string') {
+      const m = merge3(base.body, ours.body, theirs.body)
+      out.body = m.text
+      clash ||= m.clash
+      continue
+    }
+    const v = same(theirs[k], base[k]) ? ours[k] : theirs[k]
+    if (!same(theirs[k], base[k]) && !same(ours[k], base[k]) && !same(ours[k], theirs[k])) clash = true
+    if (v !== undefined) out[k] = v
+  }
+  return { data: out, clash }
+}

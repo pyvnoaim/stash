@@ -1,0 +1,332 @@
+/**
+ * Stash 8's state on this device: the document (notes, folders, subscriptions) and how this
+ * window is set up (theme, sidebar, what is open). The document persists to localStorage for now;
+ * sync to the server comes with the rebuilt server.
+ */
+import { useSyncExternalStore } from 'react'
+import { migrate, tagsOf, titleOf, type Doc, type Folder, type Note } from '../lib/notes.ts'
+
+export type { Doc, Folder, Note }
+export { tagsOf, titleOf }
+
+export type View = { kind: 'notes', folder: string | null, tag: string | null }
+  | { kind: 'tasks', scope: 'today' | 'week' | null }
+  | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' }
+
+export interface Ui {
+  theme: 'system' | 'light' | 'dark'
+  sidebar: boolean
+  fold: Record<string, boolean>
+  allTags: boolean
+}
+
+export interface State {
+  doc: Doc
+  ui: Ui
+  view: View
+  sel: string | null
+  q: string
+  toast: { id: number, text: string, undo?: () => void, label?: string, stay?: boolean } | null
+  /** what the server is serving against what is running: null until it has been asked */
+  update: 'current' | 'new' | null
+  /** signed in to the server: null until asked, false shows the sign-in */
+  auth: boolean | null
+  /** what sync is doing, for the one quiet line that says so */
+  sync: 'idle' | 'saving' | 'offline'
+}
+
+const DOC_KEY = 'stash8'
+const UI_KEY = 'stash8-ui'
+const empty: Doc = { v: 2, notes: [], folders: [], subs: [], deletes: [] }
+
+function read<T>(key: string, fallback: T): T {
+  try { const raw = localStorage.getItem(key); return raw ? { ...fallback, ...JSON.parse(raw) } : fallback } catch { return fallback }
+}
+
+let state: State = {
+  doc: read(DOC_KEY, empty),
+  ui: read<Ui>(UI_KEY, { theme: 'system', sidebar: true, fold: {}, allTags: false }),
+  view: { kind: 'notes', folder: null, tag: null },
+  sel: null,
+  q: '',
+  toast: null,
+  update: null,
+  auth: null,
+  sync: 'idle',
+}
+const listeners = new Set<() => void>()
+let saveTimer = 0
+
+function set(next: Partial<State>) {
+  const prevDoc = state.doc
+  const docChanged = next.doc && next.doc !== state.doc
+  const uiChanged = next.ui && next.ui !== state.ui
+  state = { ...state, ...next }
+  if (uiChanged) try { localStorage.setItem(UI_KEY, JSON.stringify(state.ui)) } catch { /* private window: lives for the session */ }
+  // ponytail: whole-document write, debounced; per-note storage if the document grows past a few MB
+  if (docChanged) { clearTimeout(saveTimer); saveTimer = window.setTimeout(save, 300) }
+  listeners.forEach((l) => l())
+  if (docChanged) docWatchers.forEach((w) => w(prevDoc, state.doc))
+}
+function save() { clearTimeout(saveTimer); try { localStorage.setItem(DOC_KEY, JSON.stringify(state.doc)) } catch { /* quota: keep in memory */ } }
+/** Write the document now, skipping the debounce: sync calls this before it saves a bookmark that
+ *  assumes the document on disk already holds what was pulled. */
+export const flushDoc = save
+addEventListener('beforeunload', save)
+// WKWebView never runs beforeunload on ⌘Q; a window being hidden is the last moment that is sure to run
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') save() })
+
+export const getState = () => state
+/** For sync: set without the toast/undo machinery, and say whether the doc moved. */
+export const patchState = (next: Partial<State>) => set(next)
+/** For sync: hear about every change to the document, with what it was before. */
+const docWatchers = new Set<(prev: Doc, next: Doc) => void>()
+export const watchDoc = (f: (prev: Doc, next: Doc) => void) => { docWatchers.add(f); return () => docWatchers.delete(f) }
+export const useStore = () => useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l) }, getState)
+
+const now = () => Date.now()
+const uid = () => Math.random().toString(36).slice(2, 10)
+export const TODAY = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
+
+/* ---------- reading ---------- */
+
+export const live = (d: Doc) => d.notes.filter((n) => !n.deletedAt)
+
+export function inFolder(d: Doc, id: string) {
+  const kids = new Set([id, ...d.folders.filter((f) => f.parent === id).map((f) => f.id)])
+  return (n: Note) => !!n.folder && kids.has(n.folder)
+}
+
+export function visibleNotes(s: State): Note[] {
+  const q = s.q.trim().toLowerCase()
+  let list = live(s.doc)
+  if (s.view.kind === 'notes' && s.view.folder) list = list.filter(inFolder(s.doc, s.view.folder))
+  if (s.view.kind === 'notes' && s.view.tag) list = list.filter((n) => tagsOf(n.body).includes(s.view.kind === 'notes' ? s.view.tag! : ''))
+  if (q) list = q.startsWith('#') ? list.filter((n) => tagsOf(n.body).includes(q.slice(1)))
+    : list.filter((n) => n.body.toLowerCase().includes(q))
+  return [...list].sort((a, b) => b.edited - a.edited)
+}
+
+export const folderPath = (d: Doc, id: string | null): string => {
+  const f = d.folders.find((x) => x.id === id)
+  if (!f) return 'No folder'
+  const p = f.parent ? d.folders.find((x) => x.id === f.parent) : null
+  return p ? p.name + ' / ' + f.name : f.name
+}
+
+/** Every open checkbox and every dated note, by when it is due. */
+export interface TaskRow { note: Note, line: number, text: string, due: string | null, isNote?: boolean }
+const TASK = /^(\s*)- \[ \] (.*)$/
+const DATE = /@(\d{4}-\d{2}-\d{2})/
+export function openTasks(d: Doc): TaskRow[] {
+  const rows: TaskRow[] = []
+  for (const n of live(d)) {
+    n.body.split('\n').forEach((line, i) => {
+      const m = line.match(TASK)
+      if (!m) return
+      const dm = m[2].match(DATE)
+      rows.push({ note: n, line: i, text: m[2].replace(DATE, '').trim(), due: dm ? dm[1] : null })
+    })
+    if (n.due) rows.push({ note: n, line: -1, text: titleOf(n), due: n.due, isNote: true })
+  }
+  return rows
+}
+export function bucket(due: string | null, today = TODAY()): 'over' | 'today' | 'week' | 'later' | 'none' {
+  if (!due) return 'none'
+  if (due < today) return 'over'
+  if (due === today) return 'today'
+  const end = new Date(today + 'T12:00:00')
+  end.setDate(end.getDate() + ((7 - end.getDay()) % 7)) // through Sunday
+  return due <= end.toISOString().slice(0, 10) ? 'week' : 'later'
+}
+export const dayLabel = (iso: string, today = TODAY()) => {
+  if (iso === today) return 'Today'
+  const t = new Date(today + 'T12:00:00'); t.setDate(t.getDate() + 1)
+  if (iso === t.toISOString().slice(0, 10)) return 'Tomorrow'
+  return new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date(iso + 'T12:00:00'))
+}
+
+/* ---------- writing ---------- */
+
+const withNote = (id: string, f: (n: Note) => Note) =>
+  set({ doc: { ...state.doc, notes: state.doc.notes.map((n) => (n.id === id ? f(n) : n)) } })
+
+export const setUi = (p: Partial<Ui>) => set({ ui: { ...state.ui, ...p } })
+export const setView = (view: View) => {
+  const s = { ...state, view, q: '' }
+  set({ view, q: '', sel: view.kind === 'notes' ? (visibleNotes(s)[0]?.id ?? null) : state.sel })
+}
+export const setQuery = (q: string) => {
+  const list = visibleNotes({ ...state, q, view: state.view.kind === 'notes' ? state.view : { kind: 'notes', folder: null, tag: null } })
+  set({ q, view: state.view.kind === 'notes' ? state.view : { kind: 'notes', folder: null, tag: null }, sel: list[0]?.id ?? state.sel })
+}
+export const select = (id: string | null) => set({ sel: id, view: state.view.kind === 'notes' ? state.view : { kind: 'notes', folder: null, tag: null } })
+
+export function create(title: string, folder: string | null = state.view.kind === 'notes' ? state.view.folder : null) {
+  const n: Note = { id: uid(), body: `# ${title.trim()}\n\n`, folder, due: null, created: now(), edited: now() }
+  set({ doc: { ...state.doc, notes: [n, ...state.doc.notes] }, sel: n.id, q: '', view: state.view.kind === 'notes' ? state.view : { kind: 'notes', folder: null, tag: null } })
+  return n.id
+}
+export const setBody = (id: string, body: string) => withNote(id, (n) => (n.body === body ? n : { ...n, body, edited: now() }))
+export const setTitle = (id: string, title: string) => withNote(id, (n) => {
+  const rest = n.body.includes('\n') ? n.body.slice(n.body.indexOf('\n')) : '\n\n'
+  return { ...n, body: '# ' + title + rest, edited: now() }
+})
+export const setDue = (id: string, due: string | null) => withNote(id, (n) => ({ ...n, due, edited: now() }))
+
+export function toast(text: string, undo?: () => void, opts: { label?: string, stay?: boolean } = {}) {
+  const id = now()
+  set({ toast: { id, text, undo, ...opts } })
+  if (!opts.stay) setTimeout(() => { if (state.toast?.id === id) set({ toast: null }) }, 5000)
+}
+
+/* ---------- updates: is the server serving a newer build than the one running? ---------- */
+
+/** main.tsx swaps this for the service worker's own update, which lets the new build in first */
+export const reloadHook = { fn: () => location.reload() }
+export const reload = () => reloadHook.fn()
+let lastCheck = 0
+export async function checkUpdate(force = false) {
+  if (!force && (document.visibilityState !== 'visible' || Date.now() - lastCheck < 60_000)) return
+  lastCheck = Date.now()
+  try {
+    // version.json is written by the build and never precached: a real answer or none at all
+    const r = await fetch('/version.json', { cache: 'no-store' })
+    if (!r.ok) return
+    const { build } = await r.json() as { build: string }
+    const next = build === __BUILD__ ? 'current' : 'new'
+    if (next === 'new' && state.update !== 'new') toast('A new version of Stash is ready', reload, { label: 'Reload', stay: true })
+    set({ update: next })
+  } catch { /* offline: ask again later */ }
+}
+// on opening, every quarter hour, and on coming back to the window (a Dock app fires focus, not visibility)
+setTimeout(checkUpdate, 2000)
+setInterval(checkUpdate, 15 * 60_000)
+addEventListener('focus', () => void checkUpdate())
+document.addEventListener('visibilitychange', () => void checkUpdate())
+export const closeToast = () => set({ toast: null })
+
+export function move(id: string, folder: string | null) {
+  const was = state.doc.notes.find((n) => n.id === id)?.folder ?? null
+  if (was === folder) return
+  withNote(id, (n) => ({ ...n, folder, edited: now() }))
+  toast('Moved to ' + folderPath(state.doc, folder), () => { withNote(id, (n) => ({ ...n, folder: was })); closeToast() })
+}
+export function remove(id: string) {
+  const n = state.doc.notes.find((x) => x.id === id)
+  if (!n) return
+  const list = visibleNotes(state).filter((x) => x.id !== id)
+  withNote(id, (x) => ({ ...x, deletedAt: now() }))
+  set({ sel: list[0]?.id ?? null })
+  toast(`Deleted “${titleOf(n) || 'Untitled'}”`, () => { withNote(id, (x) => { const { deletedAt: _, ...rest } = x; return rest }); set({ sel: id }); closeToast() })
+}
+export const restore = (id: string) => withNote(id, (x) => { const { deletedAt: _, ...rest } = x; return rest })
+
+/** Tick or untick the checkbox on `line` of a note. */
+export const toggleLine = (id: string, line: number) => withNote(id, (n) => {
+  const lines = n.body.split('\n')
+  const l = lines[line]
+  if (!l) return n
+  lines[line] = l.includes('- [ ] ') ? l.replace('- [ ] ', '- [x] ') : l.replace(/- \[[xX]\] /, '- [ ] ')
+  return { ...n, body: lines.join('\n'), edited: now() }
+})
+
+export function addTag(id: string, raw: string) {
+  const tag = raw.trim().replace(/^#/, '').toLowerCase().replace(/[^\p{L}\p{N}_-]/gu, '')
+  const n = state.doc.notes.find((x) => x.id === id)
+  if (!tag || !n || tagsOf(n.body).includes(tag)) return
+  const body = n.body.replace(/\s*$/, '')
+  const last = body.split('\n').pop() ?? ''
+  setBody(id, /^(#[\p{L}\p{N}_-]+\s*)+$/u.test(last) ? `${body} #${tag}\n` : `${body}\n\n#${tag}\n`)
+}
+export function removeTag(id: string, tag: string) {
+  const n = state.doc.notes.find((x) => x.id === id)
+  if (!n) return
+  const re = new RegExp(`[ \\t]?#${tag.replace(/[-]/g, '\\-')}(?![\\p{L}\\p{N}_-])`, 'iu')
+  setBody(id, n.body.replace(re, '').replace(/\n\n\n+/g, '\n\n'))
+}
+
+/** Replace the document with a Stash 8 one, or a Stash 7 backup converted on the way in. */
+export function importDoc(data: unknown) {
+  const d = data as Partial<Doc>
+  const doc: Doc = d && d.v === 2 && Array.isArray(d.notes) ? { ...empty, ...d } as Doc : migrate(data)
+  set({ doc, sel: visibleNotes({ ...state, doc })[0]?.id ?? null })
+  save()
+}
+
+/* ---------- folders ---------- */
+
+export function addFolder(parent: string | null = null) {
+  const f: Folder = { id: uid(), name: 'New folder', parent, color: null }
+  set({ doc: { ...state.doc, folders: [...state.doc.folders, f] } })
+  return f.id
+}
+export const renameFolder = (id: string, name: string) => {
+  const n = name.trim()
+  if (n) set({ doc: { ...state.doc, folders: state.doc.folders.map((f) => (f.id === id ? { ...f, name: n } : f)) } })
+}
+/** Its notes go to No folder and its sub-folders move up a level; Undo puts all of it back. */
+export function removeFolder(id: string) {
+  const before = state.doc
+  const f = before.folders.find((x) => x.id === id)
+  if (!f) return
+  set({
+    doc: {
+      ...before,
+      folders: before.folders.filter((x) => x.id !== id).map((x) => (x.parent === id ? { ...x, parent: null } : x)),
+      notes: before.notes.map((n) => (n.folder === id ? { ...n, folder: null, edited: now() } : n)),
+    },
+    view: state.view.kind === 'notes' && state.view.folder === id ? { kind: 'notes', folder: null, tag: null } : state.view,
+  })
+  toast(`Deleted folder “${f.name}”`, () => {
+    // put back exactly the folders and placements that were taken, leave everything else as it is now
+    const d = state.doc
+    const moved = new Set(before.notes.filter((n) => n.folder === id).map((n) => n.id))
+    set({
+      doc: {
+        ...d,
+        folders: [...d.folders.map((x) => (before.folders.find((b) => b.id === x.id)?.parent === id ? { ...x, parent: id } : x)), f],
+        notes: d.notes.map((n) => (moved.has(n.id) && n.folder === null ? { ...n, folder: id } : n)),
+      },
+    })
+    closeToast()
+  })
+}
+
+/* ---------- subscriptions ---------- */
+
+export type Sub = Doc['subs'][number]
+export function addSub(kind: Sub['kind']) {
+  const s: Sub = { id: uid(), kind, name: '', cost: 0, cycle: 'monthly', due: null }
+  set({ doc: { ...state.doc, subs: [...state.doc.subs, s] } })
+  return s.id
+}
+export const updateSub = (id: string, p: Partial<Sub>) =>
+  set({ doc: { ...state.doc, subs: state.doc.subs.map((s) => (s.id === id ? { ...s, ...p, ...(p.cost !== undefined && p.cost !== s.cost && s.cost > 0 ? { was: s.cost } : {}) } : s)) } })
+export function removeSub(id: string) {
+  const s = state.doc.subs.find((x) => x.id === id)
+  if (!s) return
+  set({ doc: { ...state.doc, subs: state.doc.subs.filter((x) => x.id !== id) } })
+  if (s.name) toast(`Deleted “${s.name}”`, () => { set({ doc: { ...state.doc, subs: [...state.doc.subs, s] } }); closeToast() })
+}
+
+/* ---------- the trash empties itself ---------- */
+
+/** Notes deleted more than TRASH_DAYS ago leave for good; sync sends their removal. */
+export function sweepTrash(days = 14) {
+  const cut = now() - days * 864e5
+  if (!state.doc.notes.some((n) => n.deletedAt && n.deletedAt < cut)) return
+  set({ doc: { ...state.doc, notes: state.doc.notes.filter((n) => !(n.deletedAt && n.deletedAt < cut)) } })
+}
+/** Delete now, from the trash: not undoable, and it says so. */
+export const purge = (id: string) => set({ doc: { ...state.doc, notes: state.doc.notes.filter((n) => n.id !== id) } })
+
+/* ---------- pictures ---------- */
+
+/** Up to the server's own blob store; the note keeps `![](/api/blob/<id>)`. */
+export async function uploadPicture(file: Blob): Promise<string> {
+  const r = await fetch('/api/blob', { method: 'POST', credentials: 'same-origin', body: file })
+  const j = await r.json().catch(() => ({})) as { id?: string, error?: string }
+  if (!r.ok || !j.id) throw new Error(j.error ?? 'upload failed')
+  return `/api/blob/${j.id}`
+}

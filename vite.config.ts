@@ -38,7 +38,7 @@ export default defineConfig({
       manifest: {
         name: 'Stash',
         short_name: 'Stash',
-        description: 'Tasks, ideas and quick notes across projects',
+        description: 'Notes, fast: search, write, done.',
         display: 'standalone',
         background_color: '#0a0a0a',
         theme_color: '#0a0a0a',

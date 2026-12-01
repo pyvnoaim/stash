@@ -55,6 +55,16 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     window.backgroundColor = sheet
     window.isReleasedWhenClosed = false
     let frame = NSView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))   // the window's size, so the parts resize from it
+    /* Under everything, the Mac's own sidebar material, blurring what is behind the window: Stash 8's
+       page leaves its sidebar and list clear (`html.mac` in src/app8/app.css) and paints only its
+       sheets. It follows the window: dimmed when another app is in front, solid under Reduce
+       Transparency. A page with its own background, like Stash 7's, simply covers it. */
+    let glass = NSVisualEffectView(frame: frame.bounds)
+    glass.material = .sidebar
+    glass.blendingMode = .behindWindow
+    glass.state = .followsWindowActiveState
+    glass.autoresizingMask = [.width, .height]
+    frame.addSubview(glass)
     web.frame = frame.bounds
     web.autoresizingMask = [.width, .height]
     frame.addSubview(web)
@@ -340,6 +350,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   @objc func reload() { web.load(URLRequest(url: home)) }
   // menu items take their keys before the page does, so they hand the page an event instead
   @objc func palette() { tell("palette") }
+  @objc func search() { tell("search") }
   @objc func settings() { tell("settings") }
   func tell(_ what: String) { send("stash:menu", what) }
 
@@ -379,7 +390,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       item("Select All", #selector(NSText.selectAll(_:)), "a"),
     ])
     add("View", [
-      mine(item("Commands…", #selector(palette), "k")),
+      mine(item("Search Notes", #selector(search), "f")),
       mine(item("Reload", #selector(reload), "r")),
       item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
     ])

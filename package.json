@@ -1,7 +1,7 @@
 {
   "name": "stash",
   "private": true,
-  "version": "7.2.3",
+  "version": "8.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -15,7 +15,15 @@
   },
   "dependencies": {
     "@cantoo/pdf-lib": "^2.7.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@fontsource-variable/archivo": "^5.3.0",
+    "@fontsource-variable/funnel-sans": "^5.3.0",
     "@fontsource-variable/geist": "^5.3.0",
+    "@lezer/highlight": "^1.2.5",
     "@tailwindcss/vite": "^4.3.3",
     "@tiptap/core": "^3.34.0",
     "@tiptap/extension-hard-break": "^3.34.0",

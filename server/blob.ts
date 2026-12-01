@@ -60,4 +60,7 @@ export function referenced(json: string): Set<string> {
  * An upload lands seconds before the note that references it is saved and pushed, so a sweep with
  * no grace period would collect the image between the two.
  */
-export const GRACE = 86400_000
+/* Thirty days, not one: Stash 8 is local-first, so a note holding a fresh picture can sit unpushed on
+   a laptop that was closed before it synced, or offline on a trip. A picture no stored note mentions
+   is only collected once it is older than any such wait is likely to be. */
+export const GRACE = 30 * 86400_000

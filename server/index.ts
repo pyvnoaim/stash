@@ -21,13 +21,14 @@
  *
  * The database is copied to `/data/backup-YYYY-MM-DD.db` once a day, seven kept (see `backup`).
  */
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { existsSync } from 'node:fs'
-import { readdir, readFile, rm } from 'node:fs/promises'
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { sync8 } from './sync8.ts'
 import { GRACE, MAX_IMAGE, MAX_PER_USER, referenced, sniff } from './blob.ts'
 import { createStash } from './mcp.ts'
 
@@ -131,6 +132,33 @@ const wire = (res: ServerResponse, event: string, data: unknown) => {
    socket has quietly died — a write to it fails, and the close handler runs. */
 const PING = 25_000
 
+/* Backups sealed with AES-256-GCM when STASH_BACKUP_KEY is set (32 bytes, hex or base64): a copy
+   that leaves the box (a snapshot, a synced folder, a lost disk) is unreadable without the key,
+   and a flipped byte fails the tag rather than restoring garbage. The key lives in the host's
+   environment and in your password manager, never in the database or the image.
+   Layout: "STASHENC1" | iv (12) | tag (16) | ciphertext. */
+const SEAL = Buffer.from('STASHENC1')
+export function backupKey(raw = process.env.STASH_BACKUP_KEY): Buffer | null {
+  if (!raw) return null
+  const k = /^[0-9a-f]{64}$/i.test(raw) ? Buffer.from(raw, 'hex') : Buffer.from(raw, 'base64')
+  if (k.length !== 32) throw new Error('STASH_BACKUP_KEY must be 32 bytes, as 64 hex characters or base64')
+  return k
+}
+export function seal(plain: Buffer, key: Buffer): Buffer {
+  const iv = randomBytes(12)
+  const c = createCipheriv('aes-256-gcm', key, iv)
+  const body = Buffer.concat([c.update(plain), c.final()])
+  return Buffer.concat([SEAL, iv, c.getAuthTag(), body])
+}
+export function unseal(sealed: Buffer, key: Buffer): Buffer {
+  if (!sealed.subarray(0, SEAL.length).equals(SEAL)) throw new Error('not a sealed Stash backup')
+  const iv = sealed.subarray(SEAL.length, SEAL.length + 12)
+  const tag = sealed.subarray(SEAL.length + 12, SEAL.length + 28)
+  const d = createDecipheriv('aes-256-gcm', key, iv)
+  d.setAuthTag(tag)
+  return Buffer.concat([d.update(sealed.subarray(SEAL.length + 28)), d.final()])
+}
+
 const DUMMY_SALT = randomBytes(16)
 /**
  * On the threadpool rather than scryptSync on the event loop. At N=2^15 one hash is a tenth of a
@@ -172,6 +200,13 @@ const SCHEMA = `
   /* The pictures in notes. The bytes are here rather than in the document because that document is
      pushed whole and kept fifty deep — see blob.ts. Owned by whoever uploaded, so deleting an
      account takes its pictures with it. */
+  /* Claude keys: what Claude Code signs in with instead of your password. Hashed like sessions,
+     one per account (making a new one replaces it), revocable from Settings. */
+  create table if not exists keys (
+    hash text primary key,
+    user integer not null references users(id) on delete cascade,
+    created integer not null, used integer
+  );
   create table if not exists blobs (
     id text primary key,
     owner integer not null references users(id) on delete cascade,
@@ -187,6 +222,8 @@ export function start({
   const db = new DatabaseSync(dbPath)
 
   db.exec(SCHEMA)
+  // Stash 8: notes, folders and subscriptions as records of their own, beside the Stash 7 documents
+  const s8 = sync8(db)
   // a database from before avatars existed grows the column; a fresh one already has it
   try { db.exec('alter table users add column avatar text') } catch { /* already there */ }
   /* Signup came out, and the admin flag and the invite codes with it: one person's server has
@@ -224,6 +261,13 @@ export function start({
        versions included, or restoring one would come back with its pictures collected. */
     sweepable: db.prepare('select id from blobs where owner = ? and ts < ?'),
     allDocs: db.prepare('select json from docs'),
+    keyUser: db.prepare('select u.id, u.name from keys k join users u on u.id = k.user where k.hash = ?'),
+    keyInfo: db.prepare('select created, used from keys where user = ?'),
+    addKey: db.prepare('insert into keys (hash, user, created) values (?, ?, ?)'),
+    dropKeys: db.prepare('delete from keys where user = ?'),
+    touchKey: db.prepare('update keys set used = ? where hash = ?'),
+    // Stash 8's notes and every kept version of them: a picture one of these mentions is still in use
+    allRecs: db.prepare('select json from recs where json is not null union all select json from revs where json is not null'),
     dropBlob: db.prepare('delete from blobs where id = ?'),
     setAvatar: db.prepare('update users set avatar = ? where id = ?'),
     setPass: db.prepare('update users set salt = ?, hash = ?, n = ? where id = ?'),
@@ -372,14 +416,21 @@ export function start({
      it, so on the same volume — which survives a redeploy, not `docker volume rm` or a dead disk:
      copying these off the box is the host's job (see README, Hosting it).
      Skipped in memory and in tests, where there is no directory to write into. */
+  const key = backupKey()
+  if (!key && dbPath !== ':memory:' && process.env.NODE_ENV !== 'test') console.warn('STASH_BACKUP_KEY not set: daily backups are written unencrypted')
   const backup = async () => {
     if (dbPath === ':memory:' || process.env.NODE_ENV === 'test') return
     const dir = dirname(resolve(dbPath))
-    const name = `backup-${new Date().toISOString().slice(0, 10)}.db`
+    const ext = key ? '.db.enc' : '.db'
+    const name = `backup-${new Date().toISOString().slice(0, 10)}${ext}`
     try {
-      const have = (await readdir(dir)).filter((f) => /^backup-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort()
+      const have = (await readdir(dir)).filter((f) => /^backup-\d{4}-\d{2}-\d{2}\.db(\.enc)?$/.test(f)).sort()
       if (!have.includes(name)) {
-        db.exec(`vacuum into '${join(dir, name).replaceAll("'", "''")}'`)
+        const tmp = join(dir, `.backup-${process.pid}.tmp`)
+        await rm(tmp, { force: true })
+        db.exec(`vacuum into '${(key ? tmp : join(dir, name)).replaceAll("'", "''")}'`)
+        // sealed: the plain copy only ever exists for the moment it takes to encrypt it
+        if (key) { await writeFile(join(dir, name), seal(await readFile(tmp), key)); await rm(tmp, { force: true }) }
         have.push(name)
         console.log(`${new Date().toISOString()} backup ${name}`)
       }
@@ -441,6 +492,9 @@ export function start({
       const user = auth(req)
       if (!user) return send(res, 401, { error: 'unauthorized' })
       q.dropAllSessions.run(user.id)
+      // a Claude key is a way in like any session: signing out everywhere takes it too
+      q.dropKeys.run(user.id)
+      mcps.clear()
       log('logout-all', user.name, via(req))
       return send(res, 200, {}, { 'set-cookie': cookie('', 0) })
     }
@@ -571,6 +625,9 @@ export function start({
       }
       const salt = randomBytes(16)
       q.setPass.run(salt, await hashPass(next, salt, SCRYPT_N), SCRYPT_N, user.id)
+      // a new password is the moment to shut every other way in, the Claude key included
+      q.dropKeys.run(user.id)
+      mcps.clear()
       // every other device keeps its session; this one is fine, and a changed password is not a theft
       log('password', user.name, via(req))
       return send(res, 200, {})
@@ -636,6 +693,9 @@ export function start({
         for (const d of q.allDocs.iterate() as Iterable<{ json: string }>) {
           for (const r of referenced(d.json)) live.add(r)
         }
+        for (const d of q.allRecs.iterate() as Iterable<{ json: string }>) {
+          for (const r of referenced(d.json)) live.add(r)
+        }
         for (const b of stale) if (!live.has(b.id)) q.dropBlob.run(b.id)
       }
       return send(res, 200, { id })
@@ -670,6 +730,25 @@ export function start({
     if (path === '/mcp') {
       if (req.method !== 'POST') return send(res, 405, { error: 'POST JSON-RPC here — install: claude mcp add --transport http stash <this url> --header "Authorization: Basic user:pass"' })
       const raw = /^(?:basic|bearer)\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? ''
+      /* A Claude key: looked up afresh on every call, so revoking it in Settings stops the next one,
+         whatever context is still cached for it. */
+      if (raw.startsWith('stk_')) {
+        const kh = hashToken(raw)
+        const ku = q.keyUser.get(kh) as { id: number, name: string } | undefined
+        if (!ku) return send(res, 401, { error: 'this Claude key is unknown or was revoked: make a new one in Stash → Settings → Claude' })
+        q.touchKey.run(Date.now(), kh)
+        let b: any
+        try { b = await readBody(req) } catch (e) { return send(res, 400, { error: String((e as Error).message) }) }
+        let mcp = mcps.get('key:' + kh)
+        if (!mcp) {
+          if (mcps.size >= 32) mcps.clear()
+          const a = server.address()
+          mcp = createStash({ url: `http://127.0.0.1:${typeof a === 'object' && a ? a.port : port}`, user: '', pass: '', via: addr(req), session: () => newSession(ku.id, MCP_DEVICE) })
+          mcps.set('key:' + kh, mcp)
+        }
+        const out = Array.isArray(b) ? (await Promise.all(b.map((m) => mcp!(m)))).filter((x) => x != null) : await mcp(b)
+        return out == null || (Array.isArray(out) && !out.length) ? send(res, 202, {}) : send(res, 200, out)
+      }
       // base64 if it decodes to user:pass, plain user:pass otherwise — the header is typed by a
       // person into one command, and demanding they base64 it first is a support question waiting
       let creds = raw
@@ -751,6 +830,45 @@ export function start({
       return
     }
 
+    /* Stash 8's sync. GET: every record changed after `since`. POST: the records this device
+       changed, each with the seq it was based on; the answer is what was actually stored (a note
+       merged with someone else's edit comes back merged). Other devices hear a `sync` event. */
+    if (path === '/api/sync') {
+      const user = auth(req)
+      if (!user) return send(res, 401, { error: 'unauthorized' })
+      if (req.method === 'GET') {
+        const since = Number(new URL(req.url ?? '/', 'http://x').searchParams.get('since') ?? 0)
+        return send(res, 200, s8.pull(user.id, Number.isInteger(since) && since >= 0 ? since : 0))
+      }
+      if (req.method === 'POST') {
+        let b: any
+        try { b = await readBody(req) } catch (e) { return send(res, 400, { error: String((e as Error).message) }) }
+        if (!Array.isArray(b?.records) || b.records.length > 500) return send(res, 400, { error: 'records must be a list of at most 500' })
+        const out = s8.push(user.id, b.records)
+        const from = String(b.device ?? '').slice(0, 128)
+        for (const l of live) if (l.user === user.id && l.device !== from) wire(l.res, 'sync', { seq: out.seq })
+        return send(res, 200, out)
+      }
+      return send(res, 405, { error: 'method not allowed' })
+    }
+
+    /* The account's Claude key: when it was made and last used (GET), a new one shown once and
+       replacing the old (POST), or none at all (DELETE). */
+    if (path === '/api/claude-key') {
+      const user = auth(req)
+      if (!user) return send(res, 401, { error: 'unauthorized' })
+      if (req.method === 'GET') return send(res, 200, { key: q.keyInfo.get(user.id) ?? null })
+      if (req.method === 'DELETE') { q.dropKeys.run(user.id); log('claude-key-revoked', user.name, via(req)); return send(res, 200, { key: null }) }
+      if (req.method === 'POST') {
+        const token = 'stk_' + randomBytes(32).toString('hex')
+        q.dropKeys.run(user.id)
+        q.addKey.run(hashToken(token), user.id, Date.now())
+        log('claude-key', user.name, via(req))
+        return send(res, 200, { token, key: q.keyInfo.get(user.id) })
+      }
+      return send(res, 405, { error: 'method not allowed' })
+    }
+
     if (path === '/state') {
       const user = auth(req)
       if (!user) return send(res, 401, { error: 'unauthorized' })
@@ -760,6 +878,10 @@ export function start({
         return send(res, 200, { version: row?.v ?? 0, state: row ? JSON.parse(row.json) : null })
       }
       if (req.method === 'PUT') {
+        /* Once Stash 8 holds the account, a Stash 7 tab or Mac app still running the old bundle must
+           not save into a document nobody reads any more: it is told so, out loud, rather than
+           having its edits vanish. Reloading gets it the new app. */
+        if (s8.live(user.id)) return send(res, 410, { error: 'Stash 8 is live: reload to update' })
         const have = Number(req.headers['if-match'])
         if (!Number.isInteger(have)) return send(res, 428, { error: 'If-Match required' })
         let body: any
@@ -918,6 +1040,22 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const pass = await readPassword()
     try {
       console.log(await passwd(process.env.STASH_DB ?? '/data/stash.db', String(process.argv[3] ?? '').trim().toLowerCase(), pass))
+      process.exit(0)
+    } catch (e) {
+      console.error((e as Error).message)
+      process.exit(1)
+    }
+  }
+  // node server/index.ts unseal backup-2026-12-01.db.enc → backup-2026-12-01.db, with STASH_BACKUP_KEY set
+  if (process.argv[2] === 'unseal') {
+    try {
+      const key = backupKey()
+      if (!key) throw new Error('set STASH_BACKUP_KEY to the key the backup was sealed with')
+      const file = String(process.argv[3] ?? '')
+      const out = file.replace(/\.enc$/, '')
+      if (!file.endsWith('.enc') || existsSync(out)) throw new Error(`usage: unseal <backup.db.enc>, and ${out} must not exist yet`)
+      await writeFile(out, unseal(await readFile(file), key))
+      console.log(`written ${out}`)
       process.exit(0)
     } catch (e) {
       console.error((e as Error).message)

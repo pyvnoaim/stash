@@ -1,0 +1,741 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  CalendarDays, ChevronLeft, ChevronRight, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, X, type LucideIcon,
+} from 'lucide-react'
+import { Editor } from './editor.tsx'
+import * as core from '../lib/core.ts'
+import { signIn } from './sync.ts'
+import {
+  addFolder, addSub, addTag, purge, toast, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, inFolder, live, move, openTasks,
+  remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
+  toggleLine, useStore, visibleNotes, type Doc, type Note, type State, type TaskRow,
+} from './store.ts'
+
+/* ---------- icons: Lucide, one outline set, the stroke matched to the text beside it ---------- */
+const P = {
+  notes: FileText, tasks: SquareCheck, today: Sun, week: CalendarDays, folder: Folder, tag: Hash,
+  subs: CreditCard, trash: Trash2, settings: Settings2, search: Search, side: PanelLeft, x: X, chev: ChevronRight,
+} satisfies Record<string, LucideIcon>
+const Icon = ({ d: I, size = 16, w = 1.5, style }: { d: LucideIcon, size?: number, w?: number, style?: React.CSSProperties }) => (
+  <I size={size} strokeWidth={w} aria-hidden="true" style={style} />
+)
+const Check = ({ on, onClick }: { on: boolean, onClick: () => void }) => (
+  <button type="button" className={'chk' + (on ? ' on' : '')} role="checkbox" aria-checked={on} aria-label="Done" onClick={onClick}>
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3 4.7-5" /></svg>
+  </button>
+)
+
+const ago = (t: number) => {
+  const m = Math.round((Date.now() - t) / 60_000)
+  if (m < 1) return 'Just now'
+  if (m < 60) return `${m} min ago`
+  if (m < 60 * 24) return `${Math.round(m / 60)}h ago`
+  const d = new Date(t)
+  const y = new Date(); y.setDate(y.getDate() - 1)
+  if (d.toDateString() === y.toDateString()) return 'Yesterday'
+  if (Date.now() - t < 6 * 864e5) return d.toLocaleDateString(undefined, { weekday: 'short' })
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.getFullYear() === y.getFullYear() ? undefined : 'numeric' })
+}
+const preview = (n: Note) => {
+  const l = n.body.split('\n').slice(1).find((x) => x.trim() && !/^#+ /.test(x) && !/^!\[/.test(x.trim()) && !/^(#[\p{L}\p{N}_-]+\s*)+$/u.test(x.trim()))
+  return l ? l.replace(/^- \[.\] |^> /, '').replace(/\*\*|\[\[|\]\]|@\d{4}-\d{2}-\d{2}/g, '').trim() : 'No text yet'
+}
+const words = (s: string) => s.replace(/[#*[\]@>-]/g, ' ').split(/\s+/).filter(Boolean).length
+/** the note's text without its title line */
+const textOf = (n: Note) => { const i = n.body.indexOf('\n'); return i < 0 ? '' : n.body.slice(i + 1).replace(/^\n/, '') }
+
+/* ---------- the sidebar: a tree, each child hung off its parent's icon ---------- */
+interface Node { folder?: string, add?: () => void, key: string, label: string, icon: LucideIcon | null, n?: number | string, late?: boolean, on?: boolean, go?: () => void, fold?: string, kids?: Node[], mt?: boolean, more?: boolean, drop?: string | null }
+interface Row extends Node { depth: number, d: string, open: boolean }
+/* The whole tree's lines are one path in one SVG, every point drawn once: drawn row by row, the
+   see-through ends of neighbouring pieces overlapped by a fraction of a pixel and showed as seams. */
+const BX = [30, 52, 74]
+const PAD = [22, 44, 66, 88]
+const ROW = 30, GAP = 10
+/* Lines are collected as geometry, not drawn per row: every vertical stretch at one x is merged into
+   a single stroke, and a branch adds only its curve and stub from where it leaves the trunk. Drawn
+   any other way, a trunk is stroked twice in places and those stretches read as seams. */
+interface Lines { vert: Map<number, [number, number][]>, hooks: string[] }
+function flatten(nodes: Node[], fold: Record<string, boolean>, lines: Lines, depth = 0, cont: boolean[] = [], out: Row[] = [], at = { y: 0 }) {
+  const v = (x: number, a: number, b: number) => { const l = lines.vert.get(x) ?? []; l.push([a, b]); lines.vert.set(x, l) }
+  nodes.forEach((nd, i) => {
+    const last = i === nodes.length - 1
+    const open = nd.fold ? !fold[nd.fold] : true
+    if (nd.mt) at.y += GAP
+    const y = at.y
+    cont.forEach((c, lvl) => { if (c) v(BX[lvl], y, y + ROW) })
+    if (depth > 0) {
+      const x = BX[depth - 1]
+      v(x, y, last ? y + 9 : y + ROW)
+      /* the last child turns the corner on a curve (╰─); the others leave the trunk straight out (├─),
+         starting at its edge: a curve peeling off a trunk that carries on overlaps it at a shallow
+         angle, and that sliver showed as a dot at every branch */
+      lines.hooks.push(last ? `M${x} ${y + 9}A6 6 0 0 0 ${x + 6} ${y + 15}H${x + 10}` : `M${x + 0.75} ${y + 15}H${x + 10}`)
+    }
+    if (nd.kids?.length && open) v(BX[depth], y + 25, y + ROW)
+    at.y += ROW
+    out.push({ ...nd, depth, d: '', open })
+    if (nd.kids?.length && open) flatten(nd.kids, fold, lines, depth + 1, depth > 0 ? [...cont, !last] : [], out, at)
+  })
+  return out
+}
+/** One path for the whole tree: each column's stretches merged where they meet, then the branches. */
+function treePath(lines: Lines) {
+  const d: string[] = []
+  for (const [x, runs] of lines.vert) {
+    runs.sort((a, b) => a[0] - b[0])
+    let [s0, e0] = runs[0]
+    for (const [s1, e1] of runs.slice(1)) {
+      if (s1 <= e0) e0 = Math.max(e0, e1)
+      else { d.push(`M${x} ${s0}V${e0}`); [s0, e0] = [s1, e1] }
+    }
+    d.push(`M${x} ${s0}V${e0}`)
+  }
+  return d.join('') + lines.hooks.join('')
+}
+
+function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: string | null }) {
+  const [over, setOver] = useState<string | null>(null)
+  // the folder being named right now, and the one a right-click is about
+  const [editing, setEditing] = useState<string | null>(null)
+  const [fmenu, setFmenu] = useState<{ id: string, x: number, y: number } | null>(null)
+  const notes = live(s.doc)
+  const tasks = useMemo(() => openTasks(s.doc), [s.doc])
+  const count = (b: string[]) => tasks.filter((t) => b.includes(bucket(t.due))).length
+  const late = count(['over']) > 0
+  const v = s.view
+  const tagCount = new Map<string, number>()
+  for (const n of notes) for (const t of tagsOf(n.body)) tagCount.set(t, (tagCount.get(t) ?? 0) + 1)
+  const ranked = [...tagCount].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  const CAP = 5
+  const folderNode = (f: Doc['folders'][number]): Node => ({
+    key: f.id, folder: f.id, label: f.name, icon: P.folder, n: notes.filter(inFolder(s.doc, f.id)).length || '',
+    on: v.kind === 'notes' && v.folder === f.id, go: () => setView({ kind: 'notes', folder: f.id, tag: null }), drop: f.id,
+    kids: s.doc.folders.filter((k) => k.parent === f.id).map(folderNode),
+  })
+  const tree: Node[] = [
+    { key: 'notes', label: 'Notes', icon: P.notes, n: notes.length, on: v.kind === 'notes' && !v.folder && !v.tag, go: () => setView({ kind: 'notes', folder: null, tag: null }), drop: null },
+    { key: 'tasks', label: 'Tasks', icon: P.tasks, n: count(['over', 'today', 'week', 'later', 'none']), fold: 'tasks', on: v.kind === 'tasks' && !v.scope, go: () => setView({ kind: 'tasks', scope: null }), kids: [
+      { key: 'today', label: 'Today', icon: P.today, n: count(['over', 'today']) || '', late, on: v.kind === 'tasks' && v.scope === 'today', go: () => setView({ kind: 'tasks', scope: 'today' }) },
+      { key: 'week', label: 'This week', icon: P.week, n: count(['over', 'today', 'week']) || '', on: v.kind === 'tasks' && v.scope === 'week', go: () => setView({ kind: 'tasks', scope: 'week' }) },
+    ] },
+    { key: 'folders', label: 'Folders', icon: P.folder, fold: 'folders', mt: true, add: () => { setUi({ fold: { ...s.ui.fold, folders: false } }); setEditing(addFolder(null)) }, kids: s.doc.folders.filter((f) => !f.parent).map(folderNode) },
+    { key: 'tags', label: 'Tags', icon: P.tag, fold: 'tags', mt: true, kids: [
+      ...(s.ui.allTags ? ranked : ranked.slice(0, CAP)).map(([t, n]) => ({ key: '#' + t, label: t, icon: P.tag, n, on: v.kind === 'notes' && v.tag === t, go: () => setView({ kind: 'notes', folder: null, tag: t }) })),
+      ...(ranked.length > CAP ? [{ key: 'more', label: s.ui.allTags ? 'Show fewer' : `Show ${ranked.length - CAP} more`, icon: null, more: true, go: () => setUi({ allTags: !s.ui.allTags }) }] : []),
+    ] },
+  ]
+  const toggle = (k: string) => setUi({ fold: { ...s.ui.fold, [k]: !s.ui.fold[k] } })
+  const bottom: Node[] = [
+    { key: 'subs', label: 'Subscriptions', icon: P.subs, on: v.kind === 'subs', go: () => setView({ kind: 'subs' }) },
+    { key: 'trash', label: 'Trash', icon: P.trash, on: v.kind === 'trash', go: () => setView({ kind: 'trash' }) },
+    { key: 'settings', label: 'Settings', icon: P.settings, on: v.kind === 'settings', go: () => setView({ kind: 'settings' }) },
+  ]
+  const row = (r: Row | (Node & { depth: 0, d: '', open: true })) => {
+    const droppable = dragging && r.drop !== undefined
+    return (
+      <div key={r.key} className={'row' + (r.mt ? ' gap' : '')}>
+        {r.fold && (
+          <button type="button" className={'fold' + (r.open ? ' open' : '')} aria-label={(r.open ? 'Fold ' : 'Unfold ') + r.label} aria-expanded={r.open} onClick={() => toggle(r.fold!)}>
+            <Icon d={P.chev} size={11} w={2.25} />
+          </button>
+        )}
+        {r.add && <button type="button" className="add" aria-label="New folder" title="New folder" onClick={r.add}><Icon d={Plus} size={14} w={1.75} /></button>}
+        {editing === r.key && r.folder ? (
+          <input
+            className="rename" aria-label="Folder name" autoFocus defaultValue={r.label} style={{ marginLeft: PAD[r.depth] + 26 }}
+            onFocus={(e) => e.target.select()}
+            onBlur={(e) => { renameFolder(r.folder!, e.target.value); setEditing(null) }}
+            onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); else if (e.key === 'Escape') setEditing(null) }}
+          />
+        ) : (
+        <button
+          type="button"
+          onContextMenu={r.folder ? (e) => { e.preventDefault(); setFmenu({ id: r.folder!, x: e.clientX, y: e.clientY }) } : undefined}
+          onDoubleClick={r.folder ? () => setEditing(r.folder!) : undefined}
+          className={'nav' + (r.on ? ' on' : '') + (r.more ? ' more' : '') + (droppable && over === r.key ? ' drop' : '')}
+          style={{ paddingLeft: PAD[r.depth] }}
+          onClick={r.go ?? (r.fold ? () => toggle(r.fold!) : undefined)}
+          onDragOver={droppable ? (e) => { e.preventDefault(); setOver(r.key) } : undefined}
+          onDragLeave={droppable ? () => setOver(null) : undefined}
+          onDrop={droppable ? (e) => { e.preventDefault(); setOver(null); move(e.dataTransfer.getData('text/stash-note'), r.drop ?? null) } : undefined}
+        >
+          {r.icon ? <Icon d={r.icon} /> : <span style={{ width: 16 }} />}
+          <span className="one">{r.label}</span>
+          {r.n !== undefined && r.n !== '' && <span className={'n' + (r.late ? ' late' : '')}>{r.n}</span>}
+        </button>
+        )}
+      </div>
+    )
+  }
+  return (
+    <nav aria-label="Sidebar" aria-hidden={off} className={'side scroll' + (off ? ' off' : '')}>
+      {(() => {
+        const lines: Lines = { vert: new Map(), hooks: [] }
+        const rows = flatten(tree, s.ui.fold, lines)
+        const h = rows.length * ROW + rows.filter((r) => r.mt).length * GAP
+        return (
+          <div style={{ position: 'relative', flex: 'none' }}>
+            <svg className="tr" width="100" height={h} aria-hidden="true"><path d={treePath(lines)} /></svg>
+            {rows.map(row)}
+          </div>
+        )
+      })()}
+      <div style={{ flex: 1, minHeight: 16 }} />
+      {bottom.map((b) => row({ ...b, depth: 0, d: '', open: true }))}
+      {fmenu && (() => {
+        const f = s.doc.folders.find((x) => x.id === fmenu.id)
+        if (!f) return null
+        return (
+          <Menu at={fmenu} onClose={() => setFmenu(null)}>
+            <button type="button" role="menuitem" onClick={() => { setEditing(f.id); setFmenu(null) }}><Icon d={Pencil} size={15} />Rename</button>
+            {!f.parent && <button type="button" role="menuitem" onClick={() => { setUi({ fold: { ...s.ui.fold, folders: false } }); setEditing(addFolder(f.id)); setFmenu(null) }}><Icon d={FolderPlus} size={15} />New folder inside</button>}
+            <hr />
+            <button type="button" role="menuitem" className="del" onClick={() => { removeFolder(f.id); setFmenu(null) }}><Icon d={P.trash} size={15} />Delete folder</button>
+          </Menu>
+        )
+      })()}
+    </nav>
+  )
+}
+
+function Rail({ s, off }: { s: State, off: boolean }) {
+  const [pop, setPop] = useState<'folders' | 'tags' | null>(null)
+  const tasks = useMemo(() => openTasks(s.doc), [s.doc])
+  const today = tasks.filter((t) => ['over', 'today'].includes(bucket(t.due))).length
+  const late = tasks.some((t) => bucket(t.due) === 'over')
+  const v = s.view
+  const btn = (label: string, d: LucideIcon, on: boolean, go: () => void, badge?: number) => (
+    <button key={label} type="button" className={'icon' + (on ? ' on' : '')} aria-label={label} title={label} style={{ position: 'relative', width: 36, height: 36 }} onClick={() => { setPop(null); go() }}>
+      <Icon d={d} size={18} />
+      {!!badge && <span className={'badge' + (late ? ' late' : '')}>{badge}</span>}
+    </button>
+  )
+  const tags = [...new Set(live(s.doc).flatMap((n) => tagsOf(n.body)))].sort()
+  return (
+    <nav aria-label="Sidebar" aria-hidden={off} className={'rail' + (off ? ' off' : '')}>
+      {btn('Notes', P.notes, v.kind === 'notes' && !v.folder && !v.tag, () => setView({ kind: 'notes', folder: null, tag: null }))}
+      {btn('Today', P.today, v.kind === 'tasks' && v.scope === 'today', () => setView({ kind: 'tasks', scope: 'today' }), today)}
+      {btn('This week', P.week, v.kind === 'tasks' && v.scope === 'week', () => setView({ kind: 'tasks', scope: 'week' }))}
+      {btn('All tasks', P.tasks, v.kind === 'tasks' && !v.scope, () => setView({ kind: 'tasks', scope: null }))}
+      <div style={{ width: 20, height: 1, margin: '6px 0', background: 'var(--line)' }} />
+      <button type="button" className={'icon' + (pop === 'folders' || (v.kind === 'notes' && v.folder) ? ' on' : '')} aria-label="Folders" title="Folders" style={{ width: 36, height: 36 }} onClick={() => setPop(pop === 'folders' ? null : 'folders')}><Icon d={P.folder} size={18} /></button>
+      <button type="button" className={'icon' + (pop === 'tags' || (v.kind === 'notes' && v.tag) ? ' on' : '')} aria-label="Tags" title="Tags" style={{ width: 36, height: 36 }} onClick={() => setPop(pop === 'tags' ? null : 'tags')}><Icon d={P.tag} size={18} /></button>
+      <div style={{ flex: 1 }} />
+      {btn('Subscriptions', P.subs, v.kind === 'subs', () => setView({ kind: 'subs' }))}
+      {btn('Trash', P.trash, v.kind === 'trash', () => setView({ kind: 'trash' }))}
+      {btn('Settings', P.settings, v.kind === 'settings', () => setView({ kind: 'settings' }))}
+      {pop && (
+        <div className="popover scroll" style={{ top: pop === 'tags' ? 200 : 160, maxHeight: 360, overflow: 'auto' }}>
+          {(pop === 'folders' ? s.doc.folders.map((f) => ({ k: f.id, label: folderPath(s.doc, f.id), d: P.folder, go: () => setView({ kind: 'notes', folder: f.id, tag: null }) }))
+            : tags.map((t) => ({ k: t, label: t, d: P.tag, go: () => setView({ kind: 'notes', folder: null, tag: t }) }))).map((r) => (
+            <button key={r.k} type="button" className="nav" onClick={() => { setPop(null); r.go() }}><Icon d={r.d} /><span className="one">{r.label}</span></button>
+          ))}
+        </div>
+      )}
+    </nav>
+  )
+}
+
+/* ---------- a menu at the pointer, closed by any click elsewhere ---------- */
+function Menu({ at, onClose, children }: { at: { x: number, y: number }, onClose: () => void, children: React.ReactNode }) {
+  useEffect(() => {
+    const close = () => onClose()
+    addEventListener('mousedown', close); addEventListener('blur', close)
+    return () => { removeEventListener('mousedown', close); removeEventListener('blur', close) }
+  }, [onClose])
+  // kept on screen near the right and bottom edges
+  const x = Math.min(at.x, innerWidth - 240), y = Math.min(at.y, innerHeight - 260)
+  return <div className="menu" role="menu" style={{ left: x, top: y }} onMouseDown={(e) => e.stopPropagation()}>{children}</div>
+}
+
+/* ---------- a right-click on a note: move it, delete it ---------- */
+function NoteMenu({ s, at, id, onClose }: { s: State, at: { x: number, y: number }, id: string, onClose: () => void }) {
+  useEffect(() => {
+    const close = () => onClose()
+    addEventListener('mousedown', close); addEventListener('blur', close)
+    return () => { removeEventListener('mousedown', close); removeEventListener('blur', close) }
+  }, [onClose])
+  const note = s.doc.notes.find((n) => n.id === id)
+  return (
+    <div className="menu" role="menu" style={{ left: at.x, top: at.y }} onMouseDown={(e) => e.stopPropagation()}>
+      <div className="lab">Move to</div>
+      {[null, ...s.doc.folders.map((f) => f.id)].filter((f) => f !== note?.folder).map((f) => (
+        <button key={f ?? 'none'} type="button" role="menuitem" onClick={() => { move(id, f); onClose() }}><Icon d={P.folder} size={15} />{folderPath(s.doc, f)}</button>
+      ))}
+      <hr />
+      <button type="button" role="menuitem" className="del" onClick={() => { remove(id); onClose() }}><Icon d={P.trash} size={15} />Delete note</button>
+    </div>
+  )
+}
+
+/* ---------- the open note ---------- */
+function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusRef: React.MutableRefObject<((end?: boolean) => void) | null>, onBack?: () => void }) {
+  const [draft, setDraft] = useState('')
+  const due = note.due
+  const tags = tagsOf(note.body)
+  const title = titleOf(note)
+  const back = live(s.doc).filter((n) => n.id !== note.id && n.body.includes(`[[${title}]]`))
+  const openLink = (t: string) => {
+    const hit = live(s.doc).find((n) => titleOf(n).toLowerCase() === t.toLowerCase())
+    if (hit) select(hit.id); else create(t)
+  }
+  return (
+    <article className="sheet note" aria-label="Note">
+      <div className="sheet-scroll scroll">
+        <div className="measure">
+          {onBack && <button type="button" className="back" onClick={onBack}><Icon d={ChevronLeft} size={16} w={1.75} />Notes</button>}
+          <input
+            className="title" aria-label="Title" placeholder="Untitled" value={title}
+            onChange={(e) => setTitle(note.id, e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); focusRef.current?.() } }}
+          />
+          <div className="props">
+            <label className={'pc' + (due ? (bucket(due) === 'over' ? ' set late' : ' set') : '')}>
+              <Icon d={P.week} size={14} />
+              <span>{due ? dayLabel(due) : 'Date'}</span>
+              <input type="date" aria-label="Date" value={due ?? ''} onChange={(e) => setDue(note.id, e.target.value || null)} />
+            </label>
+            {due && <button type="button" className="pcx" aria-label="Clear date" onClick={() => setDue(note.id, null)}><Icon d={P.x} size={10} w={2.25} /></button>}
+            <label className="pc">
+              <Icon d={P.folder} size={14} />
+              <span>{folderPath(s.doc, note.folder)}</span>
+              <select aria-label="Move to folder" value={note.folder ?? ''} onChange={(e) => move(note.id, e.target.value || null)}>
+                <option value="">No folder</option>
+                {s.doc.folders.map((f) => <option key={f.id} value={f.id}>{folderPath(s.doc, f.id)}</option>)}
+              </select>
+            </label>
+            {tags.map((t) => (
+              <span key={t} className="tagx">
+                <button type="button" className="name" onClick={() => setView({ kind: 'notes', folder: null, tag: t })}>#{t}</button>
+                <button type="button" className="del" aria-label={'Remove #' + t} onClick={() => removeTag(note.id, t)}><Icon d={P.x} size={9} w={2.5} /></button>
+              </span>
+            ))}
+            <input
+              className="tagin" aria-label="Add a tag" placeholder="+ Tag" value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addTag(note.id, draft); setDraft('') }
+                else if (e.key === 'Escape') setDraft('')
+              }}
+            />
+          </div>
+          <Editor
+            id={note.id}
+            text={textOf(note)}
+            onChange={(t) => setBody(note.id, `# ${title}\n\n${t}`)}
+            onLink={openLink}
+            onTag={(t) => setView({ kind: 'notes', folder: null, tag: t })}
+            focusRef={focusRef}
+          />
+          <footer className="nfoot">
+            {back.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'baseline' }}>
+                <span>Linked from</span>
+                {back.map((b) => <button key={b.id} type="button" className="lnk" onClick={() => select(b.id)}>{titleOf(b)}</button>)}
+              </div>
+            )}
+            <span>Edited {ago(note.edited)} · Created {new Date(note.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · {words(textOf(note))} words</span>
+          </footer>
+        </div>
+      </div>
+    </article>
+  )
+}
+
+function TasksSheet({ s }: { s: State }) {
+  const v = s.view as Extract<State['view'], { kind: 'tasks' }>
+  const rows = useMemo(() => openTasks(s.doc), [s.doc])
+  // ticked here, kept on screen until you leave, so a slip of the finger can be taken back
+  const [ticked, setTicked] = useState<TaskRow[]>([])
+  const scope = v.scope === 'today' ? ['over', 'today'] : v.scope === 'week' ? ['over', 'today', 'week'] : null
+  const groups = ([['over', 'Overdue'], ['today', 'Today'], ['week', 'This week'], ['later', 'Later'], ['none', 'No date']] as const)
+    .filter(([g]) => !scope || scope.includes(g))
+    .map(([g, label]) => ({ g, label, rows: [...rows, ...ticked].filter((r) => bucket(r.due) === g).sort((a, b) => (a.due ?? '').localeCompare(b.due ?? '')) }))
+    .filter((x) => x.rows.length)
+  const isTicked = (r: TaskRow) => ticked.includes(r)
+  const tick = (r: TaskRow) => {
+    if (r.isNote) { setDue(r.note.id, null); return }
+    toggleLine(r.note.id, r.line)
+    setTicked(isTicked(r) ? ticked.filter((x) => x !== r) : [...ticked, r])
+  }
+  return (
+    <section className="sheet" aria-label="Tasks">
+      <div className="sheet-scroll scroll">
+        <div className="tasks">
+          <div>
+            <h1>{v.scope === 'today' ? 'Today' : v.scope === 'week' ? 'This week' : 'Tasks'}</h1>
+            <p className="muted" style={{ margin: '6px 0 0' }}>Every open checkbox, from every note. Write a date after one, like @friday, and it lands on that day.</p>
+          </div>
+          {!groups.length && <p className="muted">Nothing open here.</p>}
+          {groups.map((gr) => (
+            <div key={gr.g}>
+              <div className={'group-head' + (gr.g === 'over' ? ' late' : '')}>{gr.label}<span style={{ letterSpacing: 0 }}>{gr.rows.filter((r) => !isTicked(r)).length}</span></div>
+              {gr.rows.map((r) => (
+                <div key={r.note.id + ':' + r.line} className="trow">
+                  <Check on={isTicked(r)} onClick={() => tick(r)} />
+                  <span style={{ flex: 1, minWidth: 0, ...(isTicked(r) ? { color: 'var(--muted)', textDecoration: 'line-through' } : {}), ...(r.isNote ? { fontWeight: 500 } : {}) }}>{r.text}</span>
+                  <button type="button" className="src" onClick={() => select(r.note.id)}>{r.isNote ? 'Note' : titleOf(r.note)}</button>
+                  {r.due && <span className={'chip' + (bucket(r.due) === 'over' ? ' late' : '')}>{dayLabel(r.due)}</span>}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+const money = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'EUR' })
+const CYCLES = ['weekly', 'monthly', 'quarterly', 'yearly'] as const
+
+/** Subscriptions: what goes out (or comes in) each month, the next charge of each, edited in place. */
+function SubsSheet({ s }: { s: State }) {
+  const [kind, setKind] = useState<'expense' | 'income'>('expense')
+  const [open, setOpen] = useState<string | null>(null)
+  const list = s.doc.subs.filter((x) => x.kind === kind)
+    .map((x) => ({ x, next: core.nextCharge(x) }))
+    .sort((a, b) => (a.next ?? '9999').localeCompare(b.next ?? '9999') || a.x.name.localeCompare(b.x.name))
+  const month = list.reduce((n, { x }) => n + core.monthlyCost(x), 0)
+  const count = (k: string) => s.doc.subs.filter((x) => x.kind === k).length
+  return (
+    <section className="sheet" aria-label="Subscriptions"><div className="sheet-scroll scroll">
+      <div className="set">
+        <div>
+          <h1>Subscriptions</h1>
+          <p className="muted" style={{ margin: '6px 0 0', fontVariantNumeric: 'tabular-nums' }}>{money.format(month)} a month · {money.format(month * 12)} a year</p>
+        </div>
+        <div className="seg" role="group" aria-label="Which side" style={{ alignSelf: 'flex-start', margin: 0 }}>
+          {(['expense', 'income'] as const).map((k) => (
+            <button key={k} type="button" aria-pressed={kind === k} className={kind === k ? 'on' : ''} onClick={() => { setKind(k); setOpen(null) }}>{k === 'expense' ? 'Expenses' : 'Income'} <span className="muted">{count(k)}</span></button>
+          ))}
+        </div>
+        <div className="group">
+          {list.map(({ x, next }) => open === x.id ? (
+            <div key={x.id} className="srow subedit">
+              <label className="f wide">Name<input autoFocus={!x.name} value={x.name} placeholder="Netflix" onChange={(e) => updateSub(x.id, { name: e.target.value })} /></label>
+              <label className="f">Cost<input type="number" inputMode="decimal" step="0.01" min="0" value={x.cost || ''} placeholder="0.00" onChange={(e) => updateSub(x.id, { cost: Math.max(0, Number(e.target.value) || 0) })} /></label>
+              <label className="f">Every<select value={x.cycle} onChange={(e) => updateSub(x.id, { cycle: e.target.value as typeof x.cycle })}>{CYCLES.map((c) => <option key={c} value={c}>{c === 'weekly' ? 'Week' : c === 'monthly' ? 'Month' : c === 'quarterly' ? 'Quarter' : 'Year'}</option>)}</select></label>
+              <label className="f">Next {kind === 'expense' ? 'charge' : 'payday'}<input type="date" value={x.due ?? ''} onChange={(e) => updateSub(x.id, { due: e.target.value || null })} /></label>
+              <div className="f acts">
+                <button type="button" className="btn" onClick={() => { if (!x.name.trim()) removeSub(x.id); setOpen(null) }}>Done</button>
+                <button type="button" className="btn del" onClick={() => { removeSub(x.id); setOpen(null) }}>Delete</button>
+              </div>
+            </div>
+          ) : (
+            <button key={x.id} type="button" className="srow subrow" onClick={() => setOpen(x.id)}>
+              <span className="lbl"><span className="one">{x.name || 'Untitled'}</span>
+                <small>{money.format(x.cost)} {x.cycle}{next ? ` · next ${dayLabel(next)}` : ''}{x.was !== undefined && x.was < x.cost ? ` · up from ${money.format(x.was)}` : ''}</small></span>
+              <span className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>{money.format(core.monthlyCost(x))}<small style={{ fontSize: 12 }}> /mo</small></span>
+            </button>
+          ))}
+          {!list.length && <div className="srow"><span className="lbl muted">{kind === 'expense' ? 'No subscriptions yet.' : 'No income yet.'}</span></div>}
+        </div>
+        <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => setOpen(addSub(kind))}>{kind === 'expense' ? 'Add subscription' : 'Add income'}</button>
+      </div>
+    </div></section>
+  )
+}
+
+function OtherSheet({ s }: { s: State }) {
+  const file = useRef<HTMLInputElement>(null)
+  if (s.view.kind === 'trash') {
+    const gone = s.doc.notes.filter((n) => n.deletedAt).sort((a, b) => b.deletedAt! - a.deletedAt!)
+    return (
+      <section className="sheet"><div className="sheet-scroll scroll"><div className="tasks">
+        <div><h1>Trash</h1><p className="muted" style={{ margin: '6px 0 0' }}>Deleted notes wait here for 14 days.</p></div>
+        <div>{gone.map((n) => (
+          <div key={n.id} className="trow"><span style={{ flex: 1 }} className="one">{titleOf(n) || 'Untitled'}</span><button type="button" className="src" onClick={() => restore(n.id)}>Restore</button><button type="button" className="src" onClick={() => purge(n.id)}>Delete now</button></div>
+        ))}{!gone.length && <p className="muted">Trash is empty.</p>}</div>
+      </div></div></section>
+    )
+  }
+  if (s.view.kind === 'subs') return <SubsSheet s={s} />
+  const exportDoc = () => {
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(s.doc, null, 2)], { type: 'application/json' }))
+    a.download = `stash-${new Date().toISOString().slice(0, 10)}.json`
+    a.click()
+    URL.revokeObjectURL(a.href)
+  }
+  const n = live(s.doc).length
+  return (
+    <section className="sheet" aria-label="Settings"><div className="sheet-scroll scroll">
+      <div className="set">
+        <h1>Settings</h1>
+        <section>
+          <h2>Appearance</h2>
+          <div className="group">
+            <div className="srow">
+              <div className="lbl">Theme<small>System follows your Mac.</small></div>
+              <div className="seg" role="group" aria-label="Theme">
+                {(['system', 'light', 'dark'] as const).map((t) => (
+                  <button key={t} type="button" aria-pressed={s.ui.theme === t} className={s.ui.theme === t ? 'on' : ''} onClick={() => setUi({ theme: t })}>{t[0].toUpperCase() + t.slice(1)}</button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+        <section>
+          <h2>Data</h2>
+          <div className="group">
+            <div className="srow">
+              <div className="lbl">Export backup<small>{n} {n === 1 ? 'note' : 'notes'}, {s.doc.folders.length} folders and your subscriptions, as one file.</small></div>
+              <button type="button" className="btn" onClick={exportDoc}>Export</button>
+            </div>
+            <div className="srow">
+              <div className="lbl">Import backup<small>Replaces what is here. A Stash 7 file is converted, finished tasks left out.</small></div>
+              <button type="button" className="btn" onClick={() => file.current?.click()}>Import…</button>
+              <input ref={file} type="file" accept="application/json" hidden onChange={async (e) => {
+                const f = e.target.files?.[0]
+                if (f) importDoc(JSON.parse(await f.text()))
+                e.target.value = ''
+              }} />
+            </div>
+          </div>
+        </section>
+        <Account />
+        <section>
+          <h2>About</h2>
+          <div className="group">
+            <div className="srow">
+              <div className="lbl">Version<small>{s.update === 'new' ? 'A newer version is ready.' : s.update === 'current' ? 'Up to date. Stash checks on its own.' : 'Stash checks for updates on its own.'}</small></div>
+              <span className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>{__BUILD__}</span>
+              {s.update === 'new' && <button type="button" className="btn" onClick={reload}>Reload</button>}
+            </div>
+          </div>
+        </section>
+      </div>
+    </div></section>
+  )
+}
+
+/* ---------- Settings: who is signed in, and Claude's way in ---------- */
+/** A key just for Claude: shown once when made, replaceable, revocable, never your password. */
+function ClaudeKey() {
+  const [key, setKey] = useState<{ created: number, used: number | null } | null | undefined>(undefined)
+  const [token, setToken] = useState<string | null>(null)
+  const api = (method: string) => fetch('/api/claude-key', { method, credentials: 'same-origin' }).then((r) => r.json())
+  useEffect(() => { void api('GET').then((j) => setKey(j.key)).catch(() => setKey(null)) }, [])
+  if (key === undefined) return null
+  const cmd = token && `claude mcp add --transport http stash ${location.origin}/mcp --header "Authorization: Bearer ${token}"`
+  const when = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+  return (
+    <section>
+      <h2>Claude</h2>
+      <div className="group">
+        {cmd ? (
+          <div className="srow" style={{ flexWrap: 'wrap' }}>
+            <div className="lbl">Your new Claude key<small>Run this once in a terminal. The key is shown only now; copy it before you leave this page.</small></div>
+            <code className="cmd" onClick={(e) => getSelection()?.selectAllChildren(e.currentTarget)}>{cmd}</code>
+            <button type="button" className="btn primary" style={{ height: 32, marginTop: 0 }} onClick={() => { void navigator.clipboard?.writeText(cmd); toast('Command copied') }}>Copy</button>
+          </div>
+        ) : (
+          <div className="srow">
+            <div className="lbl">Connect Claude Code
+              <small>{key ? `Key made ${when(key.created)}, ${key.used ? 'last used ' + ago(key.used).toLowerCase() : 'not used yet'}.` : 'Make a key and Claude can search, write and tick off notes here. It is not your password, and you can revoke it any time.'}</small>
+            </div>
+            {key && <button type="button" className="btn del" onClick={async () => { await api('DELETE'); setKey(null); toast('Claude key revoked') }}>Revoke</button>}
+            <button type="button" className="btn" onClick={async () => { const j = await api('POST'); setToken(j.token); setKey(j.key) }}>{key ? 'Replace key' : 'Make a key'}</button>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function Account() {
+  const [user, setUser] = useState<string | null>(null)
+  useEffect(() => {
+    void fetch('/api/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((j) => setUser(j?.user ?? null)).catch(() => {})
+  }, [])
+  if (!user) return null
+  return (
+    <>
+      <ClaudeKey />
+      <section>
+        <h2>Account</h2>
+        <div className="group">
+          <div className="srow">
+            <div className="lbl">Signed in as {user}<small>Signing out here keeps your notes on the server; this device forgets them until you sign in again.</small></div>
+            <button type="button" className="btn" onClick={async () => {
+              await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {})
+              // this device's copy goes too: a signed-out Mac should not keep showing the notes
+              for (const k of ['stash8', 'stash8-sync']) localStorage.removeItem(k)
+              location.reload()
+            }}>Sign out</button>
+          </div>
+        </div>
+      </section>
+    </>
+  )
+}
+
+/* ---------- signing in: only ever seen when the server says this device is not ---------- */
+function SignIn() {
+  const [user, setUser] = useState('')
+  const [pass, setPass] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [show, setShow] = useState(false)
+  return (
+    <div className="signin">
+      <form onSubmit={async (e) => {
+        e.preventDefault(); setBusy(true); setErr(await signIn(user.trim(), pass)); setBusy(false)
+      }}>
+        <span className="wordmark" style={{ fontSize: 22 }}>stash</span>
+        <label>Name<input autoFocus autoComplete="username" value={user} onChange={(e) => setUser(e.target.value)} /></label>
+        <label>Password
+          <span className="pw">
+            <input type={show ? 'text' : 'password'} autoComplete="current-password" value={pass} onChange={(e) => setPass(e.target.value)} />
+            <button type="button" className="icon" aria-label={show ? 'Hide password' : 'Show password'} aria-pressed={show} onMouseDown={(e) => e.preventDefault()} onClick={() => setShow(!show)}>
+              <Icon d={show ? EyeOff : Eye} size={16} />
+            </button>
+          </span>
+        </label>
+        {err && <p className="err" role="alert">{err[0].toUpperCase() + err.slice(1)}.</p>}
+        <button type="submit" className="btn primary" disabled={busy || !user.trim() || !pass}>{busy ? 'Signing in…' : 'Sign in'}</button>
+      </form>
+    </div>
+  )
+}
+
+/* ---------- the window ---------- */
+export default function App() {
+  const s = useStore()
+  const search = useRef<HTMLInputElement>(null)
+  const editorFocus = useRef<((end?: boolean) => void) | null>(null)
+  const [focus, setFocus] = useState(false)
+  const [menu, setMenu] = useState<{ id: string, x: number, y: number } | null>(null)
+  const [dragging, setDragging] = useState<string | null>(null)
+  /* A phone, or a window dragged that narrow: one thing at a time. The list, or the note open over
+     it with a way back; the sidebar a drawer that slides in rather than a column that takes room. */
+  const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 760px)').matches)
+  const [drawer, setDrawer] = useState(false)
+  const [reading, setReading] = useState(false)
+  useEffect(() => {
+    const m = matchMedia('(max-width: 760px)')
+    const on = () => setNarrow(m.matches)
+    m.addEventListener('change', on)
+    return () => m.removeEventListener('change', on)
+  }, [])
+  // going somewhere else in the sidebar closes the drawer and puts the note away
+  useEffect(() => { setDrawer(false); setReading(false) }, [s.view])
+  const openNote = (id: string) => { select(id); setReading(true) }
+  const list = useMemo(() => visibleNotes(s), [s.doc, s.view, s.q]) // eslint-disable-line react-hooks/exhaustive-deps
+  const cur = s.view.kind === 'notes' ? (s.doc.notes.find((n) => n.id === s.sel && !n.deletedAt) ?? list[0]) : undefined
+  const q = s.q.trim()
+  const canCreate = !!q && !q.startsWith('#') && !live(s.doc).some((n) => titleOf(n).toLowerCase() === q.toLowerCase())
+
+  // theme
+  useEffect(() => {
+    const apply = () => document.documentElement.dataset.theme = s.ui.theme === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : s.ui.theme
+    apply()
+    const m = matchMedia('(prefers-color-scheme: dark)')
+    m.addEventListener('change', apply)
+    return () => m.removeEventListener('change', apply)
+  }, [s.ui.theme])
+
+  // keys that work everywhere
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey
+      const typing = (e.target as HTMLElement).closest('input, textarea, select, .cm-editor')
+      /* ⌘F, what most Mac apps use; ⌘/ still works, by the character and by the key that types it where
+         "/" is shifted (⇧7 on a German keyboard, which reaches the page as "7" once ⌘ is held). */
+      if (mod && (e.key.toLowerCase() === 'f' || e.key === '/' || (e.shiftKey && e.code === 'Digit7'))) { e.preventDefault(); search.current?.focus(); search.current?.select() }
+      else if (mod && e.key === '\\') { e.preventDefault(); setUi({ sidebar: !getState().ui.sidebar }) }
+      else if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); create(''); setTimeout(() => (document.querySelector('.title') as HTMLInputElement)?.focus()) }
+      else if (mod && e.key === 'Backspace' && !typing && cur) { e.preventDefault(); remove(cur.id) }
+      else if (e.key === 'Escape' && (e.target as HTMLElement).closest('.cm-editor, .title')) { e.preventDefault(); search.current?.focus() }
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  }, [cur])
+
+  const onSearchKey = (e: React.KeyboardEvent) => {
+    const i = list.findIndex((n) => n.id === cur?.id)
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      if (canCreate) { create(q); setReading(true); setTimeout(() => editorFocus.current?.()) }
+      else if (cur) { setQuery(''); openNote(cur.id); setTimeout(() => editorFocus.current?.()) }
+    } else if (e.key === 'ArrowDown' && list[i + 1]) { e.preventDefault(); select(list[i + 1].id) }
+    else if (e.key === 'ArrowUp' && i > 0) { e.preventDefault(); select(list[i - 1].id) }
+    else if (e.key === 'Escape') setQuery('')
+  }
+
+  const v = s.view
+  const listTitle = v.kind === 'notes' ? (v.folder ? folderPath(s.doc, v.folder) : v.tag ? '#' + v.tag : q ? 'Results' : 'Notes') : ''
+
+  // the whole window, no bar above it: the form sits in the true middle (the Mac app's own strip still drags it)
+  if (s.auth === false) return <div className="app"><SignIn /></div>
+
+  return (
+    <div className={'app' + (narrow ? ' small' : '')}>
+      <header className="top">
+        <div className="brand">
+          <span className="wordmark">stash</span>
+          <button type="button" className="icon" aria-label="Show or hide the sidebar" title="Sidebar ⌘\" onClick={() => (narrow ? setDrawer(!drawer) : setUi({ sidebar: !s.ui.sidebar }))}><Icon d={P.side} size={17} /></button>
+        </div>
+        <label className="search">
+          <Icon d={P.search} />
+          <input ref={search} type="text" aria-label="Search or create a note" placeholder="Search or create" value={s.q}
+            onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} />
+          <span className="hint">{q ? `${list.length} ${list.length === 1 ? 'note' : 'notes'}` : !focus && <kbd className="cap">⌘F</kbd>}</span>
+        </label>
+        {s.sync === 'offline' && <span className="muted" style={{ flex: 'none', fontSize: 12, padding: '0 6px' }} title="Changes are kept on this device and go up when the server answers again">Offline</span>}
+      </header>
+
+      <div className="body">
+        {narrow && drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
+        <Sidebar s={s} off={narrow ? !drawer : !s.ui.sidebar} dragging={dragging} />
+        {!narrow && <Rail s={s} off={s.ui.sidebar} />}
+        <div className={'page' + (s.ui.sidebar ? '' : ' narrow') + (reading ? ' reading' : '')}>
+          {v.kind === 'notes' && (
+            <>
+              <section className="list" aria-label="Notes">
+                <div className="list-head"><b className="one">{listTitle}</b><span className="muted" style={{ fontSize: 13 }}>{list.length}</span></div>
+                <div className="list-body scroll">
+                  {canCreate && (
+                    <button type="button" className="item on" onClick={() => { create(q); setTimeout(() => editorFocus.current?.()) }}>
+                      <span className="t"><b className="one">Create “{q}”</b><span>⏎</span></span>
+                      <span className="p muted">A new note with this title</span>
+                    </button>
+                  )}
+                  {list.map((n) => (
+                    <button key={n.id} type="button" draggable className={'item' + (n.id === cur?.id ? ' on' : '')} title={titleOf(n)}
+                      onClick={() => openNote(n.id)}
+                      onContextMenu={(e) => { e.preventDefault(); select(n.id); setMenu({ id: n.id, x: e.clientX, y: e.clientY }) }}
+                      onDragStart={(e) => { e.dataTransfer.setData('text/stash-note', n.id); e.dataTransfer.effectAllowed = 'move'; setDragging(n.id) }}
+                      onDragEnd={() => setDragging(null)}
+                    >
+                      <span className="t"><b className="one">{titleOf(n) || 'Untitled'}</b><span>{ago(n.edited)}</span></span>
+                      <span className="p one">{preview(n)}</span>
+                    </button>
+                  ))}
+                  {!list.length && !canCreate && <p className="muted" style={{ padding: '8px 12px', fontSize: 14 }}>{q ? 'Nothing matches.' : 'No notes here yet. Type a title above and press Enter.'}</p>}
+                </div>
+                <div className="keys" style={{ opacity: focus ? 1 : 0 }}><span><b>⏎</b> open or create</span><span><b>↑↓</b> move</span><span><b>esc</b> clear</span></div>
+              </section>
+              {cur ? <NoteSheet key={cur.id} s={s} note={cur} focusRef={editorFocus} onBack={narrow ? () => setReading(false) : undefined} />
+                : <section className="sheet"><div className="plain"><div><h1>No note open</h1><p>Search for one, or type a title and press Enter.</p></div></div></section>}
+            </>
+          )}
+          {v.kind === 'tasks' && <TasksSheet s={s} />}
+          {(v.kind === 'trash' || v.kind === 'subs' || v.kind === 'settings') && <OtherSheet s={s} />}
+        </div>
+      </div>
+
+      {menu && <NoteMenu s={s} at={menu} id={menu.id} onClose={() => setMenu(null)} />}
+      {s.toast && (
+        <div role="status" className="toast">
+          <span>{s.toast.text}</span>
+          {s.toast.undo && <button type="button" onClick={s.toast.undo}>{s.toast.label ?? 'Undo'}</button>}
+          {!s.toast.undo && <button type="button" aria-label="Dismiss" onClick={closeToast}><Icon d={P.x} size={12} w={2} /></button>}
+        </div>
+      )}
+    </div>
+  )
+}
+
