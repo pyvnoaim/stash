@@ -1,6 +1,6 @@
 // npm test — the Stash 7 → 8 migration: nothing may go missing on the way over
 import assert from 'node:assert/strict'
-import { account, migrate, resolveDay, tagsOf, titleOf } from './notes.ts'
+import { account, mentionIn, migrate, nearestColor, relink, resolveDay, tagsOf, titleOf } from './notes.ts'
 
 const item = (p: Record<string, unknown>) => ({
   id: 'i', type: 'idea', text: 'x', note: '', pid: null, due: null, at: null, repeat: null,
@@ -72,3 +72,28 @@ assert.equal(resolveDay('fri', '2026-12-01'), '2026-12-04')
 assert.equal(resolveDay('tuesday', '2026-12-01'), '2026-12-08') // the next one, not today
 assert.equal(resolveDay('2026-12-24', '2026-12-01'), '2026-12-24')
 assert.equal(resolveDay('xmas', '2026-12-01'), null)
+
+// linking: a rename carries its links along, a mention is a whole word outside the title and any link
+assert.equal(relink('# A\n\nsee [[bike]] and [[Bike]], not [[Biker]]', 'Bike', 'Red bike'), '# A\n\nsee [[Red bike]] and [[Red bike]], not [[Biker]]')
+assert.equal(relink('[[a.b]] [[axb]]', 'a.b', 'c'), '[[c]] [[axb]]')
+const body = '# Bike notes\n\n[[Bike shop]] then bikes, then the bike.'
+assert.deepEqual(mentionIn(body, 'Bike'), { at: body.lastIndexOf('bike'), len: 4 })
+assert.equal(mentionIn('# Bike\n\nnothing here', 'Bike'), null)
+assert.equal(mentionIn('# x\n\nthe car', 'Car'), null)
+assert.equal(mentionIn('# x\n\nÜber Fahrrad', 'fahrrad')?.len, 7)
+
+// folder colours: Stash 7's hex snaps to the nearest of the eight, grey to none
+assert.equal(nearestColor('#ff0000'), 'red')
+assert.equal(nearestColor('#f80'), 'orange')
+assert.equal(nearestColor('#3b82f6'), 'blue')
+assert.equal(nearestColor('#22c55e'), 'green')
+assert.equal(nearestColor('#888888'), null)
+assert.equal(nearestColor('teal'), 'teal')
+assert.equal(nearestColor('url(x)'), null)
+// never in a one-line note's title, a tag, a URL, a link's address or inline code
+assert.equal(mentionIn('# Bike repair', 'Bike'), null)
+assert.equal(mentionIn('# x\n\n#bike day', 'Bike'), null)
+assert.equal(mentionIn('# x\n\nsee https://x.com/bike and [shop](https://x.com/bike-repair)', 'Bike'), null)
+assert.equal(mentionIn('# x\n\nrun `bike --fast`', 'Bike'), null)
+assert.equal(mentionIn('# x\n\n#bike and the bike', 'Bike')?.at, '# x\n\n#bike and the bike'.lastIndexOf('bike'))
+assert.equal(nearestColor('none'), null)

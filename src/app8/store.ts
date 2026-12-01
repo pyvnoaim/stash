@@ -4,10 +4,10 @@
  * sync to the server comes with the rebuilt server.
  */
 import { useSyncExternalStore } from 'react'
-import { migrate, tagsOf, titleOf, type Doc, type Folder, type Note } from '../lib/notes.ts'
+import { FOLDER_COLORS, mentionIn, migrate, nearestColor, relink, tagsOf, titleOf, type Doc, type Folder, type Note } from '../lib/notes.ts'
 
 export type { Doc, Folder, Note }
-export { tagsOf, titleOf }
+export { FOLDER_COLORS, tagsOf, titleOf }
 
 export type View = { kind: 'notes', folder: string | null, tag: string | null }
   | { kind: 'tasks', scope: 'today' | 'week' | null }
@@ -283,6 +283,40 @@ export function remove(id: string) {
   set({ sel: list[0]?.id ?? null })
   toast(`Deleted “${titleOf(n) || 'Untitled'}”`, () => { withNote(id, (x) => { const { deletedAt: _, ...rest } = x; return rest }); set({ sel: id }); closeToast() })
 }
+/* Put back what an edit to other notes changed, each note only if nobody touched it since. */
+const undoBodies = (was: Map<string, [before: string, after: string]>) => () => {
+  set({ doc: { ...state.doc, notes: state.doc.notes.map((n) => { const w = was.get(n.id); return w && n.body === w[1] ? { ...n, body: w[0] } : n }) } })
+  closeToast()
+}
+
+/** A note renamed from `from` to `to`: every [[from]] in other notes follows it. Not when another
+ *  note still has the old title, whose links those are now. */
+export function relinkAll(id: string, from: string, to: string) {
+  if (!from || !to || from.toLowerCase() === to.toLowerCase()) return
+  if (live(state.doc).some((n) => n.id !== id && titleOf(n).toLowerCase() === from.toLowerCase())) return
+  const was = new Map<string, [string, string]>()
+  const notes = state.doc.notes.map((n) => {
+    if (n.deletedAt) return n
+    const body = relink(n.body, from, to)
+    if (body === n.body) return n
+    was.set(n.id, [n.body, body])
+    // their words did not change, only where a link points: no note jumps to the top of the list
+    return { ...n, body }
+  })
+  if (!was.size) return
+  set({ doc: { ...state.doc, notes } })
+  toast(`Updated links in ${was.size} note${was.size > 1 ? 's' : ''}`, undoBodies(was))
+}
+
+/** Turn the first plain mention of `title` in a note into a [[link]], keeping its words as they are. */
+export function linkMention(id: string, title: string) {
+  const n = state.doc.notes.find((x) => x.id === id)
+  const m = n && mentionIn(n.body, title)
+  if (!n || !m) return
+  const body = n.body.slice(0, m.at) + '[[' + n.body.slice(m.at, m.at + m.len) + ']]' + n.body.slice(m.at + m.len)
+  withNote(id, (x) => ({ ...x, body }))
+  toast(`Linked in “${titleOf(n) || 'Untitled'}”`, undoBodies(new Map([[id, [n.body, body]]])))
+}
 export const restore = (id: string) => withNote(id, (x) => { const { deletedAt: _, ...rest } = x; return rest })
 
 /** Tick or untick the checkbox on `line` of a note. */
@@ -324,6 +358,15 @@ export function addFolder(parent: string | null = null) {
   set({ doc: { ...state.doc, folders: [...state.doc.folders, f] } })
   return f.id
 }
+/** Which of the eight a folder shows, or null. `color: null` takes the parent's, `'none'` is no
+ *  colour even under a coloured parent (nearestColor reads it as none). */
+export function folderColorKey(d: Doc, id: string | null): string | null {
+  const f = id ? d.folders.find((x) => x.id === id) : undefined
+  return (f && nearestColor(f.color ?? (f.parent ? d.folders.find((x) => x.id === f.parent)?.color ?? null : null))) || null
+}
+export const folderColor = (d: Doc, id: string | null) => { const c = folderColorKey(d, id); return c ? `var(--f-${c})` : undefined }
+export const setFolderColor = (id: string, color: string | null) =>
+  set({ doc: { ...state.doc, folders: state.doc.folders.map((f) => (f.id === id ? { ...f, color } : f)) } })
 export const renameFolder = (id: string, name: string) => {
   const n = name.trim()
   if (n) set({ doc: { ...state.doc, folders: state.doc.folders.map((f) => (f.id === id ? { ...f, name: n } : f)) } })

@@ -5,11 +5,11 @@
  * The note's first line, its title, lives in its own field above this, so the text here is the rest.
  */
 import { useEffect, useRef } from 'react'
-import { EditorState, Prec, RangeSetBuilder, type Range } from '@codemirror/state'
-import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import { EditorState, Prec, RangeSetBuilder, StateEffect, StateField, type Range } from '@codemirror/state'
+import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder, showTooltip, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { resolveDay } from '../lib/notes.ts'
-import { bucket, dayLabel, toast, uploadPicture } from './store.ts'
+import { bucket, dayLabel, getState, live, titleOf, toast, uploadPicture } from './store.ts'
 
 class Check extends WidgetType {
   readonly on: boolean
@@ -209,6 +209,83 @@ function insertPictures(v: EditorView, files: File[], e: Event, at?: number) {
   return true
 }
 
+/* `[[` opens a list of notes to link to, narrowed as you type; ↑↓ pick, Enter or Tab puts the title in
+   and closes the brackets, Esc closes the list. Written on CodeMirror's own tooltip rather than taken
+   from @codemirror/autocomplete, which brings the language package and its parser along. */
+interface LinkList { from: number, items: string[], i: number }
+const pickFx = StateEffect.define<number>()
+const closeFx = StateEffect.define<null>()
+
+function linkList(titles: () => string[]) {
+  const field = StateField.define<LinkList | null>({
+    create: () => null,
+    update(v, tr) {
+      for (const e of tr.effects) {
+        if (e.is(closeFx)) return null
+        if (e.is(pickFx) && v) return { ...v, i: (e.value + v.items.length) % v.items.length }
+      }
+      // opened by typing only; moving the cursor keeps it in step or closes it
+      if (!tr.docChanged && !(v && tr.selection)) return v
+      const sel = tr.state.selection.main
+      const ln = tr.state.doc.lineAt(sel.head)
+      const m = sel.empty && ln.text.slice(0, sel.head - ln.from).match(/\[\[([^\]\n]*)$/)
+      if (!m) return null
+      const q = m[1].toLowerCase()
+      const items = titles().filter((t) => t.toLowerCase().includes(q))
+        .sort((a, b) => Number(!a.toLowerCase().startsWith(q)) - Number(!b.toLowerCase().startsWith(q)))
+        .slice(0, 8)
+      return items.length ? { from: sel.head - m[1].length, items, i: 0 } : null
+    },
+    provide: (f) => showTooltip.from(f, (v) => v && {
+      pos: v.from - 2,
+      create: (view) => {
+        const dom = document.createElement('div')
+        dom.className = 'cm-links'
+        dom.setAttribute('role', 'listbox')
+        v.items.forEach((t, i) => {
+          const o = document.createElement('div')
+          o.className = 'cm-links-o'
+          o.setAttribute('role', 'option')
+          o.setAttribute('aria-selected', String(i === v.i))
+          o.textContent = t
+          o.onmousedown = (e) => { e.preventDefault(); accept(view, i) }
+          dom.append(o)
+        })
+        return { dom }
+      },
+    }),
+  })
+  const accept = (view: EditorView, i?: number) => {
+    const v = view.state.field(field)
+    if (!v) return false
+    const head = view.state.selection.main.head
+    const closed = view.state.sliceDoc(head, head + 2) === ']]'
+    const text = v.items[i ?? v.i] + ']]'
+    view.dispatch({ changes: { from: v.from, to: closed ? head + 2 : head, insert: text }, selection: { anchor: v.from + text.length }, effects: closeFx.of(null) })
+    return true
+  }
+  const move = (d: number) => (view: EditorView) => {
+    const v = view.state.field(field)
+    if (!v) return false
+    view.dispatch({ effects: pickFx.of(v.i + d) })
+    return true
+  }
+  return [field, Prec.highest(keymap.of([
+    { key: 'ArrowDown', run: move(1) },
+    { key: 'ArrowUp', run: move(-1) },
+    { key: 'Enter', run: (view) => accept(view) },
+    { key: 'Tab', run: (view) => accept(view) },
+  ])), Prec.highest(EditorView.domEventHandlers({
+    // Esc closes the list and goes no further: the app's own Esc (back to search) must not see it
+    keydown: (e, view) => {
+      if (e.key !== 'Escape' || !view.state.field(field)) return false
+      e.preventDefault(); e.stopPropagation()
+      view.dispatch({ effects: closeFx.of(null) })
+      return true
+    },
+  }))]
+}
+
 export function Editor({ id, text, onChange, onLink, onTag, focusRef }: {
   id: string
   text: string
@@ -236,6 +313,8 @@ export function Editor({ id, text, onChange, onLink, onTag, focusRef }: {
           placeholder('Write…'),
           styling,
           dates,
+          linkList(() => [...new Map(live(getState().doc).filter((n) => n.id !== id).map(titleOf)
+            .filter((t) => t && !t.includes(']')).map((t) => [t.toLowerCase(), t])).values()]),
           EditorView.contentAttributes.of({ 'aria-label': 'Note', spellcheck: 'true' }),
           EditorView.updateListener.of((u) => { if (u.docChanged) cb.current.onChange(u.state.doc.toString()) }),
           EditorView.domEventHandlers({

@@ -17,6 +17,7 @@
   --red: oklch(66.3% 0.224 28.3);
   --pop: oklch(21.5% 0.01 264.3);
   --pop-edge: inset 0 0 0 1px oklch(100% 0 0 / 0.08), 0 24px 60px oklch(0% 0 0 / 0.55), 0 4px 12px oklch(0% 0 0 / 0.3);
+  --f-l: 72%;
   color-scheme: dark;
 }
 [data-theme='light'] {
@@ -29,6 +30,7 @@
   --red: oklch(55% 0.2 28.3);
   --pop: oklch(99.5% 0 0);
   --pop-edge: inset 0 0 0 1px oklch(0% 0 0 / 0.08), 0 24px 60px oklch(0% 0 0 / 0.16), 0 4px 12px oklch(0% 0 0 / 0.06);
+  --f-l: 60%;
   color-scheme: light;
 }
 :root {
@@ -357,3 +359,25 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .amt { flex: none; width: 104px; text-align: right; font-variant-numeric: tabular-nums; }
 .amt small { margin-left: 2px; color: var(--muted); font-size: 12px; }
 @media (max-width: 520px) { .swhen { width: auto; } .amt { width: auto; } }
+
+/* ---------- linking: the [[ list, and the "Link" beside a mention ---------- */
+.ed .cm-editor .cm-tooltip { border: 0; background: none; }
+.cm-links { min-width: 220px; max-width: 360px; padding: 4px; background: var(--pop); border-radius: 12px; box-shadow: var(--pop-edge); font-family: inherit; font-size: 14px; }
+.cm-links-o { height: 32px; padding: 0 8px; border-radius: 8px; line-height: 32px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+.cm-links-o:hover { background: var(--hover); }
+.cm-links-o[aria-selected="true"] { background: var(--sel); }
+.mention { display: inline-flex; align-items: baseline; gap: 6px; }
+.mlink { padding: 0; border: 0; background: none; color: inherit; font-size: 11px; cursor: pointer; transition: color 240ms var(--ease); }
+.mlink:hover { color: var(--fg); }
+
+/* ---------- folder colours: muted, one lightness per theme; shown only on a folder's icon and as a dot ---------- */
+:root {
+  --f-red: oklch(var(--f-l) 0.13 25); --f-orange: oklch(var(--f-l) 0.12 60); --f-yellow: oklch(var(--f-l) 0.11 90); --f-green: oklch(var(--f-l) 0.11 150);
+  --f-teal: oklch(var(--f-l) 0.09 195); --f-blue: oklch(var(--f-l) 0.11 250); --f-purple: oklch(var(--f-l) 0.12 300); --f-pink: oklch(var(--f-l) 0.12 350);
+}
+.swatches { display: flex; gap: 6px; padding: 4px 8px 8px; }
+.menu .swatches button.sw { width: 18px; height: 18px; padding: 0; border-radius: 50%; flex: none; }
+.menu .swatches button.sw[aria-checked="true"] { box-shadow: 0 0 0 2px var(--pop), 0 0 0 3.5px var(--fg); }
+.menu .swatches button.sw.none { background: linear-gradient(135deg, transparent 45%, var(--muted) 45% 55%, transparent 55%); box-shadow: inset 0 0 0 1px var(--line); }
+.menu .swatches button.sw.none[aria-checked="true"] { box-shadow: inset 0 0 0 1px var(--line), 0 0 0 2px var(--pop), 0 0 0 3.5px var(--fg); }
+.fdot { display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; vertical-align: 1px; }

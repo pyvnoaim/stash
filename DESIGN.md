@@ -19,6 +19,10 @@ calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/ap
 - The sidebar and the top bar sit on the ground. The note list is a panel: a faint fill and a
   hairline edge, see-through, so it reads apart from the sidebar. Only sheets are solid.
 - One accent (`--acc`, citron): focus, a ticked checkbox (and the list's bar of them), the caret, a selected picture. Nothing else.
+- Folder colours (`--f-red`…, eight muted ones, set per theme) are the one exception, and only as a
+  mark: the folder's icon (sidebar, the list's group heading, the note's Folder chip) and a small dot
+  by the folder's name in a flat list. Never a fill or a text colour. A sub-folder without its own
+  takes its parent's. Picked from the folder's right-click menu.
 - Hover is a faint fill (`--hover`), selection a slightly stronger one (`--sel`). No side bars, ever.
 
 ## The screen

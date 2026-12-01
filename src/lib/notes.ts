@@ -65,6 +65,43 @@ export function resolveDay(word: string, today = localToday()): string | null {
 
 export const titleOf = (n: Pick<Note, 'body'>) => n.body.split('\n', 1)[0].replace(/^#\s+/, '').trim()
 
+/** The colours a folder can have: muted, each a token in src/app8/app.css (`--f-red`…) set per theme. */
+export const FOLDER_COLORS = ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'] as const
+/* Stash 7 stored any hex colour; it shows as the one of the eight closest in hue, so an old
+   bright red sits as quietly as the rest. Grey and other hueless colours show as none. */
+const HUES: [typeof FOLDER_COLORS[number], number][] = [['red', 5], ['orange', 30], ['yellow', 52], ['green', 120], ['teal', 175], ['blue', 215], ['purple', 275], ['pink', 330]]
+export function nearestColor(c: string | null): string | null {
+  if (!c || (FOLDER_COLORS as readonly string[]).includes(c)) return c
+  const m = c.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i)
+  if (!m) return null
+  const h = m[1].length === 3 ? [...m[1]].map((x) => x + x).join('') : m[1]
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b)
+  if (d < 0.1) return null
+  const hue = (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60
+  const dist = (x: number) => Math.min(Math.abs(hue - x), 360 - Math.abs(hue - x))
+  return HUES.reduce((a, b) => (dist(b[1]) < dist(a[1]) ? b : a))[0]
+}
+
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Every `[[from]]` (any case) in a note's text pointed at `to` instead: a renamed note keeps its links. */
+export const relink = (body: string, from: string, to: string) =>
+  body.replace(new RegExp(`\\[\\[${esc(from)}\\]\\]`, 'giu'), () => `[[${to}]]`)
+
+/** Where `title` first stands in a note's text as a word of its own, or null. Never in its title
+ *  line, a [[link]], inline code, a markdown link's address, a bare URL or a #tag: wrapping any of
+ *  those in [[ ]] would break it. Titles under 4 letters never count: "Car" would turn up everywhere. */
+export function mentionIn(body: string, title: string): { at: number, len: number } | null {
+  const start = body.indexOf('\n')
+  if (title.trim().length < 4 || start < 0) return null
+  const skip = '\\[\\[[^\\]]*\\]\\]|`[^`\\n]*`|\\]\\([^)]*\\)|https?:\\/\\/\\S+'
+  const re = new RegExp(`${skip}|(?<![\\p{L}\\p{N}#/_-])(${esc(title.trim())})(?![\\p{L}\\p{N}_-])`, 'giu')
+  re.lastIndex = start
+  for (let m; (m = re.exec(body));) if (m[1] !== undefined) return { at: m.index, len: m[1].length }
+  return null
+}
+
 /** `#tag` words in the text, lower case, each once. A heading's `# ` is not a tag, nor is `#8673`. */
 export const tagsOf = (body: string) =>
   [...new Set([...body.matchAll(/(?:^|\s)#(\p{L}[\p{L}\p{N}_-]*)/gu)].map((m) => m[1].toLowerCase()))]

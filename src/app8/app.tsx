@@ -4,11 +4,12 @@ import {
 } from 'lucide-react'
 import { Editor } from './editor.tsx'
 import * as core from '../lib/core.ts'
+import { mentionIn } from '../lib/notes.ts'
 import { signIn } from './sync.ts'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, pinClip, readClips, removeClip, thumbUrl, type Clip } from './mac.ts'
 import {
-  addFolder, addSub, addTag, bucketCounts, byFolder, factsOf, folderCounts, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
-  remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
+  addFolder, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, bucketCounts, byFolder, factsOf, folderCounts, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
+  linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
   toggleLine, useStore, visibleNotes, type Doc, type Note, type State, type TaskRow,
 } from './store.ts'
 
@@ -39,7 +40,7 @@ const ago = (t: number) => {
 }
 /** One row of the note list. Memoised on the note itself: typing in one note redraws its row and
  *  no other, instead of every row in the list on every keystroke. */
-const NoteRow = memo(function NoteRow({ n, on, act, folder }: { n: Note, on: boolean, act: RowActions, folder?: string }) {
+const NoteRow = memo(function NoteRow({ n, on, act, folder, color }: { n: Note, on: boolean, act: RowActions, folder?: string, color?: string }) {
   const f = factsOf(n)
   const all = f.tasks.length + f.done
   return (
@@ -52,7 +53,7 @@ const NoteRow = memo(function NoteRow({ n, on, act, folder }: { n: Note, on: boo
       <b className="nt">{titleOf(n) || 'Untitled'}</b>
       {f.preview && <span className="np">{f.preview}</span>}
       <span className="nm">
-        <span>{ago(n.edited)}{folder && ' · ' + folder}</span>
+        <span>{ago(n.edited)}{folder && <> · {color && <i className="fdot" style={{ background: color }} />}{folder}</>}</span>
         {all > 0 && <span className="nbar" title={`${f.done} of ${all} done`}><span className="track"><i style={{ width: `${Math.round(f.done / all * 100)}%` }} /></span>{f.done}/{all}</span>}
       </span>
     </button>
@@ -64,7 +65,7 @@ const words = (s: string) => s.replace(/[#*[\]@>-]/g, ' ').split(/\s+/).filter(B
 const textOf = (n: Note) => { const i = n.body.indexOf('\n'); return i < 0 ? '' : n.body.slice(i + 1).replace(/^\n/, '') }
 
 /* ---------- the sidebar: a tree, each child hung off its parent's icon ---------- */
-interface Node { folder?: string, add?: () => void, key: string, label: string, icon: LucideIcon | null, n?: number | string, late?: boolean, on?: boolean, go?: () => void, fold?: string, kids?: Node[], mt?: boolean, more?: boolean, drop?: string | null }
+interface Node { folder?: string, color?: string, add?: () => void, key: string, label: string, icon: LucideIcon | null, n?: number | string, late?: boolean, on?: boolean, go?: () => void, fold?: string, kids?: Node[], mt?: boolean, more?: boolean, drop?: string | null }
 interface Row extends Node { depth: number, d: string, open: boolean }
 /* The whole tree's lines are one path in one SVG, every point drawn once: drawn row by row, the
    see-through ends of neighbouring pieces overlapped by a fraction of a pixel and showed as seams. */
@@ -130,7 +131,7 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
   const ranked = [...tagCount].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
   const CAP = 5
   const folderNode = (f: Doc['folders'][number]): Node => ({
-    key: f.id, folder: f.id, label: f.name, icon: P.folder, n: counts.get(f.id) || '',
+    key: f.id, folder: f.id, color: folderColor(s.doc, f.id), label: f.name, icon: P.folder, n: counts.get(f.id) || '',
     on: v.kind === 'notes' && v.folder === f.id, go: () => setView({ kind: 'notes', folder: f.id, tag: null }), drop: f.id,
     kids: s.doc.folders.filter((k) => k.parent === f.id).map(folderNode),
   })
@@ -184,7 +185,7 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
           onDragLeave={droppable ? () => setOver(null) : undefined}
           onDrop={droppable ? (e) => { e.preventDefault(); setOver(null); move(e.dataTransfer.getData('text/stash-note'), r.drop ?? null) } : undefined}
         >
-          {r.icon ? <Icon d={r.icon} /> : <span style={{ width: 16 }} />}
+          {r.icon ? <Icon d={r.icon} style={r.color ? { color: r.color } : undefined} /> : <span style={{ width: 16 }} />}
           <span className="one">{r.label}</span>
           {r.n !== undefined && r.n !== '' && <span className={'n' + (r.late ? ' late' : '')}>{r.n}</span>}
         </button>
@@ -210,10 +211,19 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
       {fmenu && (() => {
         const f = s.doc.folders.find((x) => x.id === fmenu.id)
         if (!f) return null
+        const shown = folderColorKey(s.doc, f.id)
         return (
           <Menu at={fmenu} onClose={() => setFmenu(null)}>
             <button type="button" role="menuitem" onClick={() => { setEditing(f.id); setFmenu(null) }}><Icon d={Pencil} size={15} />Rename</button>
             {!f.parent && <button type="button" role="menuitem" onClick={() => { setUi({ fold: { ...s.ui.fold, folders: false } }); setEditing(addFolder(f.id)); setFmenu(null) }}><Icon d={FolderPlus} size={15} />New folder inside</button>}
+            <hr />
+            <div className="lab">Colour</div>
+            <div className="swatches">
+              <button type="button" role="menuitemradio" aria-checked={!shown} aria-label="No colour" title="No colour" className="sw none" onClick={() => { setFolderColor(f.id, f.parent ? 'none' : null); setFmenu(null) }} />
+              {FOLDER_COLORS.map((c) => (
+                <button key={c} type="button" role="menuitemradio" aria-checked={shown === c} aria-label={c[0].toUpperCase() + c.slice(1)} title={c[0].toUpperCase() + c.slice(1)} className="sw" style={{ background: `var(--f-${c})` }} onClick={() => { setFolderColor(f.id, c); setFmenu(null) }} />
+              ))}
+            </div>
             <hr />
             <button type="button" role="menuitem" className="del" onClick={() => { removeFolder(f.id); setFmenu(null) }}><Icon d={P.trash} size={15} />Delete folder</button>
           </Menu>
@@ -252,9 +262,9 @@ function Rail({ s, off }: { s: State, off: boolean }) {
       {btn('Settings', P.settings, v.kind === 'settings', () => setView({ kind: 'settings' }))}
       {pop && (
         <div className="popover scroll" style={{ top: pop === 'tags' ? 200 : 160, maxHeight: 360, overflow: 'auto' }}>
-          {(pop === 'folders' ? s.doc.folders.map((f) => ({ k: f.id, label: folderPath(s.doc, f.id), d: P.folder, go: () => setView({ kind: 'notes', folder: f.id, tag: null }) }))
-            : tags.map((t) => ({ k: t, label: t, d: P.tag, go: () => setView({ kind: 'notes', folder: null, tag: t }) }))).map((r) => (
-            <button key={r.k} type="button" className="nav" onClick={() => { setPop(null); r.go() }}><Icon d={r.d} /><span className="one">{r.label}</span></button>
+          {(pop === 'folders' ? s.doc.folders.map((f) => ({ k: f.id, label: folderPath(s.doc, f.id), d: P.folder, color: folderColor(s.doc, f.id), go: () => setView({ kind: 'notes', folder: f.id, tag: null }) }))
+            : tags.map((t) => ({ k: t, label: t, d: P.tag, color: undefined as string | undefined, go: () => setView({ kind: 'notes', folder: null, tag: t }) }))).map((r) => (
+            <button key={r.k} type="button" className="nav" onClick={() => { setPop(null); r.go() }}><Icon d={r.d} style={{ color: r.color }} /><span className="one">{r.label}</span></button>
           ))}
         </div>
       )}
@@ -301,6 +311,21 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
   const tags = tagsOf(note.body)
   const title = titleOf(note)
   const back = live(s.doc).filter((n) => n.id !== note.id && factsOf(n).links.includes(title.toLowerCase()))
+  // notes that name this one without linking it; 10 at first, the rest one click away
+  const [allMentions, setAllMentions] = useState(false)
+  // ponytail: scans every note on each edit, the cheap includes() first; index words if it ever lags
+  const mentions = useMemo(() => live(s.doc).filter((n) => n.id !== note.id && !back.includes(n) && factsOf(n).lower.includes(title.toLowerCase()) && mentionIn(n.body, title)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [s.doc, note.id, title])
+  useEffect(() => setAllMentions(false), [note.id])
+  /* the title as it was when you started typing in it: leaving the field renames its links. Also when
+     the sheet goes away with the field still focused (⌘N opens another note): React sends no blur then */
+  const titleWas = useRef<string | null>(null)
+  const titleNow = useRef(title)
+  titleNow.current = title
+  const relinkNow = () => { if (titleWas.current !== null) relinkAll(note.id, titleWas.current, titleNow.current); titleWas.current = null }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => relinkNow, [note.id])
   const openLink = (t: string) => {
     const hit = live(s.doc).find((n) => titleOf(n).toLowerCase() === t.toLowerCase())
     if (hit) select(hit.id); else create(t)
@@ -313,6 +338,8 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
           <input
             className="title" aria-label="Title" placeholder="Untitled" value={title}
             onChange={(e) => setTitle(note.id, e.target.value)}
+            onFocus={() => { titleWas.current = title }}
+            onBlur={relinkNow}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); focusRef.current?.() } }}
           />
           <div className="props">
@@ -323,7 +350,7 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
             </label>
             {due && <button type="button" className="pcx" aria-label="Clear date" onClick={() => setDue(note.id, null)}><Icon d={P.x} size={10} w={2.25} /></button>}
             <label className="pc">
-              <Icon d={P.folder} size={14} />
+              <Icon d={P.folder} size={14} style={{ color: folderColor(s.doc, note.folder) }} />
               <span>{folderPath(s.doc, note.folder)}</span>
               <select aria-label="Move to folder" value={note.folder ?? ''} onChange={(e) => move(note.id, e.target.value || null)}>
                 <option value="">No folder</option>
@@ -360,6 +387,18 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'baseline' }}>
               <span>Linked from</span>
               {back.map((b) => <button key={b.id} type="button" className="lnk" onClick={() => select(b.id)}>{titleOf(b)}</button>)}
+            </div>
+          )}
+          {mentions.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'baseline' }}>
+              <span>Mentioned in</span>
+              {(allMentions ? mentions : mentions.slice(0, 10)).map((m) => (
+                <span key={m.id} className="mention">
+                  <button type="button" className="lnk" onClick={() => select(m.id)}>{titleOf(m) || 'Untitled'}</button>
+                  <button type="button" className="mlink" onClick={() => linkMention(m.id, title)} aria-label={`Link from ${titleOf(m) || 'Untitled'}`}>Link</button>
+                </span>
+              ))}
+              {!allMentions && mentions.length > 10 && <button type="button" className="lnk" onClick={() => setAllMentions(true)}>Show all {mentions.length}</button>}
             </div>
           )}
           <div className="nfoot-row">
@@ -972,11 +1011,11 @@ export default function App() {
                   {list.map((n, i) => grouped ? (
                     <Fragment key={n.id}>
                       {n.folder !== list[i - 1]?.folder && (
-                        <div className="fhead"><Icon d={P.folder} size={13} /><span className="one">{folderPath(s.doc, n.folder)}</span><span className="c">{perFolder.get(n.folder)}</span></div>
+                        <div className="fhead"><Icon d={P.folder} size={13} style={{ color: folderColor(s.doc, n.folder) }} /><span className="one">{folderPath(s.doc, n.folder)}</span><span className="c">{perFolder.get(n.folder)}</span></div>
                       )}
                       <NoteRow n={n} on={n.id === cur?.id} act={rowAct} />
                     </Fragment>
-                  ) : <NoteRow key={n.id} n={n} on={n.id === cur?.id} act={rowAct} folder={v.kind === 'notes' && v.folder ? undefined : n.folder ? folderPath(s.doc, n.folder) : undefined} />)}
+                  ) : <NoteRow key={n.id} n={n} on={n.id === cur?.id} act={rowAct} folder={v.kind === 'notes' && v.folder ? undefined : n.folder ? folderPath(s.doc, n.folder) : undefined} color={folderColor(s.doc, n.folder)} />)}
                   {!list.length && !canCreate && <p className="muted" style={{ padding: '8px 12px', fontSize: 14 }}>{q ? 'Nothing matches.' : 'No notes here yet. Type a title above and press Enter.'}</p>}
                 </div>
                 <div className={'keys' + (focus ? ' on' : '')}><span><b>⏎</b> open or create</span><span><b>↑↓</b> move</span><span><b>esc</b> clear</span></div>
