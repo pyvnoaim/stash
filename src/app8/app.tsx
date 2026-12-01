@@ -617,6 +617,12 @@ function SubsSheet({ s }: { s: State }) {
     .sort((a, b) => (a.next ?? '9999').localeCompare(b.next ?? '9999') || a.x.name.localeCompare(b.x.name))
   const month = list.reduce((n, { x }) => n + core.monthlyCost(x), 0)
   const count = (k: string) => s.doc.subs.filter((x) => x.kind === k).length
+  const today = TODAY(), monthEnd = today.slice(0, 8) + '31'
+  const when = (next: string | null) => !next ? 'none' : bucket(next, today) !== 'later' ? 'week' : next <= monthEnd ? 'month' : 'later'
+  const groups = (['week', 'month', 'later', 'none'] as const).map((key) => {
+    const rows = list.filter((r) => when(r.next) === key)
+    return { key, rows, label: { week: 'This week', month: 'Later this month', later: 'Later', none: 'No date' }[key], sum: rows.reduce((n, r) => n + r.x.cost, 0) }
+  }).filter((g) => g.rows.length)
   return (
     <section className="sheet" aria-label="Subscriptions"><div className="sheet-scroll scroll">
       <div className="set">
@@ -631,8 +637,11 @@ function SubsSheet({ s }: { s: State }) {
             ))}
           </div>
         </div>
-        <div className="group subs">
-          {list.map(({ x, next }) => open === x.id ? (
+        {groups.map((g) => (
+          <div key={g.key}>
+            <div className="group-head subs-gh"><span>{g.label}</span><span>{money.format(g.sum)}</span></div>
+            <div className="group subs">
+              {g.rows.map(({ x, next }) => open === x.id ? (
             <div key={x.id} className="srow subedit">
               <label className="f wide">Name<input autoFocus={!x.name} value={x.name} placeholder="Netflix" onChange={(e) => updateSub(x.id, { name: e.target.value })} /></label>
               <label className="f">Cost<input type="number" inputMode="decimal" step="0.01" min="0" value={x.cost || ''} placeholder="0.00" onChange={(e) => updateSub(x.id, { cost: Math.max(0, Number(e.target.value) || 0) })} /></label>
@@ -643,16 +652,18 @@ function SubsSheet({ s }: { s: State }) {
                 <button type="button" className="btn del" onClick={() => { removeSub(x.id); setOpen(null) }}>Delete</button>
               </div>
             </div>
-          ) : (
-            <button key={x.id} type="button" className="srow subrow" onClick={() => setOpen(x.id)}>
-              <span className="lbl"><span className="one">{x.name || 'Untitled'}</span>
-                <small>{next ? `Next ${dayLabel(next)}` : 'No date'}{x.was !== undefined && x.was < x.cost ? ` · up from ${money.format(x.was)}` : ''}</small></span>
-              <span className="amt"><span>{money.format(x.cost)}<small> {PER[x.cycle]}</small></span>
-                {x.cycle !== 'monthly' && <small className="mo">{money.format(core.monthlyCost(x))} a month</small>}</span>
-            </button>
-          ))}
-          {!list.length && <div className="srow"><span className="lbl muted">{kind === 'expense' ? 'No subscriptions yet.' : 'No income yet.'}</span></div>}
-        </div>
+              ) : (
+                <button key={x.id} type="button" className="srow subrow" onClick={() => setOpen(x.id)}
+                  title={x.cycle === 'monthly' ? undefined : `${money.format(core.monthlyCost(x))} a month`}>
+                  <span className="one sname">{x.name || 'Untitled'}{x.was !== undefined && x.was < x.cost && <small className="up"> up from {money.format(x.was)}</small>}</span>
+                  <span className="swhen">{next ? dayLabel(next) : ''}</span>
+                  <span className="amt">{money.format(x.cost)}<small>{PER[x.cycle]}</small></span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+        {!list.length && <p className="muted">{kind === 'expense' ? 'No subscriptions yet.' : 'No income yet.'}</p>}
         <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => setOpen(addSub(kind))}>{kind === 'expense' ? 'Add subscription' : 'Add income'}</button>
       </div>
     </div></section>

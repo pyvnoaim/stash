@@ -106,7 +106,8 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .tr { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
 .tr path { fill: none; stroke: var(--tree); stroke-width: 1.5; stroke-linejoin: round; shape-rendering: geometricPrecision; }
 .side .row { height: 30px; }
-.side .nav { height: 28px; margin: 1px 0; }  /* a 2px gap, so a selected row and a hovered one never touch */
+.side .row { display: flex; align-items: center; }  /* centres the button; a flex box also keeps margins from collapsing */
+.side .nav { height: 28px; }  /* 2px short of the 30px row: a gap, so a selected row and a hovered one never touch */
 .side .row.gap { height: 40px; padding-top: 10px; margin-top: 0; }
 .side .row.gap .fold { top: 17px; }
 .fold { position: absolute; z-index: 1; left: 3px; top: 7px; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
@@ -310,14 +311,18 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 
-/* Subscriptions: a plain list like the notes, the cost where the eye lands, the month's total up top */
+/* Subscriptions: grouped by when each is due, one line a row: name, day, price in columns */
 .subs-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
 .subs-total { margin: 10px 0 0; color: var(--muted); font-variant-numeric: tabular-nums; }
 .subs-total b { color: var(--fg); font: 600 22px/1 var(--display); letter-spacing: -0.01em; margin-right: 4px; }
+.subs-gh { justify-content: space-between; padding: 0 0 6px; font-variant-numeric: tabular-nums; }
 .group.subs { background: none; box-shadow: none; display: flex; flex-direction: column; gap: 2px; margin: 0 -12px; }
 .subs .srow + .srow { border-top: 0; }
-.subs .srow { min-height: 52px; padding: 8px 12px; border-radius: 9px; }
+.subs .srow { min-height: 38px; padding: 6px 12px; border-radius: 9px; font-size: 15px; }
 .subs .subedit { border-radius: 12px; }
-.amt { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-size: 15px; font-variant-numeric: tabular-nums; }
-.amt small { color: var(--muted); font-size: 12px; }
-.amt .mo { margin-top: 2px; }
+.sname { flex: 1; }
+.sname .up { margin-left: 8px; color: var(--muted); font-size: 12px; }
+.swhen { flex: none; width: 110px; color: var(--muted); font-size: 13px; text-align: right; }
+.amt { flex: none; width: 104px; text-align: right; font-variant-numeric: tabular-nums; }
+.amt small { margin-left: 2px; color: var(--muted); font-size: 12px; }
+@media (max-width: 520px) { .swhen { width: auto; } .amt { width: auto; } }
