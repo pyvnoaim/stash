@@ -683,9 +683,17 @@ function OtherSheet({ s }: { s: State }) {
     return (
       <section className="sheet"><div className="sheet-scroll scroll"><div className="tasks">
         <div><h1>Trash</h1><p className="muted" style={{ margin: '6px 0 0' }}>Deleted notes wait here for 14 days.</p></div>
-        <div>{gone.map((n) => (
-          <div key={n.id} className="trow"><span style={{ flex: 1 }} className="one">{titleOf(n) || 'Untitled'}</span><button type="button" className="src" onClick={() => restore(n.id)}>Restore</button><button type="button" className="src" onClick={() => purge(n.id)}>Delete now</button></div>
-        ))}{!gone.length && <p className="muted">Trash is empty.</p>}</div>
+        <div className="gone-list">{gone.map((n) => {
+          const days = Math.floor((Date.now() - n.deletedAt!) / 864e5)
+          return (
+            <div key={n.id} className="gone">
+              <span className="gt"><span className="one">{titleOf(n) || 'Untitled'}</span>
+                <small>{days < 1 ? 'Deleted today' : `Deleted ${days} day${days === 1 ? '' : 's'} ago`} · {Math.max(0, 14 - days)} days left</small></span>
+              <button type="button" className="src" onClick={() => restore(n.id)}>Restore</button>
+              <button type="button" className="src del" onClick={() => purge(n.id)}>Delete now</button>
+            </div>
+          )
+        })}{!gone.length && <p className="muted">Trash is empty.</p>}</div>
       </div></div></section>
     )
   }

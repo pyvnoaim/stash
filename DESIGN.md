@@ -39,6 +39,11 @@ calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/ap
   "+ Tag"), always visible so nothing shifts on hover. The text is markdown in CodeMirror, styled as
   you type: markers show only on the line you are on, checkboxes are boxes, `@2026-12-04` is a date
   chip, pictures show as pictures. At the end: "Linked from", then one info line.
+- **Pages**: every sheet holds one centred column, a note at 66ch, Tasks, Trash, Subscriptions,
+  Settings and the Clipboard at 720px, so a wide window keeps its content in the middle instead of
+  leaving the right half empty. The sheet's padding and the note list's width grow with the window.
+- **Trash**: each note with when it was deleted and the days it has left; Restore and Delete now
+  show on hover.
 - **Narrow windows and phones**: one thing at a time. The list, or the note with "‹ Notes"; the
   sidebar is a drawer under the bar.
 

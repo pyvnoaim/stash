@@ -119,7 +119,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .popover { position: absolute; z-index: 5; left: 50px; width: 220px; padding: 4px; display: flex; flex-direction: column; gap: 1px; background: var(--pop); border-radius: 12px; box-shadow: var(--pop-edge); }
 
 /* the list */
-.list { flex: 0 0 320px; min-width: 0; display: flex; flex-direction: column; min-height: 0; padding: 8px 0 6px 6px; border-radius: 16px; background: color-mix(in oklab, var(--fg) 3%, transparent); box-shadow: var(--edge); }
+.list { flex: 0 0 clamp(280px, 24vw, 380px); min-width: 0; display: flex; flex-direction: column; min-height: 0; padding: 8px 0 6px 6px; border-radius: 16px; background: color-mix(in oklab, var(--fg) 3%, transparent); box-shadow: var(--edge); }
 .list-head { display: flex; align-items: baseline; justify-content: space-between; padding: 6px 12px 10px; }
 .list-head b { font-size: 14px; font-weight: 500; }
 .list-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; padding-right: 6px; }
@@ -151,9 +151,11 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 
 /* the sheet: editor, tasks, settings */
 .sheet { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--card); border-radius: 16px; box-shadow: var(--edge); }
-.sheet-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; padding: 40px 48px 28px; }
+/* padding grows with the window, so a wide one isn't a narrow page in a sea of space, nor a small one all margin */
+.sheet-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; padding: clamp(24px, 4vw, 56px) clamp(20px, 5vw, 72px) 28px; }
 /* a note fills the sheet: the editor takes the space, the info line sits at the bottom */
-.measure { flex: 1 0 auto; display: flex; flex-direction: column; width: 100%; max-width: 66ch; }
+/* every page is one centred column: a note at 66ch, the other pages at 720px */
+.measure { flex: 1 0 auto; display: flex; flex-direction: column; width: 100%; max-width: 66ch; margin-inline: auto; }
 .ed { flex: 1 0 auto; min-height: 120px; cursor: text; }
 .cm-placeholder { color: var(--muted); opacity: 0.7; }
 .title { width: 100%; margin: 0 0 6px; padding: 0; border: 0; background: transparent; outline: none; font: 600 30px/1.25 var(--display); font-stretch: 114%; letter-spacing: -0.02em; }
@@ -178,7 +180,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .tagin::placeholder { color: var(--muted); }
 .tagin:focus { width: 96px; background: var(--hover); }
 
-.nfoot { display: flex; flex-direction: column; gap: 6px; margin-top: 48px; color: color-mix(in oklab, var(--muted) 75%, transparent); font-size: 12px; font-variant-numeric: tabular-nums; }
+.nfoot { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 66ch; margin: 48px auto 0; color: color-mix(in oklab, var(--muted) 75%, transparent); font-size: 12px; font-variant-numeric: tabular-nums; }
 .nfoot-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
 .lnk { padding: 0; border: 0; background: none; color: var(--fg); cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; text-decoration-color: color-mix(in oklab, var(--fg) 30%, transparent); }
 
@@ -216,7 +218,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .chip.late { color: var(--red); background: color-mix(in oklab, var(--red) 14%, transparent); }
 
 /* tasks */
-.tasks { display: flex; flex-direction: column; gap: 32px; max-width: 760px; }
+.tasks { display: flex; flex-direction: column; gap: 32px; width: 100%; max-width: 720px; margin: 0 auto; }
 .tasks h1, .plain h1 { margin: 0; font: 600 30px/1.25 var(--display); font-stretch: 114%; letter-spacing: -0.02em; }
 .group-head { display: flex; align-items: baseline; gap: 8px; padding: 0 12px 6px; font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 .group-head.late { color: var(--red); }
@@ -225,6 +227,18 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .trow .src { flex: none; height: 24px; margin-top: 2px; padding: 0 8px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
 @media (hover: hover) { .trow .src:hover { background: var(--hover); color: var(--fg); } }
 .trow .chip { margin-top: 4px; }
+.gone-list { display: flex; flex-direction: column; gap: 2px; margin: 0 -12px; }
+.gone { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 12px; border-radius: 9px; }
+.gone .gt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
+.gone .gt small { color: var(--muted); font-size: 12px; }
+.gone .src { flex: none; height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
+@media (hover: hover) {
+  .gone:hover { background: var(--hover); }
+  .gone .src { opacity: 0; transition: opacity 240ms var(--ease), background-color 240ms var(--ease); }
+  .gone:hover .src, .gone .src:focus-visible { opacity: 1; }
+  .gone .src:hover { background: var(--hover); color: var(--fg); }
+  .gone .src.del:hover { color: var(--red); }
+}
 
 .plain { display: grid; place-items: center; height: 100%; text-align: center; }
 .plain p { margin: 8px 0 0; color: var(--muted); }
@@ -233,7 +247,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .seg button.on { background: var(--sel); color: var(--fg); }
 
 /* settings: grouped rows, label on the left, the control on the right */
-.set { width: 100%; max-width: 620px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
+.set { width: 100%; max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
 .set h1 { margin: 0 0 4px; font: 600 30px/1.25 var(--display); font-stretch: 114%; letter-spacing: -0.02em; }
 .set h2 { margin: 0 0 8px 4px; color: var(--muted); font-size: 12px; font-weight: 500; }
 .group { border-radius: 12px; background: color-mix(in oklab, var(--fg) 2.5%, transparent); box-shadow: var(--edge); }
@@ -273,7 +287,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .clip-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
 .clip-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px 0 20px; }
 .clip-bar .btn { display: inline-flex; align-items: center; gap: 6px; }
-.clip-view { max-width: 760px; }
+.clip-view { width: 100%; max-width: 720px; margin: 0 auto; }
 .clip-full { display: block; max-width: 100%; max-height: 70vh; border-radius: 12px; box-shadow: var(--edge); background: var(--hover); }
 .clip-pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 16px/1.6 var(--font); }
 .clip-title { margin: 0 0 8px; font: 600 22px/1.3 var(--display); font-stretch: 114%; }
