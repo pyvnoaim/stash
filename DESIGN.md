@@ -18,7 +18,7 @@ calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/ap
 
 - The sidebar and the top bar sit on the ground. The note list is a panel: a faint fill and a
   hairline edge, see-through, so it reads apart from the sidebar. Only sheets are solid.
-- One accent (`--acc`, citron): focus, a ticked checkbox, the caret, a selected picture. Nothing else.
+- One accent (`--acc`, citron): focus, a ticked checkbox (and the list's bar of them), the caret, a selected picture. Nothing else.
 - Hover is a faint fill (`--hover`), selection a slightly stronger one (`--sel`). No side bars, ever.
 
 ## The screen
@@ -31,6 +31,10 @@ calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/ap
   one SVG path so no stroke is drawn twice. Notes, Tasks (Today, This week), Folders, Tags (the five
   most used, then "Show more"), and Subscriptions, Trash, Settings at the foot. Closing it lets the
   page slide over it and leaves an icon rail, the icons exactly where they were.
+- **Note list**: all notes are grouped by folder, the folder edited most recently first; a folder,
+  a tag or a search shows a flat list. A row: the title (two lines at most, never cut short at one),
+  two lines of its text when it has any, then a quiet line with when it was edited, its folder when
+  the list is not grouped, and a small bar of ticked checkboxes ("2/6") when it has any.
 - **Note**: the title is a field of its own; under it one quiet row of properties (Date, Folder, tags,
   "+ Tag"), always visible so nothing shifts on hover. The text is markdown in CodeMirror, styled as
   you type: markers show only on the line you are on, checkboxes are boxes, `@2026-12-04` is a date

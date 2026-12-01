@@ -104,8 +104,15 @@ export function visibleNotes(s: State): Note[] {
   if (s.view.kind === 'notes' && s.view.tag) list = list.filter((n) => factsOf(n).tags.includes(s.view.kind === 'notes' ? s.view.tag! : ''))
   if (q) list = q.startsWith('#') ? list.filter((n) => factsOf(n).tags.includes(q.slice(1)))
     : list.filter((n) => factsOf(n).lower.includes(q))
-  return [...list].sort((a, b) => b.edited - a.edited)
+  list = [...list].sort((a, b) => b.edited - a.edited)
+  if (!byFolder(s)) return list
+  // grouped by folder, the folder edited most recently first, so ↑↓ walks the list as it is drawn
+  const rank = new Map<string | null, number>()
+  list.forEach((n) => { if (!rank.has(n.folder)) rank.set(n.folder, rank.size) })
+  return list.sort((a, b) => rank.get(a.folder)! - rank.get(b.folder)! || b.edited - a.edited)
 }
+/** All notes, unfiltered: the list groups by folder. A folder, a tag or a search shows a flat list. */
+export const byFolder = (s: State) => s.view.kind === 'notes' && !s.view.folder && !s.view.tag && !s.q.trim()
 
 export const folderPath = (d: Doc, id: string | null): string => {
   const f = d.folders.find((x) => x.id === id)
@@ -121,14 +128,16 @@ const DATE = /@(\d{4}-\d{2}-\d{2})/
 /* What a note says about itself (its open tasks, tags, [[links]] and list preview), worked out once
    per version of the note. A note object only changes when the note does, so typing in one note
    re-reads that note alone instead of every note on every keystroke. */
-export interface Facts { tasks: { line: number, text: string, due: string | null }[], tags: string[], links: string[], preview: string, /** for search */ lower: string }
+export interface Facts { tasks: { line: number, text: string, due: string | null }[], /** ticked checkboxes */ done: number, tags: string[], links: string[], preview: string, /** for search */ lower: string }
 const facts = new WeakMap<Note, Facts>()
 export function factsOf(n: Note): Facts {
   let f = facts.get(n)
   if (f) return f
   const tasks: Facts['tasks'] = []
+  let done = 0
   const lines = n.body.split('\n')
   lines.forEach((line, i) => {
+    if (/^\s*- \[[xX]\] /.test(line)) done++
     const m = line.match(TASK)
     if (!m) return
     const dm = m[2].match(DATE)
@@ -137,10 +146,11 @@ export function factsOf(n: Note): Facts {
   const first = lines.slice(1).find((x) => x.trim() && !/^#+ /.test(x) && !/^!\[/.test(x.trim()) && !/^(#[\p{L}\p{N}_-]+\s*)+$/u.test(x.trim()))
   f = {
     tasks,
+    done,
     tags: tagsOf(n.body),
     links: [...n.body.matchAll(/\[\[([^\]]+)\]\]/g)].map((m) => m[1].toLowerCase()),
     lower: n.body.toLowerCase(),
-    preview: first ? first.replace(/^- \[.\] |^> /, '').replace(/\*\*|\[\[|\]\]|@\d{4}-\d{2}-\d{2}/g, '').trim() : 'No text yet',
+    preview: first ? first.replace(/^- \[.\] |^> /, '').replace(/\*\*|\[\[|\]\]|@\d{4}-\d{2}-\d{2}/g, '').trim() : '',
   }
   facts.set(n, f)
   return f

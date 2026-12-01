@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlignLeft, AtSign, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, X, type LucideIcon,
 } from 'lucide-react'
@@ -7,7 +7,7 @@ import * as core from '../lib/core.ts'
 import { signIn } from './sync.ts'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, pinClip, readClips, removeClip, thumbUrl, type Clip } from './mac.ts'
 import {
-  addFolder, addSub, addTag, bucketCounts, factsOf, folderCounts, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
+  addFolder, addSub, addTag, bucketCounts, byFolder, factsOf, folderCounts, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
   remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
   toggleLine, useStore, visibleNotes, type Doc, type Note, type State, type TaskRow,
 } from './store.ts'
@@ -39,7 +39,9 @@ const ago = (t: number) => {
 }
 /** One row of the note list. Memoised on the note itself: typing in one note redraws its row and
  *  no other, instead of every row in the list on every keystroke. */
-const NoteRow = memo(function NoteRow({ n, on, act }: { n: Note, on: boolean, act: RowActions }) {
+const NoteRow = memo(function NoteRow({ n, on, act, folder }: { n: Note, on: boolean, act: RowActions, folder?: string }) {
+  const f = factsOf(n)
+  const all = f.tasks.length + f.done
   return (
     <button type="button" draggable className={'item' + (on ? ' on' : '')} title={titleOf(n)}
       onClick={() => act.open(n.id)}
@@ -47,8 +49,12 @@ const NoteRow = memo(function NoteRow({ n, on, act }: { n: Note, on: boolean, ac
       onDragStart={(e) => { e.dataTransfer.setData('text/stash-note', n.id); e.dataTransfer.effectAllowed = 'move'; act.drag(n.id) }}
       onDragEnd={() => act.drag(null)}
     >
-      <span className="t"><b className="one">{titleOf(n) || 'Untitled'}</b><span>{ago(n.edited)}</span></span>
-      <span className="p one">{factsOf(n).preview}</span>
+      <b className="nt">{titleOf(n) || 'Untitled'}</b>
+      {f.preview && <span className="np">{f.preview}</span>}
+      <span className="nm">
+        <span>{ago(n.edited)}{folder && ' · ' + folder}</span>
+        {all > 0 && <span className="nbar" title={`${f.done} of ${all} done`}><span className="track"><i style={{ width: `${Math.round(f.done / all * 100)}%` }} /></span>{f.done}/{all}</span>}
+      </span>
     </button>
   )
 })
@@ -863,6 +869,8 @@ export default function App() {
     drag: (id) => actRef.current.setDragging(id),
   }), [])
   const list = useMemo(() => visibleNotes(s), [s.doc, s.view, s.q]) // eslint-disable-line react-hooks/exhaustive-deps
+  const grouped = byFolder(s)
+  const perFolder = useMemo(() => { const m = new Map<string | null, number>(); for (const n of list) m.set(n.folder, (m.get(n.folder) ?? 0) + 1); return m }, [list])
   const cur = s.view.kind === 'notes' ? (s.doc.notes.find((n) => n.id === s.sel && !n.deletedAt) ?? list[0]) : undefined
   const q = s.q.trim()
   const canCreate = !!q && !q.startsWith('#') && !live(s.doc).some((n) => titleOf(n).toLowerCase() === q.toLowerCase())
@@ -953,7 +961,14 @@ export default function App() {
                       <span className="p muted">A new note with this title</span>
                     </button>
                   )}
-                  {list.map((n) => <NoteRow key={n.id} n={n} on={n.id === cur?.id} act={rowAct} />)}
+                  {list.map((n, i) => grouped ? (
+                    <Fragment key={n.id}>
+                      {n.folder !== list[i - 1]?.folder && (
+                        <div className="fhead"><Icon d={P.folder} size={13} /><span className="one">{folderPath(s.doc, n.folder)}</span><span className="c">{perFolder.get(n.folder)}</span></div>
+                      )}
+                      <NoteRow n={n} on={n.id === cur?.id} act={rowAct} />
+                    </Fragment>
+                  ) : <NoteRow key={n.id} n={n} on={n.id === cur?.id} act={rowAct} folder={v.kind === 'notes' && v.folder ? undefined : n.folder ? folderPath(s.doc, n.folder) : undefined} />)}
                   {!list.length && !canCreate && <p className="muted" style={{ padding: '8px 12px', fontSize: 14 }}>{q ? 'Nothing matches.' : 'No notes here yet. Type a title above and press Enter.'}</p>}
                 </div>
                 <div className={'keys' + (focus ? ' on' : '')}><span><b>⏎</b> open or create</span><span><b>↑↓</b> move</span><span><b>esc</b> clear</span></div>
