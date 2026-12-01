@@ -272,10 +272,6 @@ export function start({
     setAvatar: db.prepare('update users set avatar = ? where id = ?'),
     setPass: db.prepare('update users set salt = ?, hash = ?, n = ? where id = ?'),
     userById: db.prepare('select * from users where id = ?'),
-    versions: db.prepare(`select v, ts, device, length(json) as size from docs
-      where user = ? order by v desc`),
-    version: db.prepare('select v, json from docs where user = ? and v = ?'),
-    everyVersion: db.prepare('select v, ts, json from docs where user = ? order by v desc'),
     session: db.prepare(`select s.hash, s.created, s.seen, u.id, u.name, u.avatar
       from sessions s join users u on u.id = s.user where s.hash = ?`),
     addSession: db.prepare('insert into sessions (hash, user, created, seen, device) values (?, ?, ?, ?, ?)'),
@@ -287,7 +283,6 @@ export function start({
     dropAllSessions: db.prepare('delete from sessions where user = ?'),
     pruneSessions: db.prepare('delete from sessions where seen < ? or created < ?'),
     latest: db.prepare('select v, json from docs where user = ? order by v desc limit 1'),
-    oldest: db.prepare('select min(ts) as ts from docs where user = ?'),
     insert: db.prepare('insert into docs (user, ts, device, json) values (?, ?, ?, ?)'),
     prune: db.prepare(`delete from docs where user = ? and v not in
       (select v from docs where user = ? order by v desc limit ?)`),
@@ -538,76 +533,6 @@ export function start({
         q.setAvatar.run(avatar, user.id)
       }
       return send(res, 200, { user: name, avatar })
-    }
-
-    /* The fifty snapshots, and the way back to one. Restoring writes the old document forward as
-       a new version rather than deleting what came after — an undo you can undo. */
-    if (path === '/api/versions' && req.method === 'GET') {
-      const user = auth(req)
-      if (!user) return send(res, 401, { error: 'unauthorized' })
-      return send(res, 200, { versions: q.versions.all(user.id) })
-    }
-
-    /**
-     * Rows the history remembers and the document has forgotten. A row that was deleted is in the
-     * trash for a fortnight — far longer than fifty versions last — so anything held by an older
-     * snapshot and in neither list now went without anybody deleting it: a merge that dropped it,
-     * a bug not yet found.
-     *
-     * Reading, not writing. What comes back is a list to look at; putting one back is an ordinary
-     * edit made by the device that asked, and goes up the way every other edit does.
-     */
-    if (path === '/api/lost' && req.method === 'GET') {
-      const user = auth(req)
-      if (!user) return send(res, 401, { error: 'unauthorized' })
-      const doc = (json: string) => {
-        try { return JSON.parse(json) as { items?: unknown[], trash?: unknown[] } } catch { return null }
-      }
-      /* Read a row at a time rather than a list at a time: fifty whole documents is more of this
-         server's memory than one button press is worth holding, and nothing here needs two at once. */
-      const each = function* () {
-        for (const r of q.everyVersion.iterate(user.id) as Iterable<{ ts: number, json: string }>) {
-          yield { key: 'me', ts: r.ts, json: r.json }
-        }
-      }
-
-      /* Two passes, because the first version of each document is that document as it stands and
-         a row is only missing when every one of them is missing it — so what is still here has to
-         be known in full before a single row can be called lost. */
-      // what is here is the newest version alone, read once rather than passed over with the rest
-      const has = new Set<string>()
-      const newest = q.latest.get(user.id) as { json: string } | undefined
-      const d = newest ? doc(newest.json) : null
-      // the trash counts as still here: a row somebody deleted is not a row that went missing
-      for (const i of [...(d?.items ?? []), ...(d?.trash ?? [])]) {
-        const id = (i as { id?: string })?.id
-        if (id) has.add(id)
-      }
-      const since = Number((q.oldest.get(user.id) as { ts: number | null }).ts ?? 0)
-      // newest first, so the copy kept for each id is the last one any history saw of it
-      const lost = new Map<string, unknown>()
-      const done = new Set<string>()
-      for (const r of each()) {
-        if (!done.has(r.key)) { done.add(r.key); continue }
-        for (const i of doc(r.json)?.items ?? []) {
-          const id = (i as { id?: string })?.id
-          if (id && !has.has(id) && !lost.has(id)) lost.set(id, { ...(i as object), lostAt: r.ts })
-        }
-      }
-      return send(res, 200, { lost: [...lost.values()], since })
-    }
-
-    if (path === '/api/restore' && req.method === 'POST') {
-      const user = auth(req)
-      if (!user) return send(res, 401, { error: 'unauthorized' })
-      let b: any
-      try { b = await readBody(req) } catch (e) { return send(res, 400, { error: String((e as Error).message) }) }
-      const row = q.version.get(user.id, Number(b?.version)) as { json: string } | undefined
-      if (!row) return send(res, 404, { error: 'no such version' })
-      const w = q.insert.run(user.id, Date.now(), 'restore', row.json)
-      q.prune.run(user.id, user.id, KEEP)
-      log('restore', `${user.name} -> v${b.version}`, via(req))
-      return send(res, 200, { version: Number(w.lastInsertRowid), state: JSON.parse(row.json) })
     }
 
     if (path === '/api/password' && req.method === 'POST') {
@@ -937,10 +862,10 @@ export function start({
         'cache-control': forever ? 'public, max-age=31536000, immutable' : 'no-cache',
         'x-content-type-options': 'nosniff',
         // set here rather than in the proxy, so they hold whatever terminates TLS in front.
-        // wasm-unsafe-eval is pdf.js; nothing off this origin may load. stash-clip: is the Mac app's
+        // nothing off this origin may load. stash-clip: is the Mac app's
         // own clipboard pictures, served from disk by the app (Stash.swift, ClipFiles); a browser has no such scheme.
         ...(ext === 'html' && {
-          'content-security-policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
+          'content-security-policy': "default-src 'self'; script-src 'self'; "
             + "style-src 'self' 'unsafe-inline'; img-src 'self' data: stash-clip:; "
             + "connect-src 'self'; "
             + 'frame-ancestors \'none\'',

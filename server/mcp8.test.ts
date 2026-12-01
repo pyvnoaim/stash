@@ -16,7 +16,7 @@ await new Promise((ok) => server.on('listening', ok))
 const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
 await passwd(db, 'leon', 'longenough')
 
-const rpc = createStash({ url, user: 'leon', pass: 'longenough', v8: true })
+const rpc = createStash({ url, user: 'leon', pass: 'longenough' })
 const raw = async (name: string, args: unknown = {}) => ((await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })) as any).result
 const call = async (name: string, args: unknown = {}) => { const r = await raw(name, args); assert.ok(!r.isError, r.content[0].text); return JSON.parse(r.content[0].text) }
 const refuse = async (name: string, args: unknown) => { const r = await raw(name, args); assert.ok(r.isError, 'expected a refusal'); return r.content[0].text as string }

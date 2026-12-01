@@ -4,9 +4,11 @@ A personal tool for one person: the owner, on their own server (stash.pyvno.xyz)
 Macs. Build for that. No onboarding for other users, no self-hosting guidance for anyone else, no
 notarization or App Store concerns.
 
-- Web app: React + Vite + Tailwind + shadcn in `src/`, sync server and MCP in `server/`.
+- Web app: React + Vite + CodeMirror in `src/app8/`, plain CSS on tokens (`src/app8/app.css`); the
+  document's shape and the Stash 7 conversion in `src/lib/notes.ts`. Sync server and MCP in `server/`
+  (`sync8.ts` the records, `mcp8.ts` Claude's tools).
 - Mac app: `macos/Stash.swift`, a WKWebView around the live site, plus a menu bar, file and save
-  panels, and self-update. The page's half is `src/lib/mac.ts`.
+  panels, the local Clipboard, and self-update. The page's half is `src/app8/mac.ts`.
 - How it should look and read: **`DESIGN.md`**. Follow it for any UI or copy change.
 
 Checks before any push: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
@@ -41,8 +43,7 @@ Which part to move:
 ### Why it matters
 
 The version is the only way to tell what a deployment is actually running. `vite.config.ts` reads
-it out of `package.json` into `__BUILD__`, and Settings → About shows it beside `__BUILT_AT__`
-(`settings-dialog.tsx:352`). The app reads no commit sha (the image tag has one, the app does
+it out of `package.json` into `__BUILD__`, and Settings → About shows it. The app reads no commit sha (the image tag has one, the app does
 not), so inside the app `__BUILD__` is the whole story. Leave the version alone and two different
 builds both claim to be the same one, and the only thing separating them is a timestamp.
 

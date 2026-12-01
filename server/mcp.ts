@@ -1,20 +1,12 @@
 /**
- * Stash over MCP: the same document the app syncs, from a Claude session.
- *
- * Every call pulls `/state`, runs core's own edits over it and pushes the result back with
- * `If-Match` — so a line captured here is the write the capture bar makes, parser and all, and two
- * devices editing at once resolve exactly the way `sync.ts` decides it. Nothing here reimplements
- * a rule: the repeat that opens the next occurrence and the search syntax are the ones in
- * `core.ts`, reached rather than copied. Each call works on its own copy of the document, so two
- * in flight need nothing between them but the server's If-Match.
+ * Stash over MCP: Claude's way into the notes, through the same /api/sync every device uses (the
+ * tools themselves are in mcp8.ts). Signs in with a Claude key (the hosted /mcp route mints the
+ * session) or, run on its own over stdio, with a name and password:
  *
  *   STASH_URL=https://stash.example STASH_USER=leon STASH_PASS=… \
  *     node --experimental-strip-types server/mcp.ts
  */
 import { realpathSync } from 'node:fs'
-import * as core from '../src/lib/core.ts'
-import type { Item, ItemType, State } from '../src/lib/core.ts'
-import { parseCapture } from '../src/lib/parse.ts'
 import { tools8 } from './mcp8.ts'
 
 const UA = 'stash-mcp'   // names this client in the sessions list, so it can be revoked on sight
@@ -34,7 +26,7 @@ const envCfg = () => ({
  * one of these built from the environment, and the hosted /mcp route builds one per user. The
  * session cookie lives here; the document is pulled fresh on every call.
  */
-export function createStash({ url, user, pass, via, session, v8 = process.env.STASH_V8 !== '0' }: { url: string, user: string, pass: string, via?: string, v8?: boolean, /** a Claude key's way in: the server mints the session, no password involved */ session?: () => string }) {
+export function createStash({ url, user, pass, via, session }: { url: string, user: string, pass: string, via?: string, /** a Claude key's way in: the server mints the session, no password involved */ session?: () => string }) {
 
 let cookie = ''
 
@@ -72,66 +64,6 @@ async function api(path: string, init: RequestInit = {}) {
   return go()
 }
 
-/** The document as the server has it, and the version to write back over. Every call starts
- *  here — another device may have written since the last one, and nothing is held between calls. */
-async function pull() {
-  const r = await api('/state')
-  if (!r.ok) throw new Error(`GET /state: ${r.status}`)
-  const { version, state } = await r.json() as { version: number, state: unknown }
-  return { s: core.load(state), version }
-}
-
-/** Back to the server, with the same 409 rule as `sync.ts`: another device wrote while we were
- *  thinking, so the two documents are merged row by row and the merge is what goes up. Returns what
- *  was stored, which is what every tool reports.
- *
- *  Out through the same door every document comes in by: `load` is where an impossible date, a junk
- *  colour and an illegal nesting are cleaned off, and a tool that reported the ask rather than what
- *  survived it would say `due: '2026-13-45'` was set on a task that is then never due. */
-async function push(next: State, version: number): Promise<State> {
-  let doc = core.load(core.docOf(next))
-  const put = (v: number) => api('/state', {
-    method: 'PUT', headers: { 'if-match': String(v) },
-    body: JSON.stringify({ state: core.docOf(doc), device: UA }),
-  })
-  /* Again for as long as somebody else got there first: a client asking for six tools in one turn
-     sends six of these at once, and each merge can meet the next one's write. Every round merges
-     and never repeats a write, so it only stops being a 409 by landing.
-     ponytail: ten rounds, a client firing more than that at once gets the error back. */
-  let r = await put(version)
-  for (let n = 0; r.status === 409 && n < 10; n++) {
-    const cur = await r.json() as { version: number, state: unknown }
-    // and the merge back through `load` too: a project deleted on the phone leaves rows to re-home
-    if (cur.state) doc = core.load(core.docOf(core.mergeRemote(doc, cur.state)))
-    r = await put(cur.version)
-  }
-  if (!r.ok) throw new Error(`PUT /state: ${r.status}`)
-  return doc
-}
-
-/* ---------- what a row looks like from out here ---------- */
-
-const shape = (s: State) => (i: Item) => ({
-  id: i.id,
-  type: i.type,
-  text: i.text,
-  project: core.project(s, i.pid)?.name ?? null,
-  ...(i.note && { note: i.note }),
-  ...(i.due && { due: i.due }),
-  ...(i.at && { at: i.at }),
-  ...(i.repeat && { repeat: i.repeat }),
-  ...(i.flag && { flag: true }),
-  ...(i.tags.length && { tags: i.tags }),
-  ...(i.done && { done: true }),
-})
-
-const asProject = (s: State, name: unknown) => {
-  const want = String(name).toLowerCase()
-  const p = s.projects.find((x) => x.id === name) ?? s.projects.find((x) => x.name.toLowerCase() === want)
-  if (!p) throw new Error(`no project "${name}" — have: ${s.projects.map((x) => x.name).join(', ') || 'none'}`)
-  return p
-}
-
 /* ---------- the tools ---------- */
 
 /** The revision this server actually implements — the handshake one, which 2026-07-28 still keeps
@@ -149,228 +81,7 @@ const INSTRUCTIONS8 = [
 
 /** Reads nothing of yours can be lost to — the shape a client needs to know it may call this one
  *  without asking. The default is the opposite, so only the tools that carry it are safe. */
-const READS = { readOnlyHint: true, destructiveHint: false, idempotentHint: true }
-
-const str = { type: 'string' }
-const tools: Record<string, {
-  description: string
-  schema: any
-  /** Behaviour, for a client deciding what to confirm. Absent means a writer that is not
-   *  destructive; `destructiveHint` marks the two calls that can take something away. */
-  annotations?: Record<string, boolean>
-  run: (a: any) => Promise<unknown>
-}> = {
-
-  stash_read: {
-    annotations: READS,
-    description: 'Read the stash: every project, and the items in one view. `query` takes the app\'s '
-      + 'own search syntax — `#tag`, `@project` (which reaches its sub-projects), and '
-      + 'free text — and searches everything rather than the view when it is given.',
-    schema: {
-      type: 'object',
-      properties: {
-        view: { type: 'string', enum: ['inbox', 'today', 'upcoming', 'flagged', 'all', 'done'] },
-        query: str,
-        limit: { type: 'integer' },
-      },
-    },
-    run: async (a) => {
-      const { s } = await pull()
-      const view = String(a.view ?? 'all')
-      /* The enum above is a hint to the model, not a gate — nothing validates arguments against
-         the schema, so the only guard is this line. The trash is a view like any other as far as
-         `isView` is concerned, and a note deleted precisely so it would stop being read is not one
-         to hand back here: what is deleted is out of every list, and out of this one too. */
-      if (!core.isView(view) || view === core.TRASH) throw new Error(`no such view: ${view}`)
-      const items = core.visible({ ...s, sel: view }, String(a.query ?? ''))
-      const limit = Number(a.limit ?? 200)
-      return {
-        projects: core.flatProjects(s).map((p) => ({
-          name: p.name, open: core.openIn(s, p.id),
-          ...(p.parent && { under: core.project(s, p.parent)?.name }),
-        })),
-        count: items.length,
-        items: items.slice(0, limit).map(shape(s)),
-      }
-    },
-  },
-
-  stash_capture: {
-    description: 'Add items, one per line, through the same parser the capture bar uses: `@project` '
-      + 'files it, `#tag` tags it, `today`/`fri`/`2026-09-01` and `18:00` date it, `every week` '
-      + 'repeats it, `!` flags it. Returns what was actually understood.',
-    schema: {
-      type: 'object',
-      properties: { text: str, type: { type: 'string', enum: ['task', 'idea', 'note'] }, note: str },
-      required: ['text'],
-    },
-    run: async (a) => {
-      const lines = String(a.text ?? '').split('\n').map((l) => l.trim()).filter(Boolean)
-      if (!lines.length) throw new Error('nothing to capture')
-      const type = String(a.type ?? 'task') as ItemType
-      if (!['task', 'idea', 'note'].includes(type)) throw new Error(`no such type: ${type}`)
-      const { s, version } = await pull()
-      const made = lines.map((line) =>
-        core.itemOf(parseCapture(line, s.projects), { type, note: String(a.note ?? '') }))
-      const now = await push(core.addItems(s, made), version)
-      // read back rather than echo: what the store kept, not what was asked for
-      const ids = new Set(made.map((i) => i.id))
-      return { added: now.items.filter((i) => ids.has(i.id)).map(shape(now)) }
-    },
-  },
-
-  stash_edit: {
-    // both can take a row away — the two calls a client should be asking about
-    annotations: { destructiveHint: true },
-    description: 'Change one item by id, or remove it. `done` runs the app\'s own toggle, so '
-      + 'finishing a repeating task opens the next occurrence. `project: null` moves it to Inbox.',
-    schema: {
-      type: 'object',
-      properties: {
-        id: str,
-        text: str,
-        note: str,
-        due: { type: ['string', 'null'], description: 'YYYY-MM-DD, or null to clear it (which clears the time too)' },
-        at: { type: ['string', 'null'], description: 'HH:MM on that day' },
-        flag: { type: 'boolean' },
-        done: { type: 'boolean' },
-        tags: { type: 'array', items: str },
-        type: { type: 'string', enum: ['task', 'idea', 'note'] },
-        project: { type: ['string', 'null'] },
-        remove: { type: 'boolean' },
-      },
-      required: ['id'],
-    },
-    run: async (a) => {
-      const { s, version } = await pull()
-      const it = s.items.find((i) => i.id === a.id)
-      if (!it) throw new Error(`no item ${a.id}`)
-      if (a.remove) {
-        await push(core.removeItem(s, a.id), version)
-        return { removed: a.id, was: shape(s)(it) }
-      }
-      const p: Partial<Item> = {}
-      for (const k of ['text', 'note', 'due', 'at', 'flag', 'tags', 'type'] as const) {
-        if (k in a) (p as any)[k] = a[k]
-      }
-      if ('project' in a) p.pid = a.project == null ? null : asProject(s, a.project).id
-      let next = Object.keys(p).length ? core.patch(s, a.id, p) : s
-      if (typeof a.done === 'boolean' && a.done !== it.done) next = core.toggleDone(next, a.id)
-      const now = await push(next, version)
-      const after = now.items.find((i) => i.id === a.id)
-      if (!after) throw new Error('the item went away mid-edit')
-      return { item: shape(now)(after) }
-    },
-  },
-
-  stash_project: {
-    description: 'Add a project, or rename/recolour/renest an existing one by name. One level of '
-      + 'nesting only — a project with a parent cannot be given children.',
-    schema: {
-      type: 'object',
-      properties: {
-        name: str,
-        rename: str,
-        color: { type: ['string', 'null'], description: '#rrggbb, or null for none' },
-        under: { type: ['string', 'null'], description: 'parent project, or null for top level' },
-      },
-      required: ['name'],
-    },
-    run: async (a) => {
-      const { s, version } = await pull()
-      const name = String(a.name).trim()
-      if (!name) throw new Error('a project needs a name')
-      const parent = 'under' in a && a.under != null ? asProject(s, a.under).id : null
-      const had = s.projects.find((x) => x.name.toLowerCase() === name.toLowerCase())
-      const next = had
-        ? core.patchProject(s, had.id, {
-          ...(a.rename && { name: String(a.rename).trim() }),
-          ...('color' in a && { color: a.color }),
-          ...('under' in a && { parent }),
-        })
-        : core.addProject(s, core.projectOf(name, a.color ?? null, parent))
-      const now = await push(next, version)
-      return { projects: core.flatProjects(now).map((p) => ({ name: p.name, under: core.project(now, p.parent)?.name ?? null, color: p.color })) }
-    },
-  },
-
-  /**
-   * One tool rather than a read and two writers, the same shape `stash_project` settled on: called
-   * with nothing it lists, called with a name it adds or patches that row, and it answers with the
-   * whole list either way — the totals are the reason anyone asks, and they move on every write.
-   */
-  stash_subs: {
-    // both can take a row away — the two calls a client should be asking about
-    annotations: { destructiveHint: true },
-    description: 'The recurring money: subscriptions out and income in, what each costs per month '
-      + 'and per year, and when it next charges. Called with no name it lists them. With a name it '
-      + 'adds that one (needs kind, cost and cycle) or changes the one already called that. '
-      + '`remove: true` takes it off the list. Costs are in whatever single currency you keep — '
-      + 'nothing here converts.',
-    schema: {
-      type: 'object',
-      properties: {
-        name: str,
-        kind: { type: 'string', enum: ['expense', 'income'] },
-        cost: { type: 'number', description: 'per billing cycle, not per month' },
-        cycle: { type: 'string', enum: [...core.CYCLES] },
-        due: { type: ['string', 'null'], description: 'next charge as YYYY-MM-DD, or null to undate it' },
-        rename: str,
-        remove: { type: 'boolean' },
-      },
-    },
-    run: async (a) => {
-      const { s, version } = await pull()
-      let now = s
-      const wanted = 'name' in a ? String(a.name).trim() : ''
-      if ('name' in a && !wanted) throw new Error('a subscription needs a name')
-
-      if (wanted) {
-        const had = s.subs.find((x) => x.name.toLowerCase() === wanted.toLowerCase())
-        if (a.remove) {
-          if (!had) throw new Error(`no subscription "${wanted}"`)
-          now = core.removeSub(s, had.id)
-        } else if (had) {
-          now = core.patchSub(s, had.id, {
-            ...(a.rename && { name: String(a.rename).trim() }),
-            ...('kind' in a && { kind: a.kind }),
-            ...('cost' in a && { cost: Number(a.cost) }),
-            ...('cycle' in a && { cycle: a.cycle }),
-            ...('due' in a && { due: a.due }),
-          })
-        } else {
-          // a new row cannot be half-described: the three that have no sensible default are asked
-          // for by name, rather than filed as a €0 monthly expense nobody meant
-          const missing = ['kind', 'cost', 'cycle'].filter((k) => !(k in a))
-          if (missing.length) throw new Error(`a new subscription needs ${missing.join(', ')}`)
-          now = core.addSub(s, core.subOf(a.kind, wanted, Number(a.cost), a.cycle, a.due ?? null))
-        }
-        now = await push(now, version)
-      }
-
-      /* Off the pushed document rather than the ask — `load` drops an impossible date on the way
-         through, and a row reported as due on a day that was thrown away is the one lie that
-         matters here: it reads as dated, and then nothing is ever charged. */
-      const list = now.subs.map((x) => ({
-        name: x.name,
-        kind: x.kind,
-        cost: x.cost,
-        cycle: x.cycle,
-        due: x.due,
-        next: core.nextCharge(x),
-        monthly: +core.monthlyCost(x).toFixed(2),
-        yearly: +core.yearlyCost(x).toFixed(2),
-      }))
-      const per = (kind: string) => +list.filter((x) => x.kind === kind)
-        .reduce((n, x) => n + x.monthly, 0).toFixed(2)
-      return { subs: list, monthlyOut: per('expense'), monthlyIn: per('income') }
-    },
-  },
-
-}
-
-// Stash 8's tools once its notes live as records; the Stash 7 ones until the switch-over
-const active: Record<string, { description: string, schema: any, annotations?: Record<string, boolean | string>, run: (a: any) => Promise<unknown> }> = v8 ? tools8(api) : tools
+const active: Record<string, { description: string, schema: any, annotations?: Record<string, boolean | string>, run: (a: any) => Promise<unknown> }> = tools8(api)
 
 return async function rpc(m: any): Promise<any> {
   const id = m?.id
@@ -388,9 +99,9 @@ return async function rpc(m: any): Promise<any> {
              handshake the spec still keeps for exactly this. */
           protocolVersion: PROTOCOL,
           capabilities: { tools: {} },
-          serverInfo: { name: 'stash', version: v8 ? '8' : '1' },
+          serverInfo: { name: 'stash', version: '8' },
           // read once per session, before any tool: what a note is, so the first call is the right one
-          ...(v8 && { instructions: INSTRUCTIONS8 }),
+          instructions: INSTRUCTIONS8,
         })
       case 'ping':
         return reply({})
@@ -405,7 +116,7 @@ return async function rpc(m: any): Promise<any> {
         const t = active[m.params?.name]
         if (!t) throw new Error(`no such tool: ${m.params?.name}`)
         const out = await t.run(m.params?.arguments ?? {})
-        return reply({ content: [{ type: 'text', text: JSON.stringify(out, null, v8 ? undefined : 2) }] })
+        return reply({ content: [{ type: 'text', text: JSON.stringify(out) }] })
       }
       default:
         // a notification (no id) is not answered at all, which is what the spec asks for

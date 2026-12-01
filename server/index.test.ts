@@ -173,41 +173,6 @@ assert.equal((await from('203.0.113.9', { user: 'mia', pass: 'longenough' })).st
 assert.equal((await from('203.0.113.9', { user: 'leon', pass: 'longenough' })).status, 200)
 assert.equal((await from('198.51.100.4', { user: 'mia', pass: 'longenough' })).status, 200, 'a stranger locked mia out')
 
-// versions: every accepted write is one, and restoring writes the old document forward
-const versions = (c: string) => get('/api/versions', c).then((x) => x.json()).then((j) => j.versions)
-let vs = await versions(leon)
-assert.ok(vs.length >= 2 && vs[0].v > vs[1].v)          // newest first
-assert.ok(vs[0].size > 0 && typeof vs[0].ts === 'number')
-r = await post('/api/restore', { version: vs[vs.length - 1].v }, leon)
-assert.equal(r.status, 200)
-assert.deepEqual((await r.json()).state, { items: ['a'] })   // the first document leon ever pushed
-assert.deepEqual((await (await get('/state', leon)).json()).state, { items: ['a'] })
-assert.equal((await versions(leon)).length, vs.length + 1)   // ...as a new version, not a rollback
-assert.equal((await post('/api/restore', { version: 9999 }, leon)).status, 404)
-// and never anyone else's: a fresh account cannot restore into leon's history
-const nia = jar(await account('nia'))
-assert.equal((await post('/api/restore', { version: vs[0].v }, nia)).status, 404)
-assert.deepEqual(await (await get('/api/versions', nia)).json(), { versions: [] })
-
-/* The rows the history holds and the newest document does not — a task that went without anybody
-   deleting it. Deleting puts a row in the trash, which outlives all fifty versions, so a row in
-   neither list now is one to offer back rather than one to explain. */
-{
-  const row = (id: string) => ({ id, text: id })
-  const push = async (state: unknown) =>
-    put(nia, (await (await get('/state', nia)).json()).version, state)
-  await push({ items: [row('kept'), row('vanished'), row('binned')] })
-  await push({ items: [row('kept')], trash: [row('binned')] })
-  const { lost, since } = await (await get('/api/lost', nia)).json()
-  assert.deepEqual(lost.map((i: any) => i.id), ['vanished'])   // not the one in the trash
-  assert.ok(typeof lost[0].lostAt === 'number')                // when the history last held it
-  assert.ok(since > 0 && since <= lost[0].lostAt)              // and how far back the looking went
-  // one account's history, like every other read of it
-  const rex = jar(await account('rex'))
-  assert.deepEqual(await (await get('/api/lost', rex)).json(), { lost: [], since: 0 })
-  assert.equal((await get('/api/lost')).status, 401)
-}
-
 // password: the current one is required, the new one has a floor, and the old one stops working
 assert.equal((await post('/api/password', { current: 'wrong', next: 'newlongenough' }, leon)).status, 401)
 assert.equal((await post('/api/password', { current: 'longenough', next: 'short' }, leon)).status, 400)

@@ -1,7 +1,5 @@
-import path from 'node:path'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import pkg from './package.json' with { type: 'json' }
 
@@ -17,7 +15,6 @@ export default defineConfig({
   },
   plugins: [
     react(),
-    tailwindcss(),
     /* The version the server is serving, as a file rather than only as a constant baked into the
        bundle. `__BUILD__` says which build is *running*; nothing on the page could say which one
        is being served, so "Check now" could only ask the service worker whether it had found a new
@@ -56,11 +53,7 @@ export default defineConfig({
         },
       },
       workbox: {
-        /* mjs too: pdf.js's worker. Without it the precached PDF editor could not run offline at
-           all, which was paying the download for none of the point. */
-        globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2}'],
-        // pdf.js is heavier than everything else together, but offline is the point here
-        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         // never serve the app shell where the sync API, or the Mac app's download, was asked for
         navigateFallbackDenylist: [/^\/(api|state)/, /^\/Stash\.zip$/],
         runtimeCaching: [{
@@ -79,9 +72,6 @@ export default defineConfig({
       },
     }),
   ],
-  resolve: {
-    alias: { '@': path.resolve(import.meta.dirname, './src') },
-  },
   /* dev talks to a locally running `npm run server` the same way the container serves it — one
      origin, which is what the server checks a write against. Left to itself the proxy rewrites
      Host to its target, and then every POST from the browser is a cross-site one by that test:
