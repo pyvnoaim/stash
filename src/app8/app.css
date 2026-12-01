@@ -163,7 +163,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .tagin::placeholder { color: var(--muted); }
 .tagin:focus { width: 96px; background: var(--hover); }
 
-.nfoot { display: flex; flex-direction: column; gap: 6px; margin-top: 40px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.nfoot { display: flex; flex-direction: column; gap: 6px; margin-top: 48px; color: color-mix(in oklab, var(--muted) 75%, transparent); font-size: 12px; font-variant-numeric: tabular-nums; }
 .lnk { padding: 0; border: 0; background: none; color: var(--fg); cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; text-decoration-color: color-mix(in oklab, var(--fg) 30%, transparent); }
 
 /* CodeMirror, styled as you type */
