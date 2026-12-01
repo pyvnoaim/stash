@@ -172,6 +172,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   /// An event on the page's window (see src/lib/mac.ts). Arguments, not interpolation, so a detail
   /// cannot break out of the string it is in.
   func send(_ name: String, _ detail: String) {
+    // only to the app's own page: the same origin test the page's requests have to pass
+    guard let u = web.url, u.scheme == home.scheme, u.host == home.host, u.port == home.port else { return }
     web.callAsyncJavaScript("dispatchEvent(new CustomEvent(name, { detail }))",
                            arguments: ["name": name, "detail": detail], in: nil, in: .page, completionHandler: nil)
   }
@@ -539,6 +541,8 @@ final class Clipboard {
   @discardableResult private func save() -> Bool { (try? JSONEncoder().encode(clips).write(to: index, options: .atomic)) != nil }
   private func json(_ c: Clip) -> String { (try? JSONEncoder().encode(c)).map { String(decoding: $0, as: UTF8.self) } ?? "null" }
   private func tell(_ key: String, _ value: String) { changed("{\"\(key)\":\(value)}") }
+  /// A clip as a change for the page; a secret's text is never pushed, the page asks for the list instead.
+  private func tell(_ key: String, _ c: Clip) { if c.secret == true { changed("{}") } else { tell(key, json(c)) } }
 
   private func look() {
     let pb = NSPasteboard.general
@@ -562,7 +566,7 @@ final class Clipboard {
         Task {
           let ok = await Task.detached { Self.previewFile(url, to: dest, max: 480) }.value
           guard ok, let i = clips.firstIndex(where: { $0.id == id }) else { return }
-          clips[i].thumb = id + ".jpg"; save(); tell("updated", json(clips[i]))
+          clips[i].thumb = id + ".jpg"; save(); tell("updated", clips[i])
         }
       }
     } else if types.contains(where: { [.png, .tiff].contains($0) }), !types.contains(.string) || types.contains(.png),
@@ -640,7 +644,7 @@ final class Clipboard {
     }
     for g in gone { deleteFiles(g) }
     save()
-    tell("added", json(c))
+    tell("added", c)
     for g in gone { tell("removed", "\"\(g.id)\"") }
   }
 
@@ -680,7 +684,9 @@ final class Clipboard {
   /// (a sign-in, confirm or unsubscribe link would be used up by the fetch), no redirects followed,
   /// no cookies sent.
   private func title(for id: String, _ link: String) {
-    guard let url = URL(string: link), ["http", "https"].contains(url.scheme ?? ""),
+    // https only: if the name is rebound to a device here between the check and the request, that
+    // device cannot show a certificate for it, so the connection ends before a request is sent
+    guard let url = URL(string: link), url.scheme == "https",
           let host = url.host(percentEncoded: false)?.lowercased(), Self.publicName(host), !Self.acts(url) else { return }
     var req = URLRequest(url: url, timeoutInterval: 5)
     req.setValue("bytes=0-524287", forHTTPHeaderField: "Range")
@@ -696,7 +702,7 @@ final class Clipboard {
       let decoded = Self.entities(raw).trimmingCharacters(in: .whitespacesAndNewlines)
       guard !decoded.isEmpty, let i = clips.firstIndex(where: { $0.id == id }) else { return }
       clips[i].title = decoded
-      save(); tell("updated", json(clips[i]))
+      save(); tell("updated", clips[i])
     }
   }
 
@@ -786,7 +792,7 @@ final class Clipboard {
   func pin(_ id: String, _ on: Bool) {
     guard let i = clips.firstIndex(where: { $0.id == id }) else { return }
     clips[i].pinned = on ? true : nil
-    save(); tell("updated", json(clips[i]))
+    save(); tell("updated", clips[i])
   }
 
   /// A copied image file's whole picture for the preview, at most 2000 points, made off the main thread.
@@ -828,7 +834,7 @@ final class Clipboard {
     // and to the top, as the thing most recently copied
     if let i = clips.firstIndex(where: { $0.id == id }), i > 0 {
       let x = clips.remove(at: i); clips.insert(x, at: 0); save()
-      tell("removed", "\"\(id)\""); tell("added", json(x))
+      tell("removed", "\"\(id)\""); tell("added", x)
     }
     return true
   }
