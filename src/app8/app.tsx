@@ -927,7 +927,7 @@ export default function App() {
                   {list.map((n) => <NoteRow key={n.id} n={n} on={n.id === cur?.id} act={rowAct} />)}
                   {!list.length && !canCreate && <p className="muted" style={{ padding: '8px 12px', fontSize: 14 }}>{q ? 'Nothing matches.' : 'No notes here yet. Type a title above and press Enter.'}</p>}
                 </div>
-                <div className="keys" style={{ opacity: focus ? 1 : 0 }}><span><b>⏎</b> open or create</span><span><b>↑↓</b> move</span><span><b>esc</b> clear</span></div>
+                <div className={'keys' + (focus ? ' on' : '')}><span><b>⏎</b> open or create</span><span><b>↑↓</b> move</span><span><b>esc</b> clear</span></div>
               </section>
               {cur ? <NoteSheet key={cur.id} s={s} note={cur} focusRef={editorFocus} onBack={narrow ? () => setReading(false) : undefined} />
                 : <section className="sheet"><div className="plain"><div><h1>No note open</h1><p>Search for one, or type a title and press Enter.</p></div></div></section>}

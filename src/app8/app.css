@@ -128,7 +128,8 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .item .t b { font-weight: 500; }
 .item .t span { flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .item .p { width: 100%; color: var(--muted); font-size: 14px; }
-.keys { display: flex; flex-wrap: wrap; gap: 4px 14px; min-height: 18px; padding: 10px 12px 2px; color: var(--muted); font-size: 12px; transition: opacity 240ms var(--ease); }
+.keys { display: flex; flex-wrap: wrap; gap: 4px 14px; max-height: 0; padding: 0 12px; overflow: hidden; opacity: 0; color: var(--muted); font-size: 12px; transition: opacity 240ms var(--ease), max-height 240ms var(--ease), padding 240ms var(--ease); }
+.keys.on { max-height: 60px; padding: 10px 12px 2px; opacity: 1; }
 .keys b { color: var(--fg); font-weight: 500; }
 
 /* the sheet: editor, tasks, settings */
