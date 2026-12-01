@@ -347,19 +347,20 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
             onTag={(t) => setView({ kind: 'notes', folder: null, tag: t })}
             focusRef={focusRef}
           />
-          <footer className="nfoot">
-            {back.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'baseline' }}>
-                <span>Linked from</span>
-                {back.map((b) => <button key={b.id} type="button" className="lnk" onClick={() => select(b.id)}>{titleOf(b)}</button>)}
-              </div>
-            )}
-            <div className="nfoot-row">
-              <span>Edited {ago(note.edited)} · Created {new Date(note.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-              <span>{words(textOf(note))} words</span>
-            </div>
-          </footer>
         </div>
+        {/* outside the text's measure: it spans the sheet, so its right half sits at the sheet's edge */}
+        <footer className="nfoot">
+          {back.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'baseline' }}>
+              <span>Linked from</span>
+              {back.map((b) => <button key={b.id} type="button" className="lnk" onClick={() => select(b.id)}>{titleOf(b)}</button>)}
+            </div>
+          )}
+          <div className="nfoot-row">
+            <span>Edited {ago(note.edited)} · Created {new Date(note.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+            <span>{words(textOf(note))} words</span>
+          </div>
+        </footer>
       </div>
     </article>
   )
@@ -605,6 +606,7 @@ function ClipPreview({ c, hidden, onReveal, onCopy, onRemove, arm, onClear }: { 
 
 const money = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'EUR' })
 const CYCLES = ['weekly', 'monthly', 'quarterly', 'yearly'] as const
+const PER: Record<(typeof CYCLES)[number], string> = { weekly: '/wk', monthly: '/mo', quarterly: '/qtr', yearly: '/yr' }
 
 /** Subscriptions: what goes out (or comes in) each month, the next charge of each, edited in place. */
 function SubsSheet({ s }: { s: State }) {
@@ -618,16 +620,18 @@ function SubsSheet({ s }: { s: State }) {
   return (
     <section className="sheet" aria-label="Subscriptions"><div className="sheet-scroll scroll">
       <div className="set">
-        <div>
-          <h1>Subscriptions</h1>
-          <p className="muted" style={{ margin: '6px 0 0', fontVariantNumeric: 'tabular-nums' }}>{money.format(month)} a month · {money.format(month * 12)} a year</p>
-        </div>
-        <div className="seg" role="group" aria-label="Which side" style={{ alignSelf: 'flex-start', margin: 0 }}>
+        <div className="subs-head">
+          <div>
+            <h1>Subscriptions</h1>
+            <p className="subs-total"><b>{money.format(month)}</b> a month · {money.format(month * 12)} a year</p>
+          </div>
+          <div className="seg" role="group" aria-label="Which side" style={{ margin: 0 }}>
           {(['expense', 'income'] as const).map((k) => (
             <button key={k} type="button" aria-pressed={kind === k} className={kind === k ? 'on' : ''} onClick={() => { setKind(k); setOpen(null) }}>{k === 'expense' ? 'Expenses' : 'Income'} <span className="muted">{count(k)}</span></button>
-          ))}
+            ))}
+          </div>
         </div>
-        <div className="group">
+        <div className="group subs">
           {list.map(({ x, next }) => open === x.id ? (
             <div key={x.id} className="srow subedit">
               <label className="f wide">Name<input autoFocus={!x.name} value={x.name} placeholder="Netflix" onChange={(e) => updateSub(x.id, { name: e.target.value })} /></label>
@@ -642,8 +646,9 @@ function SubsSheet({ s }: { s: State }) {
           ) : (
             <button key={x.id} type="button" className="srow subrow" onClick={() => setOpen(x.id)}>
               <span className="lbl"><span className="one">{x.name || 'Untitled'}</span>
-                <small>{money.format(x.cost)} {x.cycle}{next ? ` · next ${dayLabel(next)}` : ''}{x.was !== undefined && x.was < x.cost ? ` · up from ${money.format(x.was)}` : ''}</small></span>
-              <span className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>{money.format(core.monthlyCost(x))}<small style={{ fontSize: 12 }}> /mo</small></span>
+                <small>{next ? `Next ${dayLabel(next)}` : 'No date'}{x.was !== undefined && x.was < x.cost ? ` · up from ${money.format(x.was)}` : ''}</small></span>
+              <span className="amt"><span>{money.format(x.cost)}<small> {PER[x.cycle]}</small></span>
+                {x.cycle !== 'monthly' && <small className="mo">{money.format(core.monthlyCost(x))} a month</small>}</span>
             </button>
           ))}
           {!list.length && <div className="srow"><span className="lbl muted">{kind === 'expense' ? 'No subscriptions yet.' : 'No income yet.'}</span></div>}

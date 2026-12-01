@@ -106,6 +106,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .tr { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
 .tr path { fill: none; stroke: var(--tree); stroke-width: 1.5; stroke-linejoin: round; shape-rendering: geometricPrecision; }
 .side .row { height: 30px; }
+.side .nav { height: 28px; margin: 1px 0; }  /* a 2px gap, so a selected row and a hovered one never touch */
 .side .row.gap { height: 40px; padding-top: 10px; margin-top: 0; }
 .side .row.gap .fold { top: 17px; }
 .fold { position: absolute; z-index: 1; left: 3px; top: 7px; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
@@ -212,7 +213,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .plain { display: grid; place-items: center; height: 100%; text-align: center; }
 .plain p { margin: 8px 0 0; color: var(--muted); }
 .seg { display: flex; gap: 2px; margin-top: 16px; padding: 3px; border-radius: 9px; box-shadow: var(--edge); }
-.seg button { flex: 1; height: 28px; padding: 0 14px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
+.seg button { flex: 1; white-space: nowrap; height: 28px; padding: 0 14px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
 .seg button.on { background: var(--sel); color: var(--fg); }
 
 /* settings: grouped rows, label on the left, the control on the right */
@@ -308,3 +309,15 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 @media (hover: none) { .item { min-height: 44px; } }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+
+/* Subscriptions: a plain list like the notes, the cost where the eye lands, the month's total up top */
+.subs-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.subs-total { margin: 10px 0 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.subs-total b { color: var(--fg); font: 600 22px/1 var(--display); letter-spacing: -0.01em; margin-right: 4px; }
+.group.subs { background: none; box-shadow: none; display: flex; flex-direction: column; gap: 2px; margin: 0 -12px; }
+.subs .srow + .srow { border-top: 0; }
+.subs .srow { min-height: 52px; padding: 8px 12px; border-radius: 9px; }
+.subs .subedit { border-radius: 12px; }
+.amt { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-size: 15px; font-variant-numeric: tabular-nums; }
+.amt small { color: var(--muted); font-size: 12px; }
+.amt .mo { margin-top: 2px; }
