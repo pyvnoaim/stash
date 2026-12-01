@@ -117,10 +117,11 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .popover { position: absolute; z-index: 5; left: 50px; width: 220px; padding: 4px; display: flex; flex-direction: column; gap: 1px; background: var(--pop); border-radius: 12px; box-shadow: var(--pop-edge); }
 
 /* the list */
-.list { flex: 0 0 320px; min-width: 0; display: flex; flex-direction: column; min-height: 0; padding: 8px 6px 6px; border-radius: 16px; background: color-mix(in oklab, var(--fg) 3%, transparent); box-shadow: var(--edge); }
+.list { flex: 0 0 320px; min-width: 0; display: flex; flex-direction: column; min-height: 0; padding: 8px 0 6px 6px; border-radius: 16px; background: color-mix(in oklab, var(--fg) 3%, transparent); box-shadow: var(--edge); }
 .list-head { display: flex; align-items: baseline; justify-content: space-between; padding: 6px 12px 10px; }
 .list-head b { font-size: 14px; font-weight: 500; }
-.list-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.list-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; padding-right: 6px; }
+/* ponytail: the panel's right padding lives in the scroller, so an overlay scrollbar (Mac) runs in it, not over the dates */
 .item { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 12px; border: 0; border-radius: 9px; background: transparent; text-align: left; cursor: pointer; transition: background-color 240ms var(--ease); }
 @media (hover: hover) { .item:hover { background: var(--hover); } }
 .item.on { background: var(--sel); }
@@ -128,6 +129,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .item .t b { font-weight: 500; }
 .item .t span { flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .item .p { width: 100%; color: var(--muted); font-size: 14px; }
+.list > .list-head, .keys { margin-right: 6px; }
 .keys { display: flex; flex-wrap: wrap; gap: 4px 14px; max-height: 0; padding: 0 12px; overflow: hidden; opacity: 0; color: var(--muted); font-size: 12px; transition: opacity 240ms var(--ease), max-height 240ms var(--ease), padding 240ms var(--ease); }
 .keys.on { max-height: 60px; padding: 10px 12px 2px; opacity: 1; }
 .keys b { color: var(--fg); font-weight: 500; }
