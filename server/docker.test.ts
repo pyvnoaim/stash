@@ -42,3 +42,13 @@ for (const f of seen) {
   assert.ok(libs.includes(f), `${f} is imported by the server but not copied into the image`)
 }
 for (const f of libs) assert.ok(seen.has(f), `${f} is copied into the image but nothing on the server imports it`)
+
+/* public/ is copied by name too, split in two: the icons go into the web build, the Mac app's
+   release files straight into the image. A file added to public/ and named in neither would be
+   missing from the site without a word, so every one of them has to be on one of the two lines. */
+{
+  const named = [...dockerfile.matchAll(/^COPY ((?:public\/\S+ ?)+) \.\/(?:public|dist)\/$/gm)].flatMap((m) => m[1].trim().split(' '))
+  for (const f of readdirSync(new URL('../public', import.meta.url))) {
+    assert.ok(named.includes(`public/${f}`), `public/${f} is in neither of the Dockerfile's public/ COPY lines — it would be missing from the site`)
+  }
+}

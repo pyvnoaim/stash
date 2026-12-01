@@ -5,10 +5,9 @@
  * The note's first line, its title, lives in its own field above this, so the text here is the rest.
  */
 import { useEffect, useRef } from 'react'
-import { EditorState, RangeSetBuilder, type Range } from '@codemirror/state'
+import { EditorState, Prec, RangeSetBuilder, type Range } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { markdown } from '@codemirror/lang-markdown'
 import { resolveDay } from '../lib/notes.ts'
 import { bucket, dayLabel, toast, uploadPicture } from './store.ts'
 
@@ -156,6 +155,27 @@ const dates = EditorView.inputHandler.of((view, from, to, text) => {
   return true
 })
 
+/* Enter in a list carries it on: the next line starts with the same bullet, number (one up) or an
+   empty checkbox; Enter on an empty item ends the list instead. Written out here rather than taken
+   from @codemirror/lang-markdown, whose parser this editor never reads (the styling above is its own)
+   and which brings HTML, CSS and JavaScript highlighting along with it. */
+function continueList(v: EditorView) {
+  const sel = v.state.selection.main
+  if (!sel.empty) return false
+  const ln = v.state.doc.lineAt(sel.head)
+  const m = ln.text.match(/^(\s*)([-*+]|\d+[.)])( \[[ xX]\])? /)
+  if (!m || sel.head < ln.from + m[0].length) return false
+  if (ln.text.length === m[0].length) {
+    // an empty item: the list is over, and the line goes back to plain text
+    v.dispatch({ changes: { from: ln.from, to: ln.to, insert: '' }, selection: { anchor: ln.from } })
+    return true
+  }
+  const n = /\d/.test(m[2]) ? `${parseInt(m[2]) + 1}${m[2].slice(-1)}` : m[2]
+  const next = `\n${m[1]}${n}${m[3] ? ' [ ]' : ''} `
+  v.dispatch({ changes: { from: sel.head, insert: next }, selection: { anchor: sel.head + next.length }, scrollIntoView: true })
+  return true
+}
+
 function insertPictures(v: EditorView, files: File[], e: Event, at?: number) {
   const pics = files.filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type))
   if (!pics.length) return false
@@ -196,7 +216,7 @@ export function Editor({ id, text, onChange, onLink, onTag, focusRef }: {
         extensions: [
           history(),
           keymap.of([...defaultKeymap, ...historyKeymap]),
-          markdown(),
+          Prec.high(keymap.of([{ key: 'Enter', run: continueList }])),
           EditorView.lineWrapping,
           placeholder('Write…'),
           styling,

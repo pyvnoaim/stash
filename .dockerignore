@@ -1,2 +1,12 @@
+# The Dockerfile copies what it needs by name; this keeps the rest from even being sent to the
+# builder (the git history alone is most of the repo).
+.git
+.github
+.claude
 node_modules
 dist
+macos
+*.md
+LICENSE
+compose*.yml
+skills-lock.json

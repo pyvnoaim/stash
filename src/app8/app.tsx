@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlignLeft, AtSign, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, X, type LucideIcon,
 } from 'lucide-react'
@@ -7,7 +7,7 @@ import * as core from '../lib/core.ts'
 import { signIn } from './sync.ts'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, pinClip, readClips, removeClip, thumbUrl, type Clip } from './mac.ts'
 import {
-  addFolder, addSub, addTag, purge, toast, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, inFolder, live, move, openTasks,
+  addFolder, addSub, addTag, bucketCounts, factsOf, folderCounts, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
   remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
   toggleLine, useStore, visibleNotes, type Doc, type Note, type State, type TaskRow,
 } from './store.ts'
@@ -37,10 +37,22 @@ const ago = (t: number) => {
   if (Date.now() - t < 6 * 864e5) return d.toLocaleDateString(undefined, { weekday: 'short' })
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.getFullYear() === y.getFullYear() ? undefined : 'numeric' })
 }
-const preview = (n: Note) => {
-  const l = n.body.split('\n').slice(1).find((x) => x.trim() && !/^#+ /.test(x) && !/^!\[/.test(x.trim()) && !/^(#[\p{L}\p{N}_-]+\s*)+$/u.test(x.trim()))
-  return l ? l.replace(/^- \[.\] |^> /, '').replace(/\*\*|\[\[|\]\]|@\d{4}-\d{2}-\d{2}/g, '').trim() : 'No text yet'
-}
+/** One row of the note list. Memoised on the note itself: typing in one note redraws its row and
+ *  no other, instead of every row in the list on every keystroke. */
+const NoteRow = memo(function NoteRow({ n, on, act }: { n: Note, on: boolean, act: RowActions }) {
+  return (
+    <button type="button" draggable className={'item' + (on ? ' on' : '')} title={titleOf(n)}
+      onClick={() => act.open(n.id)}
+      onContextMenu={(e) => { e.preventDefault(); act.menu(n.id, e.clientX, e.clientY) }}
+      onDragStart={(e) => { e.dataTransfer.setData('text/stash-note', n.id); e.dataTransfer.effectAllowed = 'move'; act.drag(n.id) }}
+      onDragEnd={() => act.drag(null)}
+    >
+      <span className="t"><b className="one">{titleOf(n) || 'Untitled'}</b><span>{ago(n.edited)}</span></span>
+      <span className="p one">{factsOf(n).preview}</span>
+    </button>
+  )
+})
+interface RowActions { open: (id: string) => void, menu: (id: string, x: number, y: number) => void, drag: (id: string | null) => void }
 const words = (s: string) => s.replace(/[#*[\]@>-]/g, ' ').split(/\s+/).filter(Boolean).length
 /** the note's text without its title line */
 const textOf = (n: Note) => { const i = n.body.indexOf('\n'); return i < 0 ? '' : n.body.slice(i + 1).replace(/^\n/, '') }
@@ -102,15 +114,17 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
   const [fmenu, setFmenu] = useState<{ id: string, x: number, y: number } | null>(null)
   const notes = live(s.doc)
   const tasks = useMemo(() => openTasks(s.doc), [s.doc])
-  const count = (b: string[]) => tasks.filter((t) => b.includes(bucket(t.due))).length
+  const byWhen = useMemo(() => bucketCounts(tasks), [tasks])
+  const count = (b: (keyof typeof byWhen)[]) => b.reduce((n, k) => n + byWhen[k], 0)
   const late = count(['over']) > 0
   const v = s.view
   const tagCount = new Map<string, number>()
-  for (const n of notes) for (const t of tagsOf(n.body)) tagCount.set(t, (tagCount.get(t) ?? 0) + 1)
+  for (const n of notes) for (const t of factsOf(n).tags) tagCount.set(t, (tagCount.get(t) ?? 0) + 1)
+  const counts = useMemo(() => folderCounts(s.doc), [s.doc])
   const ranked = [...tagCount].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
   const CAP = 5
   const folderNode = (f: Doc['folders'][number]): Node => ({
-    key: f.id, folder: f.id, label: f.name, icon: P.folder, n: notes.filter(inFolder(s.doc, f.id)).length || '',
+    key: f.id, folder: f.id, label: f.name, icon: P.folder, n: counts.get(f.id) || '',
     on: v.kind === 'notes' && v.folder === f.id, go: () => setView({ kind: 'notes', folder: f.id, tag: null }), drop: f.id,
     kids: s.doc.folders.filter((k) => k.parent === f.id).map(folderNode),
   })
@@ -205,8 +219,9 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
 function Rail({ s, off }: { s: State, off: boolean }) {
   const [pop, setPop] = useState<'folders' | 'tags' | null>(null)
   const tasks = useMemo(() => openTasks(s.doc), [s.doc])
-  const today = tasks.filter((t) => ['over', 'today'].includes(bucket(t.due))).length
-  const late = tasks.some((t) => bucket(t.due) === 'over')
+  const byWhen = useMemo(() => bucketCounts(tasks), [tasks])
+  const today = byWhen.over + byWhen.today
+  const late = byWhen.over > 0
   const v = s.view
   const btn = (label: string, d: LucideIcon, on: boolean, go: () => void, badge?: number) => (
     <button key={label} type="button" className={'icon' + (on ? ' on' : '')} aria-label={label} title={label} style={{ position: 'relative', width: 36, height: 36 }} onClick={() => { setPop(null); go() }}>
@@ -214,7 +229,7 @@ function Rail({ s, off }: { s: State, off: boolean }) {
       {!!badge && <span className={'badge' + (late ? ' late' : '')}>{badge}</span>}
     </button>
   )
-  const tags = [...new Set(live(s.doc).flatMap((n) => tagsOf(n.body)))].sort()
+  const tags = [...new Set(live(s.doc).flatMap((n) => factsOf(n).tags))].sort()
   return (
     <nav aria-label="Sidebar" aria-hidden={off} className={'rail' + (off ? ' off' : '')}>
       {btn('Notes', P.notes, v.kind === 'notes' && !v.folder && !v.tag, () => setView({ kind: 'notes', folder: null, tag: null }))}
@@ -278,7 +293,7 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
   const due = note.due
   const tags = tagsOf(note.body)
   const title = titleOf(note)
-  const back = live(s.doc).filter((n) => n.id !== note.id && n.body.includes(`[[${title}]]`))
+  const back = live(s.doc).filter((n) => n.id !== note.id && factsOf(n).links.includes(title.toLowerCase()))
   const openLink = (t: string) => {
     const hit = live(s.doc).find((n) => titleOf(n).toLowerCase() === t.toLowerCase())
     if (hit) select(hit.id); else create(t)
@@ -351,10 +366,11 @@ function TasksSheet({ s }: { s: State }) {
   const rows = useMemo(() => openTasks(s.doc), [s.doc])
   // ticked here, kept on screen until you leave, so a slip of the finger can be taken back
   const [ticked, setTicked] = useState<TaskRow[]>([])
+  const now = TODAY()
   const scope = v.scope === 'today' ? ['over', 'today'] : v.scope === 'week' ? ['over', 'today', 'week'] : null
   const groups = ([['over', 'Overdue'], ['today', 'Today'], ['week', 'This week'], ['later', 'Later'], ['none', 'No date']] as const)
     .filter(([g]) => !scope || scope.includes(g))
-    .map(([g, label]) => ({ g, label, rows: [...rows, ...ticked].filter((r) => bucket(r.due) === g).sort((a, b) => (a.due ?? '').localeCompare(b.due ?? '')) }))
+    .map(([g, label]) => ({ g, label, rows: [...rows, ...ticked].filter((r) => bucket(r.due, now) === g).sort((a, b) => (a.due ?? '').localeCompare(b.due ?? '')) }))
     .filter((x) => x.rows.length)
   const isTicked = (r: TaskRow) => ticked.includes(r)
   const tick = (r: TaskRow) => {
@@ -819,6 +835,13 @@ export default function App() {
   // going somewhere else in the sidebar closes the drawer and puts the note away
   useEffect(() => { setDrawer(false); setReading(false) }, [s.view])
   const openNote = (id: string) => { select(id); setReading(true) }
+  const actRef = useRef({ openNote, setMenu, setDragging })
+  actRef.current = { openNote, setMenu, setDragging }
+  const rowAct = useMemo<RowActions>(() => ({
+    open: (id) => actRef.current.openNote(id),
+    menu: (id, x, y) => { select(id); actRef.current.setMenu({ id, x, y }) },
+    drag: (id) => actRef.current.setDragging(id),
+  }), [])
   const list = useMemo(() => visibleNotes(s), [s.doc, s.view, s.q]) // eslint-disable-line react-hooks/exhaustive-deps
   const cur = s.view.kind === 'notes' ? (s.doc.notes.find((n) => n.id === s.sel && !n.deletedAt) ?? list[0]) : undefined
   const q = s.q.trim()
@@ -901,17 +924,7 @@ export default function App() {
                       <span className="p muted">A new note with this title</span>
                     </button>
                   )}
-                  {list.map((n) => (
-                    <button key={n.id} type="button" draggable className={'item' + (n.id === cur?.id ? ' on' : '')} title={titleOf(n)}
-                      onClick={() => openNote(n.id)}
-                      onContextMenu={(e) => { e.preventDefault(); select(n.id); setMenu({ id: n.id, x: e.clientX, y: e.clientY }) }}
-                      onDragStart={(e) => { e.dataTransfer.setData('text/stash-note', n.id); e.dataTransfer.effectAllowed = 'move'; setDragging(n.id) }}
-                      onDragEnd={() => setDragging(null)}
-                    >
-                      <span className="t"><b className="one">{titleOf(n) || 'Untitled'}</b><span>{ago(n.edited)}</span></span>
-                      <span className="p one">{preview(n)}</span>
-                    </button>
-                  ))}
+                  {list.map((n) => <NoteRow key={n.id} n={n} on={n.id === cur?.id} act={rowAct} />)}
                   {!list.length && !canCreate && <p className="muted" style={{ padding: '8px 12px', fontSize: 14 }}>{q ? 'Nothing matches.' : 'No notes here yet. Type a title above and press Enter.'}</p>}
                 </div>
                 <div className="keys" style={{ opacity: focus ? 1 : 0 }}><span><b>⏎</b> open or create</span><span><b>↑↓</b> move</span><span><b>esc</b> clear</span></div>

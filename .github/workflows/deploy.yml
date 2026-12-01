@@ -46,7 +46,9 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
-          cache-to: type=gha,mode=min
+          # mode=max: the build stage too (npm ci, the web build), not just the final image, or every
+          # deploy reinstalls every dependency
+          cache-to: type=gha,mode=max
           provenance: false
 
       # DOKPLOY_WEBHOOK is the service's webhook URL (Dokploy > stash > Deployments). It carries a token, hence the secret.

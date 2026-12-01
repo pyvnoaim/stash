@@ -101,9 +101,9 @@ export function visibleNotes(s: State): Note[] {
   const q = s.q.trim().toLowerCase()
   let list = live(s.doc)
   if (s.view.kind === 'notes' && s.view.folder) list = list.filter(inFolder(s.doc, s.view.folder))
-  if (s.view.kind === 'notes' && s.view.tag) list = list.filter((n) => tagsOf(n.body).includes(s.view.kind === 'notes' ? s.view.tag! : ''))
-  if (q) list = q.startsWith('#') ? list.filter((n) => tagsOf(n.body).includes(q.slice(1)))
-    : list.filter((n) => n.body.toLowerCase().includes(q))
+  if (s.view.kind === 'notes' && s.view.tag) list = list.filter((n) => factsOf(n).tags.includes(s.view.kind === 'notes' ? s.view.tag! : ''))
+  if (q) list = q.startsWith('#') ? list.filter((n) => factsOf(n).tags.includes(q.slice(1)))
+    : list.filter((n) => factsOf(n).lower.includes(q))
   return [...list].sort((a, b) => b.edited - a.edited)
 }
 
@@ -118,26 +118,77 @@ export const folderPath = (d: Doc, id: string | null): string => {
 export interface TaskRow { note: Note, line: number, text: string, due: string | null, isNote?: boolean }
 const TASK = /^(\s*)- \[ \] (.*)$/
 const DATE = /@(\d{4}-\d{2}-\d{2})/
+/* What a note says about itself (its open tasks, tags, [[links]] and list preview), worked out once
+   per version of the note. A note object only changes when the note does, so typing in one note
+   re-reads that note alone instead of every note on every keystroke. */
+export interface Facts { tasks: { line: number, text: string, due: string | null }[], tags: string[], links: string[], preview: string, /** for search */ lower: string }
+const facts = new WeakMap<Note, Facts>()
+export function factsOf(n: Note): Facts {
+  let f = facts.get(n)
+  if (f) return f
+  const tasks: Facts['tasks'] = []
+  const lines = n.body.split('\n')
+  lines.forEach((line, i) => {
+    const m = line.match(TASK)
+    if (!m) return
+    const dm = m[2].match(DATE)
+    tasks.push({ line: i, text: m[2].replace(DATE, '').trim(), due: dm ? dm[1] : null })
+  })
+  const first = lines.slice(1).find((x) => x.trim() && !/^#+ /.test(x) && !/^!\[/.test(x.trim()) && !/^(#[\p{L}\p{N}_-]+\s*)+$/u.test(x.trim()))
+  f = {
+    tasks,
+    tags: tagsOf(n.body),
+    links: [...n.body.matchAll(/\[\[([^\]]+)\]\]/g)].map((m) => m[1].toLowerCase()),
+    lower: n.body.toLowerCase(),
+    preview: first ? first.replace(/^- \[.\] |^> /, '').replace(/\*\*|\[\[|\]\]|@\d{4}-\d{2}-\d{2}/g, '').trim() : 'No text yet',
+  }
+  facts.set(n, f)
+  return f
+}
+
 export function openTasks(d: Doc): TaskRow[] {
   const rows: TaskRow[] = []
   for (const n of live(d)) {
-    n.body.split('\n').forEach((line, i) => {
-      const m = line.match(TASK)
-      if (!m) return
-      const dm = m[2].match(DATE)
-      rows.push({ note: n, line: i, text: m[2].replace(DATE, '').trim(), due: dm ? dm[1] : null })
-    })
+    for (const t of factsOf(n).tasks) rows.push({ note: n, ...t })
     if (n.due) rows.push({ note: n, line: -1, text: titleOf(n), due: n.due, isNote: true })
   }
   return rows
+}
+
+/** Notes per folder, a parent counting its sub-folders' too: one pass, not one per folder. */
+export function folderCounts(d: Doc): Map<string, number> {
+  const parent = new Map(d.folders.map((f) => [f.id, f.parent]))
+  const out = new Map<string, number>()
+  for (const n of d.notes) {
+    if (n.deletedAt || !n.folder) continue
+    out.set(n.folder, (out.get(n.folder) ?? 0) + 1)
+    const p = parent.get(n.folder)
+    if (p) out.set(p, (out.get(p) ?? 0) + 1)
+  }
+  return out
 }
 export function bucket(due: string | null, today = TODAY()): 'over' | 'today' | 'week' | 'later' | 'none' {
   if (!due) return 'none'
   if (due < today) return 'over'
   if (due === today) return 'today'
-  const end = new Date(today + 'T12:00:00')
-  end.setDate(end.getDate() + ((7 - end.getDay()) % 7)) // through Sunday
-  return due <= end.toISOString().slice(0, 10) ? 'week' : 'later'
+  return due <= weekEnd(today) ? 'week' : 'later'
+}
+/** The Sunday that ends today's week, worked out once per day rather than once per task. */
+let weekFor = '', weekEndIs = ''
+function weekEnd(today: string) {
+  if (today !== weekFor) {
+    const end = new Date(today + 'T12:00:00')
+    end.setDate(end.getDate() + ((7 - end.getDay()) % 7))
+    weekFor = today; weekEndIs = end.toISOString().slice(0, 10)
+  }
+  return weekEndIs
+}
+/** Open tasks counted by when they are due, in one pass, with today asked once. */
+export function bucketCounts(rows: TaskRow[]) {
+  const today = TODAY()
+  const n = { over: 0, today: 0, week: 0, later: 0, none: 0 }
+  for (const r of rows) n[bucket(r.due, today)]++
+  return n
 }
 export const dayLabel = (iso: string, today = TODAY()) => {
   if (iso === today) return 'Today'

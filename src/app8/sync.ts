@@ -32,27 +32,38 @@ let meta: Meta = (() => {
   return { seq: 0, pulled: false, base: {}, dirty: [], device: crypto.randomUUID() }
 })()
 const dirty = new Set(meta.dirty)
-const saveMeta = () => {
-  flushDoc()
+const writeMeta = () => {
   meta.dirty = [...dirty]
   try { localStorage.setItem(META_KEY, JSON.stringify(meta)) } catch { /* private window */ }
 }
+/** After a pull or a push moved the bookmark: the document first, so the bookmark never claims
+ *  records the stored document does not hold. */
+const saveMeta = () => { flushDoc(); writeMeta() }
+/* While typing only the dirty marks change, and they need no flush: a mark on a record whose newer
+   text has not reached disk yet just sends what is on disk. Written once the keys go quiet, so a
+   keystroke never serialises the whole document. */
+let markTimer = 0
+const saveMarks = () => { clearTimeout(markTimer); markTimer = window.setTimeout(writeMeta, 300) }
 let applying = false
 
 /** What each record looks like locally, by key. */
-function records(d: Doc) {
+function records(d: Doc, other?: Doc) {
   const m = new Map<string, { kind: Kind, id: string, data: Record<string, unknown> }>()
-  for (const k of Object.keys(LIST) as Kind[]) for (const x of d[LIST[k]] as unknown as { id: string }[]) m.set(key(k, x.id), { kind: k, id: x.id, data: x as unknown as Record<string, unknown> })
+  for (const k of Object.keys(LIST) as Kind[]) {
+    // a list the change did not touch is the same array on both sides: nothing in it can differ
+    if (other && d[LIST[k]] === other[LIST[k]]) continue
+    for (const x of d[LIST[k]] as unknown as { id: string }[]) m.set(key(k, x.id), { kind: k, id: x.id, data: x as unknown as Record<string, unknown> })
+  }
   return m
 }
 
 // every local change marks the records it touched; a change that came from the server does not
 watchDoc((prev, next) => {
   if (applying) return
-  const a = records(prev), b = records(next)
+  const a = records(prev, next), b = records(next, prev)
   for (const [k, r] of b) if (a.get(k)?.data !== r.data) dirty.add(k)
   for (const k of a.keys()) if (!b.has(k)) dirty.add(k)
-  saveMeta()
+  saveMarks()
   schedule()
 })
 
