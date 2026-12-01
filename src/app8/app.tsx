@@ -171,7 +171,8 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
           onContextMenu={r.folder ? (e) => { e.preventDefault(); setFmenu({ id: r.folder!, x: e.clientX, y: e.clientY }) } : undefined}
           onDoubleClick={r.folder ? () => setEditing(r.folder!) : undefined}
           className={'nav' + (r.on ? ' on' : '') + (r.more ? ' more' : '') + (droppable && over === r.key ? ' drop' : '')}
-          style={{ paddingLeft: PAD[r.depth] }}
+          /* a child's highlight starts where its branch ends, so it never covers the tree lines */
+          style={r.depth ? { marginLeft: BX[r.depth - 1] + 10, width: `calc(100% - ${BX[r.depth - 1] + 10}px)`, paddingLeft: 6 } : { paddingLeft: PAD[0] }}
           onClick={r.go ?? (r.fold ? () => toggle(r.fold!) : undefined)}
           onDragOver={droppable ? (e) => { e.preventDefault(); setOver(r.key) } : undefined}
           onDragLeave={droppable ? () => setOver(null) : undefined}
@@ -353,7 +354,10 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
                 {back.map((b) => <button key={b.id} type="button" className="lnk" onClick={() => select(b.id)}>{titleOf(b)}</button>)}
               </div>
             )}
-            <span>Edited {ago(note.edited)} · Created {new Date(note.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · {words(textOf(note))} words</span>
+            <div className="nfoot-row">
+              <span>Edited {ago(note.edited)} · Created {new Date(note.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+              <span>{words(textOf(note))} words</span>
+            </div>
           </footer>
         </div>
       </div>
