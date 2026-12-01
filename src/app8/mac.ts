@@ -57,12 +57,18 @@ export function startMac(focusSearch: () => void) {
   let last = ''
   const report = () => {
     const s = getState()
+    /* The app lays a native strip over the top-left corner that drags the window, and a native view
+       takes every click before the page sees it: so the strip has to end where the first control in
+       the bar starts (the sidebar button), measured rather than assumed, since the bar is narrower
+       on a small window. */
+    const button = document.querySelector('.top .brand .icon')
+    const strip = button ? Math.max(0, Math.floor(button.getBoundingClientRect().left) - 2) : 0
     // under System the window is left to the Mac, so the page keeps hearing it flip
-    const key = s.ui.theme + s.ui.sidebar
+    const key = s.ui.theme + '|' + strip
     if (key === last) return
     last = key
     native({ op: 'theme', dark: s.ui.theme === 'system' ? null : s.ui.theme === 'dark' })
-    native({ op: 'chrome', sidebar: s.ui.sidebar ? 220 : 68 })
+    native({ op: 'chrome', sidebar: strip })
   }
   report()
   setInterval(report, 500) // ponytail: polled; a store subscription if this ever reports more than two values
