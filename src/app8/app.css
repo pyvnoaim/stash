@@ -156,8 +156,8 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 /* padding grows with the window, so a wide one isn't a narrow page in a sea of space, nor a small one all margin */
 .sheet-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; padding: clamp(24px, 4vw, 56px) clamp(20px, 5vw, 72px) 28px; }
 /* a note fills the sheet: the editor takes the space, the info line sits at the bottom */
-/* every page is one centred column: a note at 66ch, the other pages at 720px */
-.measure { flex: 1 0 auto; display: flex; flex-direction: column; width: 100%; max-width: 66ch; margin-inline: auto; }
+/* a note is a 66ch column on the left, lined up with its info line; the other pages a centred 720px */
+.measure { flex: 1 0 auto; display: flex; flex-direction: column; width: 100%; max-width: 66ch; margin-inline: 0 auto; }
 .ed { flex: 1 0 auto; min-height: 120px; cursor: text; }
 .cm-placeholder { color: var(--muted); opacity: 0.7; }
 /* ponytail: field-sizing grows it to its lines (Safari 26.2+, Chrome); a JS height if another engine needs it */
@@ -185,7 +185,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 
 .nfoot { display: flex; flex-direction: column; gap: 6px; width: 100%; margin-top: 48px; color: color-mix(in oklab, var(--muted) 75%, transparent); font-size: 12px; font-variant-numeric: tabular-nums; }
 /* links stay in the text's column; the info row spans the sheet, one half in each corner */
-.nfoot > :not(.nfoot-row) { width: 100%; max-width: 66ch; margin-inline: auto; }
+.nfoot > :not(.nfoot-row) { width: 100%; max-width: 66ch; margin-inline: 0 auto; }
 .nfoot-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
 .lnk { padding: 0; border: 0; background: none; color: var(--fg); cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; text-decoration-color: color-mix(in oklab, var(--fg) 30%, transparent); }
 

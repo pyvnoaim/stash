@@ -43,9 +43,9 @@ calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/ap
   "+ Tag"), always visible so nothing shifts on hover. The text is markdown in CodeMirror, styled as
   you type: markers show only on the line you are on, checkboxes are boxes, `@2026-12-04` is a date
   chip, pictures show as pictures. At the end: "Linked from", then one info line.
-- **Pages**: every sheet holds one centred column, a note at 66ch, Tasks, Trash, Subscriptions,
-  Settings and the Clipboard at 720px, so a wide window keeps its content in the middle instead of
-  leaving the right half empty. The sheet's padding and the note list's width grow with the window.
+- **Pages**: a note's text is a 66ch column on the left of its sheet, where a page of writing starts,
+  lined up with the info line under it. Tasks, Trash, Subscriptions, Settings and the Clipboard are
+  one centred 720px column, so a wide window keeps their content in the middle. The sheet's padding and the note list's width grow with the window.
 - **Graph** (`graph.tsx`, a row under Notes): every note a dot in its folder's colour, sized by its
   links, notes of a folder gathered round one spot (a sub-folder beside its parent), a link a line,
   in the folder's colour inside a folder and grey between them. The dozen best-linked notes show
