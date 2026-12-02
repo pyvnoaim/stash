@@ -338,12 +338,16 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
       <div className="sheet-scroll scroll">
         <div className="measure">
           {onBack && <button type="button" className="back" onClick={onBack}><Icon d={ChevronLeft} size={16} w={1.75} />Notes</button>}
-          <input
-            className="title" aria-label="Title" placeholder="Untitled" value={title}
-            onChange={(e) => setTitle(note.id, e.target.value)}
+          {/* a textarea so a long title wraps instead of being cut; it stays one line of text */}
+          <textarea
+            className="title" aria-label="Title" placeholder="Untitled" value={title} rows={1}
+            onChange={(e) => setTitle(note.id, e.target.value.replace(/\s*\n\s*/g, ' '))}
             onFocus={() => { titleWas.current = title }}
             onBlur={relinkNow}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); focusRef.current?.() } }}
+            onKeyDown={(e) => {
+              const atEnd = e.currentTarget.selectionStart === e.currentTarget.value.length
+              if (e.key === 'Enter' || (e.key === 'ArrowDown' && atEnd)) { e.preventDefault(); focusRef.current?.() }
+            }}
           />
           <div className="props">
             <label className={'pc' + (due ? (bucket(due) === 'over' ? ' set late' : ' set') : '')}>
@@ -954,7 +958,7 @@ export default function App() {
          "/" is shifted (⇧7 on a German keyboard, which reaches the page as "7" once ⌘ is held). */
       if (mod && (e.key.toLowerCase() === 'f' || e.key === '/' || (e.shiftKey && e.code === 'Digit7'))) { e.preventDefault(); search.current?.focus(); search.current?.select() }
       else if (mod && e.key === '\\') { e.preventDefault(); setUi({ sidebar: !getState().ui.sidebar }) }
-      else if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); create(''); setTimeout(() => (document.querySelector('.title') as HTMLInputElement)?.focus()) }
+      else if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); create(''); setTimeout(() => (document.querySelector<HTMLElement>('.title'))?.focus()) }
       else if (mod && e.key === 'Backspace' && !typing && cur) { e.preventDefault(); remove(cur.id) }
       else if (e.key === 'Escape' && (e.target as HTMLElement).closest('.cm-editor, .title')) { e.preventDefault(); search.current?.focus() }
     }

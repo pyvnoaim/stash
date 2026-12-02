@@ -160,7 +160,8 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .measure { flex: 1 0 auto; display: flex; flex-direction: column; width: 100%; max-width: 66ch; margin-inline: auto; }
 .ed { flex: 1 0 auto; min-height: 120px; cursor: text; }
 .cm-placeholder { color: var(--muted); opacity: 0.7; }
-.title { width: 100%; margin: 0 0 6px; padding: 0; border: 0; background: transparent; outline: none; font: 600 30px/1.25 var(--display); font-stretch: 114%; letter-spacing: -0.02em; }
+/* ponytail: field-sizing grows it to its lines (Safari 26.2+, Chrome); a JS height if another engine needs it */
+.title { display: block; width: 100%; margin: 0 0 6px; padding: 0; border: 0; background: transparent; outline: none; resize: none; overflow: hidden; field-sizing: content; color: inherit; font: 600 30px/1.25 var(--display); font-stretch: 114%; letter-spacing: -0.02em; }
 .title::placeholder { color: var(--muted); }
 
 .props { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 2px -8px 20px; font-size: 13px; line-height: 1; }
