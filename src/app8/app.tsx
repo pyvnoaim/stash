@@ -384,7 +384,7 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
             focusRef={focusRef}
           />
         </div>
-        {/* outside the text's measure: it spans the sheet, so its right half sits at the sheet's edge */}
+        {/* outside the text's measure: the info row spans the sheet, its halves in the corners */}
         <footer className="nfoot">
           {back.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'baseline' }}>

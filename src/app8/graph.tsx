@@ -232,7 +232,8 @@ export function GraphSheet({ s, onOpen }: { s: State, onOpen: (id: string) => vo
     const gid = g.group(g.notes[i].folder)
     return gid === focus || doc.folders.find((f) => f.id === gid)?.parent === focus
   }
-  const shown = (i: number) => lonely || g.deg[i] > 0
+  // with no links at all, hiding unlinked notes would leave the page blank, so show them all
+  const shown = (i: number) => lonely || g.deg[i] > 0 || g.edges.length === 0
   const count = g.notes.filter((_, i) => shown(i)).length
   /* names that always show: the dozen best-linked notes, fewer when the graph is drawn small (a phone)
      so they don't pile up. ponytail: the space stays landscape; turn it upright if phones get used for this */
