@@ -220,6 +220,10 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .chk.on { background: var(--acc); border-color: var(--acc); }
 .chk.on svg { opacity: 1; }
 .chip { display: inline-block; padding: 0 6px; border-radius: 4px; background: var(--sel); color: var(--muted); font-size: 13px; line-height: 20px; vertical-align: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* a date chip in a note's text opens the date picker: the input lies over it, unseen */
+.cm-content .chip { position: relative; cursor: pointer; }
+.chip input[type='date'] { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+.chip input[type='date']::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; opacity: 0; cursor: pointer; }
 .chip.late { color: var(--red); background: color-mix(in oklab, var(--red) 14%, transparent); }
 
 /* tasks */
@@ -367,6 +371,8 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .ed .cm-editor .cm-tooltip { border: 0; background: none; }
 .cm-links { min-width: 220px; max-width: 360px; padding: 4px; background: var(--pop); border-radius: 12px; box-shadow: var(--pop-edge); font-family: inherit; font-size: 14px; }
 .cm-links-o { height: 32px; padding: 0 8px; border-radius: 8px; line-height: 32px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+.cm-links-o { display: flex; gap: 12px; }
+.cm-links-o span { margin-left: auto; color: var(--muted); font-size: 13px; }
 .cm-links-o:hover { background: var(--hover); }
 .cm-links-o[aria-selected="true"] { background: var(--sel); }
 .mention { display: inline-flex; align-items: baseline; gap: 6px; }

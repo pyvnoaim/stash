@@ -72,6 +72,15 @@ assert.equal(resolveDay('fri', '2026-12-01'), '2026-12-04')
 assert.equal(resolveDay('tuesday', '2026-12-01'), '2026-12-08') // the next one, not today
 assert.equal(resolveDay('2026-12-24', '2026-12-01'), '2026-12-24')
 assert.equal(resolveDay('xmas', '2026-12-01'), null)
+assert.equal(resolveDay('nextweek', '2026-12-01'), '2026-12-07') // Monday
+assert.equal(resolveDay('nextweek', '2026-12-07'), '2026-12-14') // on a Monday, the one after
+assert.equal(resolveDay('3d', '2026-12-30'), '2027-01-02')
+assert.equal(resolveDay('2w', '2026-12-01'), '2026-12-15')
+assert.equal(resolveDay('24.12', '2026-12-01'), '2026-12-24')
+assert.equal(resolveDay('5.1.', '2026-12-01'), '2027-01-05') // passed this year: the next one
+assert.equal(resolveDay('1.12', '2026-12-01'), '2026-12-01') // today is still this year's
+assert.equal(resolveDay('24.12.2027', '2026-12-01'), '2027-12-24')
+assert.equal(resolveDay('31.02', '2026-12-01'), null)
 
 // linking: a rename carries its links along, a mention is a whole word outside the title and any link
 assert.equal(relink('# A\n\nsee [[bike]] and [[Bike]], not [[Biker]]', 'Bike', 'Red bike'), '# A\n\nsee [[Red bike]] and [[Red bike]], not [[Biker]]')

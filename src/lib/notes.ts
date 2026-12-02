@@ -50,13 +50,28 @@ export const TRASH_DAYS = core.TRASH_DAYS
 
 const localToday = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
-/** `today`, `tomorrow`, `fri`, `friday` → 'YYYY-MM-DD', the next such day; a date passes through. */
+/** `today`, `tomorrow`, `fri`, `friday` → 'YYYY-MM-DD', the next such day; `nextweek` → next Monday;
+ *  `3d`, `2w` → that many days or weeks on; `24.12` → the next 24 December, `24.12.2027` that one; a
+ *  date passes through. Anything else, or a day that doesn't exist (`31.02`), is null. */
 export function resolveDay(word: string, today = localToday()): string | null {
   const w = word.toLowerCase()
   if (/^\d{4}-\d{2}-\d{2}$/.test(w)) return w
   const d = new Date(today + 'T12:00:00')
+  const iso = () => d.toISOString().slice(0, 10)
   if (w === 'today') return today
-  if (w === 'tomorrow' || w === 'tmr') { d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10) }
+  if (w === 'tomorrow' || w === 'tmr') { d.setDate(d.getDate() + 1); return iso() }
+  if (w === 'nextweek') { d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7)); return iso() }
+  const n = w.match(/^(\d{1,3})([dw])$/)
+  if (n) { d.setDate(d.getDate() + +n[1] * (n[2] === 'w' ? 7 : 1)); return iso() }
+  const dm = w.match(/^(\d{1,2})\.(\d{1,2})(?:\.(\d{4})?)?$/)
+  if (dm) {
+    const pad = (x: string) => x.padStart(2, '0')
+    const on = (y: string | number) => `${y}-${pad(dm[2])}-${pad(dm[1])}`
+    let out = on(dm[3] ?? today.slice(0, 4))
+    if (!dm[3] && out < today) out = on(+today.slice(0, 4) + 1)
+    // Date rolls 31.02 over into March; a day that doesn't exist is no date
+    return new Date(out + 'T12:00:00Z').toISOString().slice(0, 10) === out ? out : null
+  }
   const i = WEEKDAYS.findIndex((x) => w.length >= 3 && x.startsWith(w))
   if (i < 0) return null
   d.setDate(d.getDate() + (((i - d.getDay()) + 7) % 7 || 7))

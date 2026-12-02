@@ -959,6 +959,14 @@ export default function App() {
       if (mod && (e.key.toLowerCase() === 'f' || e.key === '/' || (e.shiftKey && e.code === 'Digit7'))) { e.preventDefault(); search.current?.focus(); search.current?.select() }
       else if (mod && e.key === '\\') { e.preventDefault(); setUi({ sidebar: !getState().ui.sidebar }) }
       else if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); create(''); setTimeout(() => (document.querySelector<HTMLElement>('.title'))?.focus()) }
+      else if (mod && e.key.toLowerCase() === 'd' && !e.shiftKey) {
+        // today's note: one per day, titled with the date, found again or made
+        e.preventDefault()
+        const day = new Date().toLocaleDateString('sv')
+        const had = live(getState().doc).find((n) => titleOf(n) === day)
+        if (had) select(had.id); else create(day, null)
+        setTimeout(() => document.querySelector<HTMLElement>('.cm-content')?.focus())
+      }
       else if (mod && e.key === 'Backspace' && !typing && cur) { e.preventDefault(); remove(cur.id) }
       else if (e.key === 'Escape' && (e.target as HTMLElement).closest('.cm-editor, .title')) { e.preventDefault(); search.current?.focus() }
     }

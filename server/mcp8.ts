@@ -94,11 +94,11 @@ export function tools8(api: Api) {
   const date = (v: unknown) => {
     if (v === null || v === '') return null
     const d = resolveDay(String(v))
-    if (!d) throw new Error(`not a date: "${v}". Use YYYY-MM-DD, today, tomorrow or a weekday.`)
+    if (!d) throw new Error(`not a date: "${v}". Use YYYY-MM-DD, today, tomorrow, a weekday, nextweek, 3d, 2w or 24.12.`)
     return d
   }
   /** `@friday` written in a line becomes `@2026-12-04`, the form the app reads. */
-  const datesIn = (s: string) => s.replace(/@([a-zA-Z]+|\d{4}-\d{2}-\d{2})\b/g, (m, w) => { const d = resolveDay(w); return d ? '@' + d : m })
+  const datesIn = (s: string) => s.replace(/(?<!\S)@([a-zA-Z]+|\d{4}-\d{2}-\d{2}|\d{1,3}[dw]|\d{1,2}\.\d{1,2}(?:\.\d{4})?)(?!\w|\.\d)/g, (m, w) => { const d = resolveDay(w); return d ? '@' + d : m })
 
   /** Every open checkbox and every dated note, filtered to when they are due. */
   function tasks(d: Pulled, when: string) {

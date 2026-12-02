@@ -1,7 +1,8 @@
 /**
  * The note editor: CodeMirror over plain markdown, styled as you type. Markers (`##`, `**`, `[[ ]]`,
  * `> `) step aside on every line but the one you are on; a checkbox is a real box; `@2026-12-04`
- * reads as a date chip until the cursor is inside it; `@friday ` turns into a date as you type.
+ * reads as a date chip until the cursor is inside it (a click on it changes the day); `@` lists days,
+ * `#` your tags and `[[` your notes as you type; a pasted link comes in under its page's title.
  * The note's first line, its title, lives in its own field above this, so the text here is the rest.
  */
 import { useEffect, useRef } from 'react'
@@ -9,7 +10,8 @@ import { EditorState, Prec, RangeSetBuilder, StateEffect, StateField, type Range
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder, showTooltip, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { resolveDay } from '../lib/notes.ts'
-import { bucket, dayLabel, getState, live, titleOf, toast, uploadPicture } from './store.ts'
+import { readClips } from './mac.ts'
+import { bucket, dayLabel, factsOf, getState, live, titleOf, toast, uploadPicture } from './store.ts'
 
 class Check extends WidgetType {
   readonly on: boolean
@@ -33,14 +35,29 @@ class Check extends WidgetType {
   ignoreEvent() { return false }
 }
 
+/** `@2026-12-04` (and a time after it, `@2026-12-04 14:00`) as a chip: red once it has passed, unless
+ *  its task is ticked. A click opens the date picker, and the day picked is written over the old one. */
 class Chip extends WidgetType {
   readonly iso: string
-  constructor(iso: string) { super(); this.iso = iso }
-  eq(o: Chip) { return o.iso === this.iso }
-  toDOM() {
+  readonly time: string | undefined
+  readonly late: boolean
+  constructor(iso: string, time: string | undefined, late: boolean) { super(); this.iso = iso; this.time = time; this.late = late }
+  eq(o: Chip) { return o.iso === this.iso && o.time === this.time && o.late === this.late }
+  toDOM(view: EditorView) {
     const s = document.createElement('span')
-    s.className = 'chip' + (bucket(this.iso) === 'over' ? ' late' : '')
-    s.textContent = dayLabel(this.iso)
+    s.className = 'chip' + (this.late ? ' late' : '')
+    s.textContent = dayLabel(this.iso) + (this.time ? ' ' + this.time : '')
+    const pick = document.createElement('input')
+    pick.type = 'date'
+    pick.value = this.iso
+    pick.tabIndex = -1
+    pick.setAttribute('aria-label', 'Change date')
+    pick.onchange = () => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(pick.value)) return
+      const at = view.posAtDOM(s) + 1 // past the @
+      if (view.state.sliceDoc(at, at + 10) === this.iso) view.dispatch({ changes: { from: at, to: at + 10, insert: pick.value } })
+    }
+    s.append(pick)
     return s
   }
 }
@@ -118,7 +135,7 @@ function decorate(view: EditorView): DecorationSet {
         if (!on) out.push(hide.range(ln.from, ln.from + 2))
         body = 2
       }
-      const inline = /\*\*([^*]+)\*\*|`([^`]+)`|\[\[([^\]]+)\]\]|(?<![\p{L}\p{N}])#(\p{L}[\p{L}\p{N}_-]*)|@(\d{4}-\d{2}-\d{2})/gu
+      const inline = /\*\*([^*]+)\*\*|`([^`]+)`|\[\[([^\]]+)\]\]|(?<![\p{L}\p{N}])#(\p{L}[\p{L}\p{N}_-]*)|@(\d{4}-\d{2}-\d{2})(?: (\d{1,2}:\d{2})(?!\d))?|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/gu
       for (const m of text.slice(body).matchAll(inline)) {
         const s = ln.from + body + m.index!
         const e = s + m[0].length
@@ -132,7 +149,14 @@ function decorate(view: EditorView): DecorationSet {
           out.push(mark('cm-link', { 'data-link': m[3] }).range(s + 2, e - 2))
           if (!on) out.push(hide.range(e - 2, e))
         } else if (m[4] !== undefined) out.push(mark('cm-tag', { 'data-tag': m[4].toLowerCase() }).range(s, e))
-        else if (m[5] !== undefined && !cursorIn(s, e)) out.push(Decoration.replace({ widget: new Chip(m[5]) }).range(s, e))
+        else if (m[5] !== undefined) {
+          if (!cursorIn(s, e)) out.push(Decoration.replace({ widget: new Chip(m[5], m[6], bucket(m[5]) === 'over' && !(task && task[2] !== ' ')) }).range(s, e))
+        } else if (m[7] !== undefined) {
+          // [title](https://…): the title as a link, its brackets and address out of sight off the line you are on
+          if (!on) out.push(hide.range(s, s + 1))
+          out.push(mark('cm-link', { 'data-url': m[8], title: m[8] }).range(s + 1, s + 1 + m[7].length))
+          if (!on) out.push(hide.range(s + 1 + m[7].length, e))
+        }
       }
       pos = ln.to + 1
     }
@@ -162,7 +186,8 @@ const styling = ViewPlugin.fromClass(class {
 const dates = EditorView.inputHandler.of((view, from, to, text) => {
   if (text !== ' ' && text !== '\n') return false
   const ln = view.state.doc.lineAt(from)
-  const m = ln.text.slice(0, from - ln.from).match(/@([a-zA-Z]+)$/)
+  // only an @ that starts a word: `react@18.2` and `a@b.com` stay as they are
+  const m = ln.text.slice(0, from - ln.from).match(/(?<!\S)@([a-zA-Z0-9.]+)$/)
   const iso = m && resolveDay(m[1])
   if (!iso) return false
   const start = from - m![1].length
@@ -209,15 +234,18 @@ function insertPictures(v: EditorView, files: File[], e: Event, at?: number) {
   return true
 }
 
-/* `[[` opens a list of notes to link to, narrowed as you type; ↑↓ pick, Enter or Tab puts the title in
-   and closes the brackets, Esc closes the list. Written on CodeMirror's own tooltip rather than taken
-   from @codemirror/autocomplete, which brings the language package and its parser along. */
-interface LinkList { from: number, items: string[], i: number }
+/* A list that opens as you type: `[[` lists notes to link to, `@` lists days. Narrowed as you type;
+   ↑↓ pick, Enter or Tab puts it in, Esc closes the list. Written on CodeMirror's own tooltip rather
+   than taken from @codemirror/autocomplete, which brings the language package and its parser along. */
+interface Item { label: string, hint?: string, text: string }
+interface PickList { from: number, open: number, items: Item[], i: number }
 const pickFx = StateEffect.define<number>()
 const closeFx = StateEffect.define<null>()
 
-function linkList(titles: () => string[]) {
-  const field = StateField.define<LinkList | null>({
+/** `re` matches the text before the cursor, its group 1 the query; `to` how far past the cursor the
+ *  insert reaches (a `]]` already there is replaced, not doubled). */
+function picker(re: RegExp, items: (q: string) => Item[], to: (view: EditorView, head: number) => number = (_, h) => h) {
+  const field = StateField.define<PickList | null>({
     create: () => null,
     update(v, tr) {
       for (const e of tr.effects) {
@@ -228,16 +256,14 @@ function linkList(titles: () => string[]) {
       if (!tr.docChanged && !(v && tr.selection)) return v
       const sel = tr.state.selection.main
       const ln = tr.state.doc.lineAt(sel.head)
-      const m = sel.empty && ln.text.slice(0, sel.head - ln.from).match(/\[\[([^\]\n]*)$/)
+      const m = sel.empty && ln.text.slice(0, sel.head - ln.from).match(re)
       if (!m) return null
-      const q = m[1].toLowerCase()
-      const items = titles().filter((t) => t.toLowerCase().includes(q))
-        .sort((a, b) => Number(!a.toLowerCase().startsWith(q)) - Number(!b.toLowerCase().startsWith(q)))
-        .slice(0, 8)
-      return items.length ? { from: sel.head - m[1].length, items, i: 0 } : null
+      const list = items(m[1].toLowerCase()).slice(0, 8)
+      const from = sel.head - m[1].length
+      return list.length ? { from, open: from - (m[0].length - m[1].length) + (m[0].length - m[0].trimStart().length), items: list, i: 0 } : null
     },
     provide: (f) => showTooltip.from(f, (v) => v && {
-      pos: v.from - 2,
+      pos: v.open,
       create: (view) => {
         const dom = document.createElement('div')
         dom.className = 'cm-links'
@@ -247,7 +273,8 @@ function linkList(titles: () => string[]) {
           o.className = 'cm-links-o'
           o.setAttribute('role', 'option')
           o.setAttribute('aria-selected', String(i === v.i))
-          o.textContent = t
+          o.textContent = t.label
+          if (t.hint) { const h = document.createElement('span'); h.textContent = t.hint; o.append(h) }
           o.onmousedown = (e) => { e.preventDefault(); accept(view, i) }
           dom.append(o)
         })
@@ -259,9 +286,8 @@ function linkList(titles: () => string[]) {
     const v = view.state.field(field)
     if (!v) return false
     const head = view.state.selection.main.head
-    const closed = view.state.sliceDoc(head, head + 2) === ']]'
-    const text = v.items[i ?? v.i] + ']]'
-    view.dispatch({ changes: { from: v.from, to: closed ? head + 2 : head, insert: text }, selection: { anchor: v.from + text.length }, effects: closeFx.of(null) })
+    const text = v.items[i ?? v.i].text
+    view.dispatch({ changes: { from: v.from, to: to(view, head), insert: text }, selection: { anchor: v.from + text.length }, effects: closeFx.of(null) })
     return true
   }
   const move = (d: number) => (view: EditorView) => {
@@ -284,6 +310,46 @@ function linkList(titles: () => string[]) {
       return true
     },
   }))]
+}
+
+const linkList = (titles: () => string[]) => picker(/\[\[([^\]\n]*)$/, (q) => titles().filter((t) => t.toLowerCase().includes(q))
+  .sort((a, b) => Number(!a.toLowerCase().startsWith(q)) - Number(!b.toLowerCase().startsWith(q)))
+  .map((t) => ({ label: t, text: t + ']]' })),
+(view, head) => (view.state.sliceDoc(head, head + 2) === ']]' ? head + 2 : head))
+
+/* `@` after a space (not inside an email) lists today, tomorrow, next week and the days by name; what
+   is typed as a date (24.12, 3d, 2w) shows as the one day it means */
+const DAY_WORDS: [string, string][] = [['today', 'Today'], ['tomorrow', 'Tomorrow'], ['nextweek', 'Next week'],
+  ...['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].map((w): [string, string] => [w, w[0].toUpperCase() + w.slice(1)])]
+const dayItem = (label: string, iso: string) =>
+  ({ label, hint: new Date(iso + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }), text: iso + ' ' })
+const dateList = picker(/(?:^|\s)@([a-zA-Z0-9.]*)$/, (q) => {
+  if (/\d/.test(q)) { const iso = resolveDay(q); return iso ? [dayItem(q, iso)] : [] }
+  return DAY_WORDS.filter(([w, l]) => w.startsWith(q) || l.toLowerCase().startsWith(q)).map(([w, l]) => dayItem(l, resolveDay(w)!))
+})
+
+// `#` lists the tags already in use, so one tag isn't spelt three ways; a tag typed out in full needs no list
+const tagList = (tags: () => string[]) => picker(/(?:^|\s)#(\p{L}[\p{L}\p{N}_-]*)$/u, (q) => tags()
+  .filter((t) => t !== q && t.includes(q))
+  .sort((a, b) => Number(!a.startsWith(q)) - Number(!b.startsWith(q)))
+  .map((t) => ({ label: '#' + t, text: t + ' ' })))
+
+/* A link pasted on its own comes in as [its page's title](link) when the Mac app's Clipboard already
+   fetched that title (Stash.swift, title(for:)); otherwise, and in a browser, as the bare link.
+   ponytail: no title fetch of its own here; the server would need the Mac app's guards against private hosts */
+function pasteLink(e: ClipboardEvent, v: EditorView) {
+  const url = e.clipboardData?.getData('text/plain').trim() ?? ''
+  if (!/^https?:\/\/\S+$/.test(url) || e.clipboardData?.files.length) return false
+  e.preventDefault()
+  const { from, to } = v.state.selection.main
+  v.dispatch({ changes: { from, to, insert: url }, selection: { anchor: from + url.length } })
+  void readClips().then((clips) => {
+    const title = clips.find((c) => c.text.trim() === url && c.title)?.title?.replace(/[[\]\n]/g, ' ').trim()
+    if (!title || v.state.sliceDoc(from, from + url.length) !== url) return
+    const md = `[${title}](${url})`
+    v.dispatch({ changes: { from, to: from + url.length, insert: md }, selection: { anchor: from + md.length } })
+  })
+  return true
 }
 
 export function Editor({ id, text, onChange, onLink, onTag, focusRef }: {
@@ -313,18 +379,22 @@ export function Editor({ id, text, onChange, onLink, onTag, focusRef }: {
           placeholder('Write…'),
           styling,
           dates,
+          dateList,
+          tagList(() => [...new Set(live(getState().doc).flatMap((n) => factsOf(n).tags))]),
           linkList(() => [...new Map(live(getState().doc).filter((n) => n.id !== id).map(titleOf)
             .filter((t) => t && !t.includes(']')).map((t) => [t.toLowerCase(), t])).values()]),
           EditorView.contentAttributes.of({ 'aria-label': 'Note', spellcheck: 'true' }),
           EditorView.updateListener.of((u) => { if (u.docChanged) cb.current.onChange(u.state.doc.toString()) }),
           EditorView.domEventHandlers({
             // a picture pasted or dropped goes up to the server and lands as its own line
-            paste: (e, v) => insertPictures(v, [...(e.clipboardData?.files ?? [])], e),
+            paste: (e, v) => insertPictures(v, [...(e.clipboardData?.files ?? [])], e) || pasteLink(e, v),
             drop: (e, v) => insertPictures(v, [...(e.dataTransfer?.files ?? [])], e, v.posAtCoords({ x: e.clientX, y: e.clientY }) ?? undefined),
             mousedown: (e) => {
               const t = e.target as HTMLElement
               const link = t.closest('[data-link]')?.getAttribute('data-link')
               const tag = t.closest('[data-tag]')?.getAttribute('data-tag')
+              const url = t.closest('[data-url]')?.getAttribute('data-url')
+              if (url && (e.metaKey || e.ctrlKey || !view.current?.hasFocus)) { e.preventDefault(); window.open(url, '_blank', 'noreferrer'); return true }
               if (link && (e.metaKey || e.ctrlKey || !view.current?.hasFocus)) { e.preventDefault(); cb.current.onLink(link); return true }
               if (tag && (e.metaKey || e.ctrlKey)) { e.preventDefault(); cb.current.onTag(tag); return true }
               return false
