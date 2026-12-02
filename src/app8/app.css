@@ -413,7 +413,6 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .gn { outline: none; transition: opacity 320ms var(--ease); }
 .gn .hit { fill: transparent; }
 .gn .dot { transform-box: fill-box; transform-origin: center; stroke: transparent; transition: transform 280ms var(--ease), stroke 280ms var(--ease); }
-.gn.alone .dot { fill: none; stroke: var(--muted); }
 .gn.hov .dot { transform: scale(1.35); }
 .gn.near .dot { transform: scale(1.1); }
 .gn.dim { opacity: 0.22; }

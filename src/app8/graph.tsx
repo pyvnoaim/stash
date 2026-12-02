@@ -280,7 +280,7 @@ export function GraphSheet({ s, onOpen }: { s: State, onOpen: (id: string) => vo
                 const r = Math.min(8 + g.deg[i] * 2.2, 22) / 2
                 const lit = (!near || near.has(i)) && inFocus(i)
                 const cls = ['gn', !shown(i) && 'gone', !lit && 'dim', i === ai && 'hov', near?.has(i) && i !== ai && 'near', n.id === sel && 'sel',
-                  (i === ai || n.id === sel || (near ? near.has(i) : named.has(i))) && 'lab', g.deg[i] === 0 && 'alone'].filter(Boolean).join(' ')
+                  (i === ai || n.id === sel || (near ? near.has(i) : named.has(i))) && 'lab'].filter(Boolean).join(' ')
                 return (
                   <g key={n.id} ref={(el) => { nodeEls.current[i] = el }} className={cls} tabIndex={shown(i) ? 0 : -1} role="button" aria-label={titleOf(n) || 'Untitled'}
                     style={{ cursor: drag === n.id ? 'grabbing' : 'grab' }}
@@ -291,7 +291,7 @@ export function GraphSheet({ s, onOpen }: { s: State, onOpen: (id: string) => vo
                     onMouseEnter={() => setHover(n.id)} onMouseLeave={() => setHover(null)}
                     onPointerDown={down(i)} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
                     <circle r={(r + 8) * px} className="hit" />
-                    <circle r={r * px} className="dot" style={{ fill: g.deg[i] ? fill(i) : undefined, strokeWidth: 2 * px }} />
+                    <circle r={r * px} className="dot" style={{ fill: fill(i), strokeWidth: 2 * px }} />
                     <text y={(r + 15) * px} style={{ fontSize: 12 * px, strokeWidth: 3 * px }}>{titleOf(n) || 'Untitled'}</text>
                   </g>
                 )
