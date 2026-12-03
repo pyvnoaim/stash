@@ -1032,7 +1032,7 @@ export default function App() {
                       )}
                       <NoteRow n={n} on={n.id === cur?.id} act={rowAct} />
                     </Fragment>
-                  ) : <NoteRow key={n.id} n={n} on={n.id === cur?.id} act={rowAct} folder={v.kind === 'notes' && v.folder ? undefined : n.folder ? folderPath(s.doc, n.folder) : undefined} color={folderColor(s.doc, n.folder)} />)}
+                  ) : <NoteRow key={n.id} n={n} on={n.id === cur?.id} act={rowAct} folder={!n.folder ? undefined : v.kind === 'notes' && v.folder ? (n.folder === v.folder ? undefined : s.doc.folders.find((x) => x.id === n.folder)?.name) : folderPath(s.doc, n.folder)} color={folderColor(s.doc, n.folder)} />)}
                   {!list.length && !canCreate && <p className="muted" style={{ padding: '8px 12px', fontSize: 14 }}>{q ? 'Nothing matches.' : 'No notes here yet. Type a title above and press Enter.'}</p>}
                 </div>
                 <div className={'keys' + (focus ? ' on' : '')}><span><b>⏎</b> open or create</span><span><b>↑↓</b> move</span><span><b>esc</b> clear</span></div>
