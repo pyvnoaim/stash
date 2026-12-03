@@ -54,7 +54,7 @@ const NoteRow = memo(function NoteRow({ n, on, act, folder, color }: { n: Note, 
       <b className="nt">{titleOf(n) || 'Untitled'}</b>
       {f.preview && <span className="np">{f.preview}</span>}
       <span className="nm">
-        <span>{ago(n.edited)}{folder && <> · {color && <i className="fdot" style={{ background: color }} />}{folder}</>}</span>
+        <span>{ago(n.edited)}{folder && <> · <span className="nf"><Icon d={P.folder} size={13} style={{ color }} />{folder}</span></>}</span>
         {all > 0 && <span className="nbar" title={`${f.done} of ${all} done`}><span className="track"><i style={{ width: `${Math.round(f.done / all * 100)}%` }} /></span>{f.done}/{all}</span>}
       </span>
     </button>

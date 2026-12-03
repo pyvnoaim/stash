@@ -138,7 +138,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .item { gap: 4px; padding: 10px 12px; }
 .nt { width: 100%; font-weight: 500; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .np { width: 100%; color: var(--muted); font-size: 13px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.nm { display: flex; align-items: center; gap: 8px; width: 100%; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.nm { display: flex; align-items: center; gap: 8px; width: 100%; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .nm > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nbar { flex: none; margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .nbar .track { width: 36px; height: 3px; border-radius: 2px; background: var(--hover); overflow: hidden; }
@@ -389,7 +389,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .menu .swatches button.sw[aria-checked="true"] { box-shadow: 0 0 0 2px var(--pop), 0 0 0 3.5px var(--fg); }
 .menu .swatches button.sw.none { background: linear-gradient(135deg, transparent 45%, var(--muted) 45% 55%, transparent 55%); box-shadow: inset 0 0 0 1px var(--line); }
 .menu .swatches button.sw.none[aria-checked="true"] { box-shadow: inset 0 0 0 1px var(--line), 0 0 0 2px var(--pop), 0 0 0 3.5px var(--fg); }
-.fdot { display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; vertical-align: 1px; }
+.nf { display: inline-flex; align-items: center; gap: 4px; vertical-align: -2px; }
 
 /* ---------- the Graph page: dots in their folder's colour, links as lines (graph.tsx) ---------- */
 .graph-sheet { overflow: hidden; }
