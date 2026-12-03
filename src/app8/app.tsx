@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlignLeft, AtSign, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, Waypoints, X, type LucideIcon,
 } from 'lucide-react'
@@ -9,7 +9,7 @@ import { mentionIn } from '../lib/notes.ts'
 import { signIn } from './sync.ts'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, pinClip, readClips, removeClip, thumbUrl, type Clip } from './mac.ts'
 import {
-  addFolder, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, bucketCounts, byFolder, factsOf, folderCounts, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
+  addFolder, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, bucketCounts, factsOf, folderCounts, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
   linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
   toggleLine, useStore, visibleNotes, type Doc, type Note, type State, type TaskRow,
 } from './store.ts'
@@ -925,8 +925,6 @@ export default function App() {
     drag: (id) => actRef.current.setDragging(id),
   }), [])
   const list = useMemo(() => visibleNotes(s), [s.doc, s.view, s.q]) // eslint-disable-line react-hooks/exhaustive-deps
-  const grouped = byFolder(s)
-  const perFolder = useMemo(() => { const m = new Map<string | null, number>(); for (const n of list) m.set(n.folder, (m.get(n.folder) ?? 0) + 1); return m }, [list])
   const cur = s.view.kind === 'notes' ? (s.doc.notes.find((n) => n.id === s.sel && !n.deletedAt) ?? list[0]) : undefined
   const q = s.q.trim()
   const canCreate = !!q && !q.startsWith('#') && !live(s.doc).some((n) => titleOf(n).toLowerCase() === q.toLowerCase())
@@ -1025,14 +1023,7 @@ export default function App() {
                       <span className="p muted">A new note with this title</span>
                     </button>
                   )}
-                  {list.map((n, i) => grouped ? (
-                    <Fragment key={n.id}>
-                      {n.folder !== list[i - 1]?.folder && (
-                        <div className="fhead"><Icon d={P.folder} size={13} style={{ color: folderColor(s.doc, n.folder) }} /><span className="one">{folderPath(s.doc, n.folder)}</span><span className="c">{perFolder.get(n.folder)}</span></div>
-                      )}
-                      <NoteRow n={n} on={n.id === cur?.id} act={rowAct} />
-                    </Fragment>
-                  ) : <NoteRow key={n.id} n={n} on={n.id === cur?.id} act={rowAct} folder={!n.folder ? undefined : v.kind === 'notes' && v.folder ? (n.folder === v.folder ? undefined : s.doc.folders.find((x) => x.id === n.folder)?.name) : folderPath(s.doc, n.folder)} color={folderColor(s.doc, n.folder)} />)}
+                  {list.map((n) => <NoteRow key={n.id} n={n} on={n.id === cur?.id} act={rowAct} folder={!n.folder ? undefined : v.kind === 'notes' && v.folder ? (n.folder === v.folder ? undefined : s.doc.folders.find((x) => x.id === n.folder)?.name) : folderPath(s.doc, n.folder)} color={folderColor(s.doc, n.folder)} />)}
                   {!list.length && !canCreate && <p className="muted" style={{ padding: '8px 12px', fontSize: 14 }}>{q ? 'Nothing matches.' : 'No notes here yet. Type a title above and press Enter.'}</p>}
                 </div>
                 <div className={'keys' + (focus ? ' on' : '')}><span><b>⏎</b> open or create</span><span><b>↑↓</b> move</span><span><b>esc</b> clear</span></div>

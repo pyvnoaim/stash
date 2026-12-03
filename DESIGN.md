@@ -20,8 +20,7 @@ calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/ap
   hairline edge, see-through, so it reads apart from the sidebar. Only sheets are solid.
 - One accent (`--acc`, citron): focus, a ticked checkbox (and the list's bar of them), the caret, a selected picture. Nothing else.
 - Folder colours (`--f-red`…, eight muted ones, set per theme) are the one exception, and only as a
-  mark: the folder's icon (sidebar, the list's group heading, the note's Folder chip) and a small dot
-  by the folder's name in a flat list. Never a fill or a text colour. A sub-folder without its own
+  mark: the folder's icon (sidebar, the note list's rows, the note's Folder chip). Never a fill or a text colour. A sub-folder without its own
   takes its parent's. Picked from the folder's right-click menu.
 - Hover is a faint fill (`--hover`), selection a slightly stronger one (`--sel`). No side bars, ever.
 
@@ -35,10 +34,9 @@ calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/ap
   one SVG path so no stroke is drawn twice. Notes, Tasks (Today, This week), Folders, Tags (the five
   most used, then "Show more"), and Subscriptions, Trash, Settings at the foot. Closing it lets the
   page slide over it and leaves an icon rail, the icons exactly where they were.
-- **Note list**: all notes are grouped by folder, the folder edited most recently first; a folder,
-  a tag or a search shows a flat list. A row: the title (two lines at most, never cut short at one),
-  two lines of its text when it has any, then a quiet line with when it was edited, its folder when
-  the list is not grouped, and a small bar of ticked checkboxes ("2/6") when it has any.
+- **Note list**: one flat list, last edited first, never grouped. A row: the title (two lines at most, never cut short at one),
+  two lines of its text when it has any, then a quiet line with when it was edited, its folder (icon
+  in its colour, then the path; inside a folder only a sub-folder's name, none for its own notes), and a small bar of ticked checkboxes ("2/6") when it has any.
 - **Note**: the title is a field of its own; under it one quiet row of properties (Date, Folder, tags,
   "+ Tag"), always visible so nothing shifts on hover. The text is markdown in CodeMirror, styled as
   you type: markers show only on the line you are on, checkboxes are boxes, `@2026-12-04` is a date

@@ -143,9 +143,6 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .nbar { flex: none; margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .nbar .track { width: 36px; height: 3px; border-radius: 2px; background: var(--hover); overflow: hidden; }
 .nbar i { display: block; height: 100%; background: var(--acc); }
-.fhead { display: flex; align-items: center; gap: 8px; padding: 14px 12px 4px; color: var(--muted); font-size: 12px; font-weight: 500; }
-.fhead:first-child { padding-top: 4px; }
-.fhead .c { margin-left: auto; font-weight: 400; font-variant-numeric: tabular-nums; }
 .list > .list-head, .keys { margin-right: 6px; }
 .keys { display: flex; flex-wrap: wrap; gap: 4px 14px; max-height: 0; padding: 0 12px; overflow: hidden; opacity: 0; color: var(--muted); font-size: 12px; transition: opacity 240ms var(--ease), max-height 240ms var(--ease), padding 240ms var(--ease); }
 .keys.on { max-height: 60px; padding: 10px 12px 2px; opacity: 1; }

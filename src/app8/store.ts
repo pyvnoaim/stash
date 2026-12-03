@@ -104,15 +104,8 @@ export function visibleNotes(s: State): Note[] {
   if (s.view.kind === 'notes' && s.view.tag) list = list.filter((n) => factsOf(n).tags.includes(s.view.kind === 'notes' ? s.view.tag! : ''))
   if (q) list = q.startsWith('#') ? list.filter((n) => factsOf(n).tags.includes(q.slice(1)))
     : list.filter((n) => factsOf(n).lower.includes(q))
-  list = [...list].sort((a, b) => b.edited - a.edited)
-  if (!byFolder(s)) return list
-  // grouped by folder, the folder edited most recently first, so ↑↓ walks the list as it is drawn
-  const rank = new Map<string | null, number>()
-  list.forEach((n) => { if (!rank.has(n.folder)) rank.set(n.folder, rank.size) })
-  return list.sort((a, b) => rank.get(a.folder)! - rank.get(b.folder)! || b.edited - a.edited)
+  return [...list].sort((a, b) => b.edited - a.edited)
 }
-/** All notes, unfiltered: the list groups by folder. A folder, a tag or a search shows a flat list. */
-export const byFolder = (s: State) => s.view.kind === 'notes' && !s.view.folder && !s.view.tag && !s.q.trim()
 
 export const folderPath = (d: Doc, id: string | null): string => {
   const f = d.folders.find((x) => x.id === id)
