@@ -11,26 +11,26 @@
   --bg: oklch(14.9% 0.005 264.5);
   --card: oklch(18.6% 0.009 264.3);
   --fg: oklch(94.9% 0.006 264.5);
-  --muted: oklch(63.2% 0.019 264.4);
+  --muted: oklch(73% 0.016 264.4);
   --line: oklch(92.5% 0.036 268.3 / 0.08);
   --edge: inset 0 0 0 1px var(--line);
   --red: oklch(66.3% 0.224 28.3);
   --pop: oklch(21.5% 0.01 264.3);
   --pop-edge: inset 0 0 0 1px oklch(100% 0 0 / 0.08), 0 24px 60px oklch(0% 0 0 / 0.55), 0 4px 12px oklch(0% 0 0 / 0.3);
-  --f-l: 72%;
+  --f-l: 75%;
   color-scheme: dark;
 }
 [data-theme='light'] {
   --bg: oklch(96.7% 0.003 264.5);
   --card: oklch(98.8% 0.001 286.4);
   --fg: oklch(16.8% 0.009 264.3);
-  --muted: oklch(52% 0.02 264.4);
+  --muted: oklch(44% 0.02 264.4);
   --line: oklch(19.4% 0.043 262.9 / 0.09);
   --edge: inset 0 0 0 1px var(--line), 0 1px 2px oklch(0% 0 0 / 0.04);
   --red: oklch(55% 0.2 28.3);
   --pop: oklch(99.5% 0 0);
   --pop-edge: inset 0 0 0 1px oklch(0% 0 0 / 0.08), 0 24px 60px oklch(0% 0 0 / 0.16), 0 4px 12px oklch(0% 0 0 / 0.06);
-  --f-l: 60%;
+  --f-l: 62%;
   color-scheme: light;
 }
 :root {
@@ -376,10 +376,10 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .mlink { padding: 0; border: 0; background: none; color: inherit; font-size: 11px; cursor: pointer; transition: color 240ms var(--ease); }
 .mlink:hover { color: var(--fg); }
 
-/* ---------- folder colours: muted, one lightness per theme; shown only on a folder's icon and as a dot ---------- */
+/* ---------- folder colours: clear, one lightness per theme; shown only on a folder's icon and as a dot ---------- */
 :root {
-  --f-red: oklch(var(--f-l) 0.13 25); --f-orange: oklch(var(--f-l) 0.12 60); --f-yellow: oklch(var(--f-l) 0.11 90); --f-green: oklch(var(--f-l) 0.11 150);
-  --f-teal: oklch(var(--f-l) 0.09 195); --f-blue: oklch(var(--f-l) 0.11 250); --f-purple: oklch(var(--f-l) 0.12 300); --f-pink: oklch(var(--f-l) 0.12 350);
+  --f-red: oklch(var(--f-l) 0.19 25); --f-orange: oklch(var(--f-l) 0.17 60); --f-yellow: oklch(var(--f-l) 0.16 90); --f-green: oklch(var(--f-l) 0.17 150);
+  --f-teal: oklch(var(--f-l) 0.14 195); --f-blue: oklch(var(--f-l) 0.17 250); --f-purple: oklch(var(--f-l) 0.19 300); --f-pink: oklch(var(--f-l) 0.18 350);
 }
 .swatches { display: flex; gap: 6px; padding: 4px 8px 8px; }
 .menu .swatches button.sw { width: 18px; height: 18px; padding: 0; border-radius: 50%; flex: none; }
