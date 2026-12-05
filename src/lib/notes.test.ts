@@ -1,6 +1,6 @@
 // npm test — the Stash 7 → 8 migration: nothing may go missing on the way over
 import assert from 'node:assert/strict'
-import { account, mentionIn, migrate, nearestColor, relink, resolveDay, tagsOf, titleOf } from './notes.ts'
+import { account, mentionIn, migrate, nearestColor, relink, resolveDay, tagsOf, titleOf, withDue } from './notes.ts'
 
 const item = (p: Record<string, unknown>) => ({
   id: 'i', type: 'idea', text: 'x', note: '', pid: null, due: null, at: null, repeat: null,
@@ -85,6 +85,13 @@ assert.equal(resolveDay('31.02', '2026-12-01'), null)
 // linking: a rename carries its links along, a mention is a whole word outside the title and any link
 assert.equal(relink('# A\n\nsee [[bike]] and [[Bike]], not [[Biker]]', 'Bike', 'Red bike'), '# A\n\nsee [[Red bike]] and [[Red bike]], not [[Biker]]')
 assert.equal(relink('[[a.b]] [[axb]]', 'a.b', 'c'), '[[c]] [[axb]]')
+
+// a task's date, set from the Tasks page: replaced where it stands, added at the end, or taken away
+assert.equal(withDue('- [ ] call @2026-12-01 about it', '2026-12-06'), '- [ ] call @2026-12-06 about it')
+assert.equal(withDue('- [ ] call ', '2026-12-06'), '- [ ] call @2026-12-06')
+assert.equal(withDue('- [ ] call @2026-12-01 about it', null), '- [ ] call about it')
+assert.equal(withDue('- [ ] @2026-12-01 call', null), '- [ ] call')
+assert.equal(withDue('- [ ] @2026-12-01', null), '- [ ] ')
 const body = '# Bike notes\n\n[[Bike shop]] then bikes, then the bike.'
 assert.deepEqual(mentionIn(body, 'Bike'), { at: body.lastIndexOf('bike'), len: 4 })
 assert.equal(mentionIn('# Bike\n\nnothing here', 'Bike'), null)

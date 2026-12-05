@@ -104,6 +104,14 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export const relink = (body: string, from: string, to: string) =>
   body.replace(new RegExp(`\\[\\[${esc(from)}\\]\\]`, 'giu'), () => `[[${to}]]`)
 
+/** A task line with its date set to `due` (in place of the one it has, else at the end), or taken away. */
+export const withDue = (line: string, due: string | null) => {
+  const at = /@\d{4}-\d{2}-\d{2}/
+  // taking it away keeps the checkbox's own space, so `- [ ] @date` stays a task
+  if (!due) return line.replace(/(\[[ xX]\] )@\d{4}-\d{2}-\d{2} ?/, '$1').replace(/ *@\d{4}-\d{2}-\d{2}/, '')
+  return at.test(line) ? line.replace(at, '@' + due) : `${line.trimEnd()} @${due}`
+}
+
 /** Where `title` first stands in a note's text as a word of its own, or null. Never in its title
  *  line, a [[link]], inline code, a markdown link's address, a bare URL or a #tag: wrapping any of
  *  those in [[ ]] would break it. Titles under 4 letters never count: "Car" would turn up everywhere. */

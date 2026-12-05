@@ -321,6 +321,15 @@ export const toggleLine = (id: string, line: number) => withNote(id, (n) => {
   return { ...n, body: lines.join('\n'), edited: now() }
 })
 
+/** Line `line` of a note, if it still reads `from`, becomes `to`; a line that moved or changed since
+ *  is left alone, so a late Undo never lands on another line. */
+export const replaceLine = (id: string, line: number, from: string, to: string) => withNote(id, (n) => {
+  const lines = n.body.split('\n')
+  if (lines[line] !== from) return n
+  lines[line] = to
+  return { ...n, body: lines.join('\n'), edited: now() }
+})
+
 export function addTag(id: string, raw: string) {
   const tag = raw.trim().replace(/^#/, '').toLowerCase().replace(/[^\p{L}\p{N}_-]/gu, '')
   const n = state.doc.notes.find((x) => x.id === id)

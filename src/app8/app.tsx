@@ -5,13 +5,13 @@ import {
 import { Editor } from './editor.tsx'
 import { GraphSheet } from './graph.tsx'
 import * as core from '../lib/core.ts'
-import { mentionIn } from '../lib/notes.ts'
+import { mentionIn, resolveDay, withDue } from '../lib/notes.ts'
 import { signIn } from './sync.ts'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, pinClip, readClips, removeClip, thumbUrl, type Clip } from './mac.ts'
 import {
   addFolder, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, bucketCounts, factsOf, folderCounts, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
   linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
-  toggleLine, useStore, visibleNotes, type Doc, type Note, type State, type TaskRow,
+  replaceLine, toggleLine, useStore, visibleNotes, type Doc, type Note, type State, type TaskRow,
 } from './store.ts'
 
 /* ---------- icons: Lucide, one outline set, the stroke matched to the text beside it ---------- */
@@ -135,6 +135,7 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
     key: f.id, folder: f.id, color: folderColor(s.doc, f.id), label: f.name, icon: P.folder, n: counts.get(f.id) || '',
     on: v.kind === 'notes' && v.folder === f.id, go: () => setView({ kind: 'notes', folder: f.id, tag: null }), drop: f.id,
     kids: s.doc.folders.filter((k) => k.parent === f.id).map(folderNode),
+    fold: s.doc.folders.some((k) => k.parent === f.id) ? 'f:' + f.id : undefined,
   })
   const tree: Node[] = [
     { key: 'notes', label: 'Notes', icon: P.notes, n: notes.length, on: v.kind === 'notes' && !v.folder && !v.tag, go: () => setView({ kind: 'notes', folder: null, tag: null }), drop: null },
@@ -162,7 +163,8 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
     return (
       <div key={r.key} className={'row' + (r.mt ? ' gap' : '')}>
         {r.fold && (
-          <button type="button" className={'fold' + (r.open ? ' open' : '')} aria-label={(r.open ? 'Fold ' : 'Unfold ') + r.label} aria-expanded={r.open} onClick={() => toggle(r.fold!)}>
+          /* a folder's arrow sits in its count's place, shown on hover and while it is folded */
+          <button type="button" className={'fold' + (r.depth ? ' sub' : '') + (r.open ? ' open' : '')} aria-label={(r.open ? 'Fold ' : 'Unfold ') + r.label} aria-expanded={r.open} onClick={() => toggle(r.fold!)}>
             <Icon d={P.chev} size={11} w={2.25} />
           </button>
         )}
@@ -179,7 +181,7 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
           type="button"
           onContextMenu={r.folder ? (e) => { e.preventDefault(); setFmenu({ id: r.folder!, x: e.clientX, y: e.clientY }) } : undefined}
           onDoubleClick={r.folder ? () => setEditing(r.folder!) : undefined}
-          className={'nav' + (r.on ? ' on' : '') + (r.more ? ' more' : '') + (droppable && over === r.key ? ' drop' : '')}
+          className={'nav' + (r.on ? ' on' : '') + (r.more ? ' more' : '') + (r.fold && r.depth ? ' kids' + (r.open ? '' : ' shut') : '') + (droppable && over === r.key ? ' drop' : '')}
           /* a child's highlight starts where its branch ends, so it never covers the tree lines */
           style={r.depth ? { marginLeft: BX[r.depth - 1] + 10, width: `calc(100% - ${BX[r.depth - 1] + 10}px)`, paddingLeft: 6 } : { paddingLeft: PAD[0] }}
           onClick={r.go ?? (r.fold ? () => toggle(r.fold!) : undefined)}
@@ -431,10 +433,54 @@ function TasksSheet({ s }: { s: State }) {
     .filter((x) => x.rows.length)
   const isTicked = (r: TaskRow) => ticked.includes(r)
   const tick = (r: TaskRow) => {
-    if (r.isNote) { setDue(r.note.id, null); return }
+    if (r.isNote) { redate(r, null); return }
     toggleLine(r.note.id, r.line)
     setTicked(isTicked(r) ? ticked.filter((x) => x !== r) : [...ticked, r])
   }
+  // a row is known by its note and line, which a new date leaves alone, so the selection follows it
+  const keyOf = (r: TaskRow) => r.note.id + ':' + r.line
+  const order = groups.flatMap((g) => g.rows)
+  const [sel, setSel] = useState<string | null>(null)
+  // a row that leaves the list (moved out of Today, say) hands the highlight to the one after it
+  const at = useRef(0)
+  const cur = order.find((r) => keyOf(r) === sel) ?? order[Math.min(at.current, order.length - 1)]
+  if (cur) at.current = order.indexOf(cur)
+  const curKey = cur && keyOf(cur)
+  function redate(r: TaskRow, due: string | null) {
+    if (r.isNote) {
+      const was = r.due
+      setDue(r.note.id, due)
+      toast(due ? `Moved to ${dayLabel(due)}` : 'Date removed', () => setDue(r.note.id, was))
+      return
+    }
+    // Undo puts back the very line it changed, the date where it stood
+    const before = r.note.body.split('\n')[r.line], after = withDue(before, due)
+    replaceLine(r.note.id, r.line, before, after)
+    toast(due ? `Moved to ${dayLabel(due)}` : 'Date removed', () => replaceLine(r.note.id, r.line, after, before))
+  }
+  // the keyboard, while nothing is being typed: ↑↓ move, Space ticks, Enter opens, T / W / ⌫ redate
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement
+      if ((el.closest('input, textarea, select, .cm-editor, a, [role="button"]') || (el.closest('button') && !el.closest('.trow'))) || e.metaKey || e.ctrlKey || e.altKey || !cur) return
+      const i = order.indexOf(cur), k = e.key.toLowerCase(), done = isTicked(cur)
+      const go = (r: TaskRow) => { e.preventDefault(); (document.activeElement as HTMLElement | null)?.blur(); setSel(keyOf(r)) }
+      if (k === 'arrowdown' && order[i + 1]) go(order[i + 1])
+      else if (k === 'arrowup' && i > 0) go(order[i - 1])
+      else if (e.repeat) return
+      // a focused button in a row answers Space and Enter itself
+      else if ((k === ' ' || k === 'enter') && el.closest('button')) return
+      else if (k === ' ') { e.preventDefault(); tick(cur) }
+      else if (k === 'enter') { e.preventDefault(); select(cur.note.id) }
+      else if (done) return
+      else if (k === 't') { e.preventDefault(); redate(cur, resolveDay('tomorrow', now)) }
+      else if (k === 'w') { e.preventDefault(); redate(cur, resolveDay('nextweek', now)) }
+      else if ((k === 'backspace' || k === 'delete') && cur.due) { e.preventDefault(); redate(cur, null) }
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  })
+  useEffect(() => { document.querySelector('.trow.on')?.scrollIntoView({ block: 'nearest' }) }, [curKey])
   return (
     <section className="sheet" aria-label="Tasks">
       <div className="sheet-scroll scroll">
@@ -442,17 +488,24 @@ function TasksSheet({ s }: { s: State }) {
           <div>
             <h1>{v.scope === 'today' ? 'Today' : v.scope === 'week' ? 'This week' : 'Tasks'}</h1>
             <p className="muted" style={{ margin: '6px 0 0' }}>Every open checkbox, from every note. Write a date after one, like @friday, and it lands on that day.</p>
+            {order.length > 0 && <div className="keys on" style={{ padding: '10px 0 0' }}><span><b>↑↓</b> move</span><span><b>Space</b> done</span><span><b>⏎</b> open</span><span><b>T</b> tomorrow</span><span><b>W</b> next week</span><span><b>⌫</b> no date</span></div>}
           </div>
           {!groups.length && <p className="muted">Nothing open here.</p>}
           {groups.map((gr) => (
             <div key={gr.g}>
               <div className={'group-head' + (gr.g === 'over' ? ' late' : '')}>{gr.label}<span style={{ letterSpacing: 0 }}>{gr.rows.filter((r) => !isTicked(r)).length}</span></div>
               {gr.rows.map((r) => (
-                <div key={r.note.id + ':' + r.line} className="trow">
+                <div key={keyOf(r)} className={'trow' + (r === cur ? ' on' : '')} onClick={() => { setSel(keyOf(r)); (document.activeElement as HTMLElement | null)?.blur() }}>
                   <Check on={isTicked(r)} onClick={() => tick(r)} />
                   <span style={{ flex: 1, minWidth: 0, ...(isTicked(r) ? { color: 'var(--muted)', textDecoration: 'line-through' } : {}), ...(r.isNote ? { fontWeight: 500 } : {}) }}>{r.text}</span>
                   <button type="button" className="src" onClick={() => select(r.note.id)}>{r.isNote ? 'Note' : titleOf(r.note)}</button>
-                  {r.due && <span className={'chip' + (bucket(r.due) === 'over' ? ' late' : '')}>{dayLabel(r.due)}</span>}
+                  {r.due && (
+                    <span className={'chip' + (bucket(r.due) === 'over' ? ' late' : '')}>
+                      {dayLabel(r.due)}
+                      {/* a year typed digit by digit passes 0002, 0020 and 0202: only a whole date counts */}
+                      <input key={r.due} type="date" aria-label="Date" defaultValue={r.due} disabled={isTicked(r)} onChange={(e) => { const d = e.target.value; if (d >= '2000-01-01' && d !== r.due) redate(r, d) }} />
+                    </span>
+                  )}
                 </div>
               ))}
             </div>

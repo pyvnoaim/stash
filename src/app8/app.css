@@ -115,6 +115,11 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .fold { position: absolute; z-index: 1; left: 3px; top: 7px; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
 .fold svg { transition: transform 240ms var(--ease); }
 .fold.open svg { transform: rotate(90deg); }
+.fold.sub { left: auto; right: 8px; opacity: 0; pointer-events: none; transition: opacity 240ms var(--ease); }
+.row:hover .fold.sub, .fold.sub:focus-visible, .fold.sub:not(.open) { opacity: 1; pointer-events: auto; }
+.nav.kids .n { transition: opacity 240ms var(--ease); }
+.row:hover .nav.kids .n, .nav.kids.shut .n { opacity: 0; }
+@media (hover: none) { .fold.sub { opacity: 1; pointer-events: auto; } .nav.kids .n { opacity: 0; } }
 @media (hover: hover) { .fold:hover { color: var(--fg); } }
 .badge { position: absolute; top: 3px; right: 2px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--fg); color: var(--bg); font-size: 10px; font-weight: 600; line-height: 14px; text-align: center; font-variant-numeric: tabular-nums; }
 .badge.late { background: var(--red); color: #fff; }
@@ -232,7 +237,8 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .trow .chk { margin: 5px 0 0; }
 .trow .src { flex: none; height: 24px; margin-top: 2px; padding: 0 8px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
 @media (hover: hover) { .trow .src:hover { background: var(--hover); color: var(--fg); } }
-.trow .chip { margin-top: 4px; }
+.trow .chip { position: relative; margin-top: 4px; }
+.trow.on { background: var(--sel); }
 .gone-list { display: flex; flex-direction: column; gap: 2px; margin: 0 -12px; }
 .gone { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 12px; border-radius: 9px; }
 .gone .gt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
