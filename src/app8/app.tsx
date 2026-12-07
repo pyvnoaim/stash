@@ -1,6 +1,6 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlignLeft, AtSign, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, Waypoints, X, type LucideIcon,
+  AlignLeft, AtSign, Check as Tick, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, Waypoints, X, type LucideIcon,
 } from 'lucide-react'
 import { Editor } from './editor.tsx'
 import { GraphSheet } from './graph.tsx'
@@ -45,7 +45,7 @@ const NoteRow = memo(function NoteRow({ n, on, act, folder, color }: { n: Note, 
   const f = factsOf(n)
   const all = f.tasks.length + f.done
   return (
-    <button type="button" draggable className={'item' + (on ? ' on' : '')} title={titleOf(n)}
+    <button type="button" draggable className={'item' + (on ? ' on' : '')}
       onClick={() => act.open(n.id)}
       onContextMenu={(e) => { e.preventDefault(); act.menu(n.id, e.clientX, e.clientY) }}
       onDragStart={(e) => { e.dataTransfer.setData('text/stash-note', n.id); e.dataTransfer.effectAllowed = 'move'; act.drag(n.id) }}
@@ -284,28 +284,39 @@ function Menu({ at, onClose, children }: { at: { x: number, y: number }, onClose
     addEventListener('mousedown', close); addEventListener('blur', close)
     return () => { removeEventListener('mousedown', close); removeEventListener('blur', close) }
   }, [onClose])
-  // kept on screen near the right and bottom edges
-  const x = Math.min(at.x, innerWidth - 240), y = Math.min(at.y, innerHeight - 260)
-  return <div className="menu" role="menu" style={{ left: x, top: y }} onMouseDown={(e) => e.stopPropagation()}>{children}</div>
+  // kept on screen: measured once drawn, then nudged in from the right and bottom edges
+  const ref = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState(at)
+  useLayoutEffect(() => {
+    const r = ref.current!.getBoundingClientRect()
+    setPos({ x: Math.max(8, Math.min(at.x, innerWidth - r.width - 8)), y: Math.max(8, Math.min(at.y, innerHeight - r.height - 8)) })
+  }, [at])
+  return <div ref={ref} className="menu" role="menu" style={{ left: pos.x, top: pos.y }} onMouseDown={(e) => e.stopPropagation()}>{children}</div>
 }
 
 /* ---------- a right-click on a note: move it, delete it ---------- */
 function NoteMenu({ s, at, id, onClose }: { s: State, at: { x: number, y: number }, id: string, onClose: () => void }) {
-  useEffect(() => {
-    const close = () => onClose()
-    addEventListener('mousedown', close); addEventListener('blur', close)
-    return () => { removeEventListener('mousedown', close); removeEventListener('blur', close) }
-  }, [onClose])
   const note = s.doc.notes.find((n) => n.id === id)
+  // folders in the sidebar's order, each sub-folder under its parent by its own name
+  const rows: { id: string | null, name: string, depth: number }[] = [{ id: null, name: 'No folder', depth: 0 }]
+  const walk = (parent: string | null, depth: number) => s.doc.folders.filter((f) => (f.parent ?? null) === parent).forEach((f) => { rows.push({ id: f.id, name: f.name, depth }); walk(f.id, depth + 1) })
+  walk(null, 0)
   return (
-    <div className="menu" role="menu" style={{ left: at.x, top: at.y }} onMouseDown={(e) => e.stopPropagation()}>
+    <Menu at={at} onClose={onClose}>
       <div className="lab">Move to</div>
-      {[null, ...s.doc.folders.map((f) => f.id)].filter((f) => f !== note?.folder).map((f) => (
-        <button key={f ?? 'none'} type="button" role="menuitem" onClick={() => { move(id, f); onClose() }}><Icon d={P.folder} size={15} />{folderPath(s.doc, f)}</button>
-      ))}
+      <div className="list">
+        {rows.map((f) => {
+          const here = f.id === (note?.folder ?? null)
+          return (
+            <button key={f.id ?? 'none'} type="button" role="menuitemradio" aria-checked={here} style={{ paddingLeft: 8 + f.depth * 18 }} onClick={() => { if (!here) move(id, f.id); onClose() }}>
+              <Icon d={P.folder} size={15} style={{ color: folderColor(s.doc, f.id) }} /><span className="one">{f.name}</span>{here && <Icon d={Tick} size={14} style={{ marginLeft: 'auto' }} />}
+            </button>
+          )
+        })}
+      </div>
       <hr />
       <button type="button" role="menuitem" className="del" onClick={() => { remove(id); onClose() }}><Icon d={P.trash} size={15} />Delete note</button>
-    </div>
+    </Menu>
   )
 }
 

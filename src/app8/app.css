@@ -448,3 +448,6 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .graph-card .btn.primary { align-self: flex-start; height: 32px; margin: 0; font-size: 13px; }
 @keyframes card-in { from { opacity: 0; transform: translateY(10px) scale(0.98); } }
 .small .graph-hint { display: none; }
+/* a long folder list scrolls inside the menu instead of running off the screen */
+.menu .list { max-height: min(360px, 60vh); overflow-y: auto; }
+.menu button[aria-checked="true"] { font-weight: 500; }
