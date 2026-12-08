@@ -5,9 +5,14 @@
 // The page's half is src/lib/mac.ts.
 // ponytail: no Xcode project, `macos/build.sh` compiles this with swiftc.
 import AppKit
+import Carbon.HIToolbox
 import CryptoKit
+import SwiftUI
 import UserNotifications
 import WebKit
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 
 // `defaults write xyz.pyvno.stash url http://localhost:5173` points it at a dev server.
 let home = URL(string: UserDefaults.standard.string(forKey: "url") ?? "https://stash.pyvno.xyz")!
@@ -19,6 +24,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   var web: WKWebView!
   var side: DragStrip!
   var clipboard: Clipboard!
+  var writing: Writing!
 
   func applicationDidFinishLaunching(_ note: Notification) {
     let config = WKWebViewConfiguration()
@@ -81,8 +87,15 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     side.autoresizingMask = [.minYMargin]
     frame.addSubview(side)
     window.contentView = frame
-    window.center()
-    window.setFrameAutosaveName("main")
+    // where it was last time, on any screen still there. Not by AppKit's frame autosave: that matches
+    // the screen by its exact size when saved, and a tall second display reporting 2880 points instead
+    // of 2850 (menu bar or Dock moved) sent the window back to the main screen every launch
+    if let saved = UserDefaults.standard.string(forKey: "window").map(NSRectFromString), saved.width >= 400,
+       NSScreen.screens.contains(where: { $0.frame.intersects(saved) }) {
+      window.setFrame(saved, display: false)
+    } else {
+      window.center()
+    }
     window.makeKeyAndOrderFront(nil)
     placeButtons()
     watchButtons()
@@ -98,6 +111,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     center.removeAllDeliveredNotifications()
     web.load(URLRequest(url: home))
     clipboard.changed = { [weak self] change in self?.send("stash:clips", change) }
+    writing = Writing(clipboard: clipboard)
+    writing.changed = { [weak self] in self?.send("stash:writing", "") }
     Task { await update() }
     Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in Task { @MainActor in await self.update() } }
   }
@@ -222,7 +237,13 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       }
     }
   }
-  func windowDidResize(_ note: Notification) { if (note.object as? NSWindow) === window { placeButtons() } }
+  func windowDidResize(_ note: Notification) { if (note.object as? NSWindow) === window { placeButtons(); keepFrame() } }
+  func windowDidMove(_ note: Notification) { if (note.object as? NSWindow) === window { keepFrame() } }
+  /// Remembered for the next launch, except in full screen, which is not a place to come back to.
+  func keepFrame() {
+    guard !window.styleMask.contains(.fullScreen) else { return }
+    UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: "window")
+  }
   func windowDidExitFullScreen(_ note: Notification) { if (note.object as? NSWindow) === window { placeButtons() } }
   func windowDidBecomeKey(_ note: Notification) { if (note.object as? NSWindow) === window { placeButtons() } }
 
@@ -364,6 +385,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       return (true, nil)
     case "clipImage":
       return (await clipboard.fullImage(body["id"] as? String ?? ""), nil)
+    case "writing":
+      return (writing.history(), nil)
     case "appIcon":
       return (Clipboard.icon(body["bundle"] as? String ?? ""), nil)
     default:
@@ -491,6 +514,8 @@ final class Clipboard {
   private(set) var clips: [Clip] = []
   private var seen = NSPasteboard.general.changeCount
   private var paused = false
+  /// Set while Writing borrows the clipboard to copy or paste a text field: nothing it does is listed.
+  var held = false
   let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "Stash/clips")
   private var index: URL { dir.appending(path: "index.json") }
   /// Told each change, as JSON the page applies: {"added": clip} {"updated": clip} {"removed": id} or {} for "reload".
@@ -546,7 +571,7 @@ final class Clipboard {
 
   private func look() {
     let pb = NSPasteboard.general
-    guard !paused, pb.changeCount != seen else { return }
+    guard !paused, !held, pb.changeCount != seen else { return }
     seen = pb.changeCount
     let types = pb.types ?? []
     // password managers and one-time codes say so: nspasteboard.org's markers
@@ -846,6 +871,9 @@ final class Clipboard {
     save(); tell("removed", "\"\(id)\"")
   }
 
+  /// Writing is done with the clipboard: what it changed is taken as already seen.
+  func release() { seen = NSPasteboard.general.changeCount; held = false }
+
   /// Everything but what is pinned.
   func clear() {
     let gone = clips.filter { $0.pinned != true }
@@ -870,5 +898,614 @@ final class Clipboard {
       task.didFinish()
     }
     func webView(_ w: WKWebView, stop task: WKURLSchemeTask) {}
+  }
+}
+
+// MARK: writing
+
+/// One change the check made, as it reads in the popover: "until friday" → "by Friday", and why.
+struct Fix: Equatable { let from: String, to: String, reason: String }
+
+/**
+ * ⌥⌘E in any app: the text in front is checked for English that sounds native, and a popover shows
+ * the fixed text with a reason per fix. Replace pastes it back over what was checked.
+ *
+ * Read by Accessibility (the selection, else the whole field), and where an app shows nothing to it,
+ * by copying (⌘C, else ⌘A ⌘C). Written back always by pasting: web editors (Gmail, Slack, Notion)
+ * keep their own copy of the text and ignore a value set from outside, but every one takes a paste.
+ * The clipboard is put back as it was after both, and Stash's Clipboard lists none of it.
+ * Checked on this Mac by Apple's on-device model (macOS 26+, Apple Intelligence on): nothing leaves it.
+ */
+@MainActor
+final class Writing {
+  static var shared: Writing?
+  let clipboard: Clipboard
+  let model = WritingModel()
+  var panel: WritingPanel?
+  var job: Task<Void, Never>?
+  /// Where the text came from, for Replace: that app, and whether only a selection was checked.
+  var target: (app: NSRunningApplication, selection: Bool)?
+  /// The field's frame on screen (AppKit coordinates), to put the popover beside; nil: by the mouse.
+  var anchor: NSRect?
+  var outside: Any?
+
+  init(clipboard: Clipboard) {
+    self.clipboard = clipboard
+    Self.shared = self
+    var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+    InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+      Task { @MainActor in Writing.shared?.check() }
+      return noErr
+    }, 1, &spec, nil, nil)
+    var ref: EventHotKeyRef?
+    let status = RegisterEventHotKey(UInt32(kVK_ANSI_E), UInt32(cmdKey | optionKey), EventHotKeyID(signature: 0x5354_4153, id: 1),
+                                     GetApplicationEventTarget(), 0, &ref)
+    if status != noErr { NSLog("Stash: ⌥⌘E is taken by another app (%d), checking writing works only while typing", status) }
+    model.replace = { [weak self] in self?.replace() }
+    model.dismiss = { [weak self] in self?.close() }
+    // `defaults write xyz.pyvno.stash writingAuto -bool false` leaves only ⌥⌘E
+    guard UserDefaults.standard.object(forKey: "writingAuto") as? Bool ?? true else { return }
+    // macOS asks once for Accessibility; checking while typing has no other moment to ask
+    _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+    let t = Timer(timeInterval: 0.5, repeats: true) { _ in Task { @MainActor in Writing.shared?.tick() } }
+    t.tolerance = 0.2
+    RunLoop.main.add(t, forMode: .common)
+  }
+
+  // MARK: while typing
+
+  /// The field being typed in: its text, when that last changed, and the text last checked.
+  struct Typing { let el: AXUIElement; var text: String; var changed: Date; var checked: String }
+  var typing: Typing?
+  var busy = false
+  var pill: PillPanel?
+  /// A finished check waiting behind the pill.
+  var ready: (app: NSRunningApplication, text: String, state: WritingModel.State, anchor: NSRect?)?
+  /// Told when a fix is kept, so the Writing page reads the list again.
+  var changed: () -> Void = {}
+  /// Every fix replaced, newest first: the Writing page's list. On this Mac only, like the Clipboard.
+  struct Kept: Codable { let id: String, date: Double, app: String?, bundle: String?, from: String, to: String, reason: String }
+  let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "Stash/writing.json")
+  lazy var kept: [Kept] = (try? JSONDecoder().decode([Kept].self, from: Data(contentsOf: file))) ?? []
+  func history() -> String { (try? JSONEncoder().encode(kept)).map { String(decoding: $0, as: UTF8.self) } ?? "[]" }
+  func keep(_ fixes: [Fix], from app: NSRunningApplication) {
+    guard !fixes.isEmpty else { return }
+    let now = Date().timeIntervalSince1970 * 1000
+    let new = fixes.map { Kept(id: UUID().uuidString, date: now, app: app.localizedName, bundle: app.bundleIdentifier, from: $0.from, to: $0.to, reason: $0.reason) }
+    kept = Array((new + kept).prefix(1000))   // ponytail: the newest 1000, plenty for patterns
+    try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? JSONEncoder().encode(kept).write(to: file, options: .atomic)
+    changed()
+  }
+  /// What Replace just pasted, so it is not checked again.
+  var replaced: String?
+  var asked = Set<pid_t>()
+  /// Terminals and code editors: their text is not prose.
+  static let notProse: Set<String> = [
+    "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.mitchellh.ghostty", "net.kovidgoyal.kitty",
+    "org.alacritty", "com.apple.dt.Xcode", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed",
+  ]
+
+  /// Twice a second: read the focused field by Accessibility only (copying would get in the way of
+  /// typing), and once its text has rested 1.5 s, check it. A result only shows as the pill; a text
+  /// that is fine, or a model that cannot run, shows nothing.
+  func tick() {
+    guard panel == nil, AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
+          app.processIdentifier != getpid(), let b = app.bundleIdentifier,
+          !Self.notProse.contains(b), !Clipboard.shy.contains(b) else { return forget() }
+    let ax = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(ax, 0.25)   // twice a second on the main thread: a hung app must not freeze Stash
+    var focused = Self.attr(ax, kAXFocusedUIElementAttribute)
+    // Electron apps (Slack, Discord) show nothing until asked, and keep a heavier tree once they are:
+    // asked once, and only when nothing could be read from them otherwise
+    if focused == nil, asked.insert(app.processIdentifier).inserted {
+      AXUIElementSetAttributeValue(ax, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+      focused = Self.attr(ax, kAXFocusedUIElementAttribute)
+    }
+    // only a text area someone types prose into: not address bars, search fields or static text
+    guard let el = focused.map({ $0 as! AXUIElement }),
+          Self.attr(el, kAXRoleAttribute) as? String == kAXTextAreaRole, Self.settable(el),
+          (Self.attr(el, kAXNumberOfCharactersAttribute) as? Int ?? 0) <= 4000,   // asked before the text itself: a long document is never pulled
+          let text = Self.attr(el, kAXValueAttribute) as? String else { return forget() }
+    let now = Date()
+    // a field just clicked into: what is already in it is not checked, only what is typed
+    guard var t = typing, CFEqual(t.el, el) else {
+      hidePill(); typing = Typing(el: el, text: text, changed: now, checked: text); return
+    }
+    if t.text != text { t.text = text; t.changed = now; typing = t; hidePill(); return }
+    if text == replaced { t.checked = text; typing = t; return }
+    guard !busy, now.timeIntervalSince(t.changed) >= 1.5, t.checked != text,
+          text.split(whereSeparator: \.isWhitespace).count >= 3, text.count <= 4000 else { return }
+    t.checked = text; typing = t
+    busy = true
+    let anchor = Self.frame(el)
+    Task {
+      let state = await Self.run(text)
+      busy = false
+      // typed on meanwhile, moved away, or ⌥⌘E opened: this result is old
+      guard case .result(_, let fixes) = state, typing?.text == text, panel == nil else { return }
+      ready = (app, text, state, anchor)
+      showPill(fixes.count, anchor)
+    }
+  }
+
+  func forget() { typing = nil; hidePill() }
+
+  func showPill(_ count: Int, _ anchor: NSRect?) {
+    hidePill()
+    let p = PillPanel(label: count == 1 ? "1 fix" : count == 0 ? "Rewrite" : "\(count) fixes") { Task { @MainActor in Writing.shared?.openReady() } }
+    let size = p.contentView?.fittingSize ?? NSSize(width: 80, height: 26)
+    // under the field's right end, else above it, kept on the screen
+    let a = anchor ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
+    let screen = NSScreen.screens.first { $0.frame.intersects(a) } ?? NSScreen.main!
+    let vis = screen.visibleFrame
+    var y = a.minY - 6 - size.height
+    if y < vis.minY { y = a.maxY + 6 }
+    var x = a.maxX - size.width
+    // a whole editor (a document, a mail): inside its bottom-right corner, as much of it as is on screen
+    if a.height > 300 {
+      let on = a.intersection(vis)
+      x = on.maxX - size.width - 12; y = on.minY + 12
+    }
+    x = min(max(x, vis.minX + 8), vis.maxX - size.width - 8)
+    p.setFrame(NSRect(x: x, y: min(max(y, vis.minY + 8), vis.maxY - size.height - 8), width: size.width, height: size.height), display: true)
+    p.orderFrontRegardless()
+    pill = p
+  }
+
+  func hidePill() { pill?.orderOut(nil); pill = nil; if typing == nil { ready = nil } }
+
+  /// The pill, clicked: the popover with the check already done.
+  func openReady() {
+    guard let r = ready else { return }
+    hidePill()
+    close()
+    target = (r.app, false)
+    anchor = r.anchor
+    model.original = r.text
+    show()
+    model.state = r.state
+    place()
+  }
+
+  func check() {
+    // the clipboard is borrowed (a copy or a paste under way): a second press now would save the borrowed text as yours
+    guard !clipboard.held else { return }
+    close()
+    guard let app = NSWorkspace.shared.frontmostApplication else { return }
+    if let b = app.bundleIdentifier, Self.notProse.contains(b) {
+      show(); model.state = .message("Stash does not check text in terminals and code editors."); place(); return
+    }
+    // until Accessibility is on for Stash nothing can be read: say so, and open the page to turn it on
+    guard AXIsProcessTrusted() else { show(); model.state = .access; place(); return }
+    job = Task {
+      await Self.modifiersUp()   // ⌥ still held would turn the ⌘C below into ⌥⌘C
+      let read = await self.read(app)
+      guard !Task.isCancelled else { return }
+      self.show()
+      guard let (text, selection) = read.text else { self.model.state = .message(read.why); self.place(); return }
+      self.target = (app, selection)
+      if text.count > 4000 { self.model.state = .message("That is a lot of text. Select a part and press ⌥⌘E again."); self.place(); return }
+      self.model.original = text
+      self.model.state = await Self.run(text)
+      self.place()
+    }
+  }
+
+  // MARK: reading
+
+  /// The text to check, or why there is none.
+  func read(_ app: NSRunningApplication) async -> (text: (String, Bool)?, why: String) {
+    let ax = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(ax, 1)   // a hung app answers nothing: do not wait the default 6 s for it
+    anchor = nil
+    var focused = Self.attr(ax, kAXFocusedUIElementAttribute)
+    if focused == nil {
+      // Electron apps (Slack, Discord) build their accessibility tree only when asked
+      AXUIElementSetAttributeValue(ax, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+      focused = Self.attr(ax, kAXFocusedUIElementAttribute)
+    }
+    if let el = focused.map({ $0 as! AXUIElement }) {
+      if Self.attr(el, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole { return (nil, "That is a password field.") }
+      anchor = Self.frame(el)
+      if let s = Self.attr(el, kAXSelectedTextAttribute) as? String, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return ((s, true), "") }
+      // the whole value only of something that can be typed in: Replace selects all of it and pastes
+      if Self.settable(el), let s = Self.attr(el, kAXValueAttribute) as? String, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return ((s, false), "") }
+    }
+    // nothing shown to Accessibility: copy the selection, else the whole field
+    // a copy ending in a line break with nothing selected is an editor copying the whole line: not a selection
+    if let s = await copy(all: false), !s.hasSuffix("\n") { return ((s, true), "") }
+    if let s = await copy(all: true) { return ((s, false), "") }
+    return (nil, "No text here to check. Click into a text field first.")
+  }
+
+  /// ⌘C (after ⌘A when `all`), read as text, and the clipboard put back as it was.
+  func copy(all: Bool) async -> String? {
+    let pb = NSPasteboard.general
+    let saved = Self.snapshot()
+    clipboard.held = true
+    let before = pb.changeCount
+    // put back only what the copy replaced: rewriting an untouched clipboard would bump its count, and a
+    // password manager then takes it for a new copy and never clears the password it put there
+    defer { if pb.changeCount != before { Self.restore(saved) }; clipboard.release() }
+    guard !Task.isCancelled else { return nil }
+    if all { Self.press(UInt16(kVK_ANSI_A)) }
+    Self.press(UInt16(kVK_ANSI_C))
+    for _ in 0..<20 where pb.changeCount == before { try? await Task.sleep(for: .milliseconds(20)) }
+    // copied files (Finder) are not text to check
+    guard pb.changeCount != before, !(pb.types ?? []).contains(.fileURL),
+          let s = pb.string(forType: .string), !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+    return s
+  }
+
+  // MARK: replacing
+
+  func replace() {
+    guard case .result(let text, let fixes) = model.state, let t = target else { return }
+    replaced = text
+    keep(fixes, from: t.app)
+    close()
+    Task {
+      t.app.activate()
+      try? await Task.sleep(for: .milliseconds(120))   // the field has its focus back
+      let pb = NSPasteboard.general
+      let saved = Self.snapshot()
+      clipboard.held = true
+      pb.clearContents()
+      pb.setString(text, forType: .string)
+      // the nspasteboard.org marker: other clipboard managers skip it too
+      pb.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
+      if !t.selection { Self.press(UInt16(kVK_ANSI_A)) }
+      Self.press(UInt16(kVK_ANSI_V))
+      try? await Task.sleep(for: .milliseconds(400))   // apps read a paste a moment later
+      // a password that was on the clipboard is not put back: clearing it is what its manager wanted
+      if Self.concealed(saved) { pb.clearContents() } else { Self.restore(saved) }
+      clipboard.release()
+    }
+  }
+
+  // MARK: the popover
+
+  func show() {
+    let p = WritingPanel(model: model)
+    panel = p
+    // a click anywhere else closes it (not losing key: that happens by itself as it opens)
+    outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in
+      Task { @MainActor in Writing.shared?.close() }
+    }
+    place()
+    p.makeKeyAndOrderFront(nil)
+  }
+
+  /// Under the field if it fits, else above it, kept on the screen; re-run as the content grows.
+  func place() {
+    guard panel != nil else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, let p = self.panel, let view = p.contentView else { return }
+      let size = view.fittingSize
+      let a = self.anchor.map { $0.height > 300 ? NSRect(x: $0.minX, y: $0.maxY - 40, width: $0.width, height: 40) : $0 }   // a whole editor: its top
+        ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
+      let screen = NSScreen.screens.first { $0.frame.contains(a.origin) } ?? NSScreen.main!
+      let vis = screen.visibleFrame
+      var y = a.minY - 8 - size.height
+      if y < vis.minY { y = a.maxY + 8 }
+      let x = min(max(a.minX, vis.minX + 8), vis.maxX - size.width - 8)
+      p.setFrame(NSRect(x: x, y: min(max(y, vis.minY + 8), vis.maxY - size.height - 8), width: size.width, height: size.height), display: true)
+    }
+  }
+
+  func close() {
+    job?.cancel(); job = nil
+    if let o = outside { NSEvent.removeMonitor(o); outside = nil }
+    panel?.orderOut(nil)
+    panel = nil
+    model.state = .checking
+  }
+
+  // MARK: the model
+
+  static func run(_ text: String) async -> WritingModel.State {
+    #if canImport(FoundationModels)
+    if #available(macOS 26, *) { return await OnDevice.check(text) }
+    #endif
+    return .message("Needs macOS 26 with Apple Intelligence.")
+  }
+
+  // MARK: helpers
+
+  static func attr(_ el: AXUIElement, _ name: String) -> AnyObject? {
+    var v: AnyObject?
+    return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
+  }
+
+  static func settable(_ el: AXUIElement) -> Bool {
+    var ok: DarwinBoolean = false
+    return AXUIElementIsAttributeSettable(el, kAXValueAttribute as CFString, &ok) == .success && ok.boolValue
+  }
+
+  static func concealed(_ items: [NSPasteboardItem]) -> Bool {
+    items.contains { $0.types.contains(.init("org.nspasteboard.ConcealedType")) }
+  }
+
+  /// An element's frame, from Accessibility's top-left coordinates to AppKit's bottom-left ones.
+  static func frame(_ el: AXUIElement) -> NSRect? {
+    guard let pv = attr(el, kAXPositionAttribute), let sv = attr(el, kAXSizeAttribute) else { return nil }
+    var p = CGPoint.zero, s = CGSize.zero
+    guard AXValueGetValue(pv as! AXValue, .cgPoint, &p), AXValueGetValue(sv as! AXValue, .cgSize, &s), s.width > 0 else { return nil }
+    let top = NSScreen.screens.first?.frame.height ?? 0
+    return NSRect(x: p.x, y: top - p.y - s.height, width: s.width, height: s.height)
+  }
+
+  /// ⌘ plus a key, as if typed, from a private source so keys still held do not mix in.
+  static func press(_ key: UInt16) {
+    let src = CGEventSource(stateID: .privateState)
+    for down in [true, false] {
+      let e = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: down)
+      e?.flags = .maskCommand
+      e?.post(tap: .cghidEventTap)
+    }
+  }
+
+  /// Waits (up to a second) until ⌥ and ⌘ from the shortcut are let go.
+  static func modifiersUp() async {
+    for _ in 0..<50 where !NSEvent.modifierFlags.intersection([.command, .option]).isEmpty {
+      try? await Task.sleep(for: .milliseconds(20))
+    }
+  }
+
+  static func snapshot() -> [NSPasteboardItem] {
+    (NSPasteboard.general.pasteboardItems ?? []).map { item in
+      let copy = NSPasteboardItem()
+      for t in item.types { if let d = item.data(forType: t) { copy.setData(d, forType: t) } }
+      return copy
+    }
+  }
+
+  static func restore(_ items: [NSPasteboardItem]) {
+    let pb = NSPasteboard.general
+    pb.clearContents()
+    if !items.isEmpty { pb.writeObjects(items) }
+  }
+}
+
+#if canImport(FoundationModels)
+@available(macOS 26, *)
+enum OnDevice {
+  /// Few-shot: the 3B model's reasons were vague or wrong without examples. It sometimes copies an
+  /// example as a fix where none applies, which `check` drops (its words are not in the text). An
+  /// example it can apply to ordinary words gets copied into the text itself: "made" to "make" turned
+  /// "I can take it" into "I can make it", so every example is one that only fits its own mistake.
+  /// Without the casual rule it "fixed" "yea" to "yes".
+  static let instructions = """
+    You correct English written by a non-native speaker so it sounds natural to a native speaker. \
+    Keep their meaning, tone and register. Fix grammar, word choice, prepositions, capitalization and \
+    phrasing that is correct but unnatural, including words a native speaker would not use together \
+    ("make a photo" becomes "take a photo"). Do not add content. If it already sounds native, return it unchanged with no fixes.
+    Casual writing is fine: natives write "yea", "yeah", "gonna", "wanna", "kinda", "lol", "tbh", "idk", "ngl", lowercase \
+    chat messages and missing final periods all the time. Never make casual text formal, and never fix those. \
+    Only fix what a native speaker would not write.
+    List every change you made in fixes, one per change, never a fix where from and to are the same. \
+    Each reason names the rule in plain words, like these:
+    - "for discuss" to "to discuss": After "time", use "to" plus a verb. "For" only goes with a noun.
+    - "until friday" to "by Friday": Deadlines take "by". "Until" means something keeps going up to then.
+    - "I am agree" to "I agree": "Agree" is already a verb, so it needs no "am".
+    - "didn't understood" to "didn't understand": After "did" or "didn't", the verb stays in its base form.
+    """
+
+  static let schema: GenerationSchema? = {
+    let fix = DynamicGenerationSchema(name: "Fix", properties: [
+      .init(name: "from", description: "the exact words as written", schema: .init(type: String.self)),
+      .init(name: "to", description: "the corrected words", schema: .init(type: String.self)),
+      .init(name: "reason", description: "one short sentence a learner understands", schema: .init(type: String.self)),
+    ])
+    let root = DynamicGenerationSchema(name: "Check", properties: [
+      .init(name: "text", description: "the whole text, corrected", schema: .init(type: String.self)),
+      .init(name: "fixes", schema: .init(arrayOf: .init(referenceTo: "Fix"), maximumElements: 8)),
+    ])
+    return try? GenerationSchema(root: root, dependencies: [fix])
+  }()
+
+  /// For matching a fix's words against the text: case and apostrophes aside ("didnt" is "didn't").
+  static func loose(_ s: String) -> String { s.lowercased().replacingOccurrences(of: "[’']", with: "", options: .regularExpression) }
+
+  static func check(_ text: String) async -> WritingModel.State {
+    let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
+    switch model.availability {
+    case .available: break
+    case .unavailable(.appleIntelligenceNotEnabled): return .message("Turn on Apple Intelligence in System Settings to check writing.")
+    case .unavailable(.modelNotReady): return .message("Apple's on-device model is still downloading. Try again in a bit.")
+    default: return .message("This Mac cannot run Apple's on-device model.")
+    }
+    guard let schema else { return .message("Could not set up the check.") }
+    do {
+      // a new session each time: one that remembers the last texts drifts toward their fixes
+      let session = LanguageModelSession(model: model, instructions: instructions)
+      let r = try await session.respond(to: text, schema: schema, options: GenerationOptions(samplingMode: .greedy))
+      let fixed = try r.content.value(String.self, forProperty: "text")
+      let fixes = try r.content.value([GeneratedContent].self, forProperty: "fixes").compactMap { f -> Fix? in
+        guard let a = try? f.value(String.self, forProperty: "from"), let b = try? f.value(String.self, forProperty: "to"),
+              let why = try? f.value(String.self, forProperty: "reason"),
+              a != b, Self.loose(text).contains(Self.loose(a)), Self.loose(fixed).contains(Self.loose(b)) else { return nil }
+        return Fix(from: a, to: b, reason: why)
+      }
+      let same = fixed.trimmingCharacters(in: .whitespacesAndNewlines) == text.trimmingCharacters(in: .whitespacesAndNewlines)
+      return same ? .message("Sounds native already.") : .result(fixed, fixes)
+    } catch {
+      return .message("The check failed: \(error.localizedDescription)")
+    }
+  }
+}
+#endif
+
+@MainActor
+final class WritingModel: ObservableObject {
+  enum State: Equatable { case checking, access, message(String), result(String, [Fix]) }
+  @Published var state: State = .checking
+  var original = ""
+  var replace: () -> Void = {}
+  var dismiss: () -> Void = {}
+  /// Settings › Privacy & Security › Accessibility, with Stash put on its list to switch on.
+  func openSettings() {
+    _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility")!)
+    dismiss()
+  }
+}
+
+/// A floating panel that takes the keyboard (Return, Esc) without bringing Stash to the front, so
+/// the app being written in stays the active one and gets its focus straight back.
+final class WritingPanel: NSPanel {
+  init(model: WritingModel) {
+    super.init(contentRect: NSRect(x: 0, y: 0, width: 560, height: 120), styleMask: [.nonactivatingPanel, .borderless],
+               backing: .buffered, defer: false)
+    isFloatingPanel = true
+    level = .floating
+    hidesOnDeactivate = false
+    collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    backgroundColor = .clear
+    isOpaque = false
+    hasShadow = true
+    appearance = NSAppearance(named: .darkAqua)
+    contentView = NSHostingView(rootView: WritingView(model: model))
+  }
+  override var canBecomeKey: Bool { true }
+}
+
+/// The small "2 fixes" beside a field: never takes the keyboard, so typing goes on under it.
+final class PillPanel: NSPanel {
+  init(label: String, open: @escaping () -> Void) {
+    super.init(contentRect: NSRect(x: 0, y: 0, width: 80, height: 26), styleMask: [.nonactivatingPanel, .borderless],
+               backing: .buffered, defer: false)
+    level = .floating
+    hidesOnDeactivate = false
+    collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    backgroundColor = .clear
+    isOpaque = false
+    hasShadow = true
+    appearance = NSAppearance(named: .darkAqua)
+    contentView = FirstClick(rootView: AnyView(
+      Button(action: open) {
+        HStack(spacing: 6) {
+          Circle().fill(WritingView.acc).frame(width: 6, height: 6)
+          Text(label).font(.system(size: 12.5, weight: .medium)).foregroundStyle(WritingView.fg)
+        }
+        .padding(.horizontal, 10).frame(height: 26)
+        .background(WritingView.pop, in: Capsule())
+        .overlay(Capsule().strokeBorder(WritingView.line))
+        .contentShape(Capsule())
+      }
+      .buttonStyle(.plain)
+      .fixedSize()))
+  }
+  override var canBecomeKey: Bool { false }
+}
+
+/// Takes the click that would otherwise only bring the window forward.
+final class FirstClick: NSHostingView<AnyView> {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Stash's Float: --pop with its hairline edge, the citron accent on what changed and on Replace.
+/// ponytail: always the dark theme, and the system font (Funnel Sans and Archivo live in the web app, not here).
+struct WritingView: View {
+  @ObservedObject var model: WritingModel
+  static let pop = Color(red: 0x17 / 255, green: 0x19 / 255, blue: 0x1e / 255)
+  static let card = Color(red: 0x11 / 255, green: 0x13 / 255, blue: 0x17 / 255)
+  static let fg = Color(red: 0xec / 255, green: 0xee / 255, blue: 0xf2 / 255)
+  static let muted = Color(red: 0xa3 / 255, green: 0xa8 / 255, blue: 0xb2 / 255)
+  static let line = Color.white.opacity(0.08)
+  static let acc = Color(red: 0xc2 / 255, green: 0xcc / 255, blue: 0x3a / 255)
+  static let ink = Color(red: 0x0a / 255, green: 0x0b / 255, blue: 0x0d / 255)
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(alignment: .firstTextBaseline, spacing: 10) {
+        Text("stash").font(.system(size: 15, weight: .semibold).width(.expanded))
+        Text(subtitle).font(.system(size: 13)).foregroundStyle(Self.muted)
+        Spacer()
+        Text("⌥⌘E").font(.system(size: 11.5, weight: .medium)).tracking(0.7).foregroundStyle(Self.muted)
+          .padding(.horizontal, 6).frame(height: 20)
+          .background(Self.fg.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+          .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Self.line))
+      }
+      .padding(EdgeInsets(top: 8, leading: 10, bottom: 10, trailing: 10))
+
+      switch model.state {
+      case .checking:
+        Text("Checking…").font(.system(size: 15)).foregroundStyle(Self.muted).padding(.horizontal, 10).padding(.bottom, 12)
+      case .access:
+        Text("Stash needs Accessibility access to read what you type. Open Settings, switch on Stash, then come back and press ⌥⌘E.")
+          .font(.system(size: 15)).padding(.horizontal, 10).padding(.bottom, 12).fixedSize(horizontal: false, vertical: true)
+      case .message(let s):
+        Text(s).font(.system(size: 15)).padding(.horizontal, 10).padding(.bottom, 12).fixedSize(horizontal: false, vertical: true)
+      case .result(let text, let fixes):
+        Text(highlighted(text, fixes)).font(.system(size: 15)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(14)
+          .background(Self.card, in: RoundedRectangle(cornerRadius: 6))   // 12 outside, 6 in: concentric
+          .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Self.line))
+        if !fixes.isEmpty {
+          VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(fixes.enumerated()), id: \.offset) { _, f in
+              HStack(alignment: .firstTextBaseline, spacing: 12) {
+                (Text(f.from).strikethrough().foregroundColor(Self.muted) + Text(" → ") + Text(f.to).fontWeight(.semibold))
+                  .frame(width: 185, alignment: .leading)
+                Text(f.reason).foregroundStyle(Self.muted).fixedSize(horizontal: false, vertical: true)
+              }
+              .font(.system(size: 13))
+              .padding(.vertical, 6).padding(.horizontal, 6)
+            }
+          }
+          .padding(EdgeInsets(top: 8, leading: 4, bottom: 4, trailing: 4))
+        }
+      }
+
+      Rectangle().fill(Self.line).frame(height: 1).padding(.horizontal, 8).padding(.vertical, 4)
+      HStack(spacing: 6) {
+        Text("On this Mac").font(.system(size: 12)).foregroundStyle(Self.muted).padding(.leading, 6)
+        Spacer()
+        Button(action: model.dismiss) {
+          Text("Dismiss").font(.system(size: 14)).padding(.horizontal, 12).frame(height: 32).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).keyboardShortcut(.cancelAction)
+        if model.state == .access {
+          Button(action: model.openSettings) {
+            Text("Open Settings ↵").font(.system(size: 14, weight: .semibold)).foregroundStyle(Self.ink)
+              .padding(.horizontal, 14).frame(height: 32)
+              .background(Self.acc, in: RoundedRectangle(cornerRadius: 8))
+          }
+          .buttonStyle(.plain).keyboardShortcut(.defaultAction)
+        }
+        if case .result = model.state {
+          Button(action: model.replace) {
+            Text("Replace ↵").font(.system(size: 14, weight: .semibold)).foregroundStyle(Self.ink)
+              .padding(.horizontal, 14).frame(height: 32)
+              .background(Self.acc, in: RoundedRectangle(cornerRadius: 8))
+          }
+          .buttonStyle(.plain).keyboardShortcut(.defaultAction)
+        }
+      }
+      .padding(4)
+    }
+    .foregroundStyle(Self.fg)
+    .padding(6)
+    .frame(width: 560)
+    .background(Self.pop, in: RoundedRectangle(cornerRadius: 12))
+    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.08)))
+  }
+
+  var subtitle: String {
+    switch model.state {
+    case .checking: return "on this Mac"
+    case .message, .access: return ""
+    case .result(_, let f): return f.count == 1 ? "1 fix" : "\(f.count) fixes"
+    }
+  }
+
+  /// The fixed text with each fix's new words marked, as a selection would be.
+  func highlighted(_ text: String, _ fixes: [Fix]) -> AttributedString {
+    var a = AttributedString(text)
+    for f in fixes { if let r = a.range(of: f.to) { a[r].backgroundColor = Self.acc.opacity(0.28) } }
+    return a
   }
 }

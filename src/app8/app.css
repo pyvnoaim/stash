@@ -300,6 +300,17 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .clip-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px 0 20px; }
 .clip-bar .btn { display: inline-flex; align-items: center; gap: 6px; }
 .clip-view { width: 100%; max-width: 720px; margin: 0 auto; }
+/* Writing: the fixes kept from checking English (WritingSheet) */
+.wr-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; }
+.wr-head .cap { display: inline-grid; vertical-align: 1px; margin: 0 2px; }
+.wr-sec { display: flex; flex-direction: column; }
+.wr-sec h2 { margin: 0 0 8px; color: var(--muted); font-size: 12px; font-weight: 500; }
+.wr-habits { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.wr-habit { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 12px; background: color-mix(in oklab, var(--fg) 3%, transparent); box-shadow: inset 0 0 0 1px var(--line); font-size: 13px; }
+.wr-habit b { font-size: 15px; font-weight: 600; }
+.wr-row { display: flex; flex-direction: column; gap: 3px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.wr-row small { font-size: 13px; }
+.wr-meta { display: flex; align-items: center; gap: 6px; font-size: 12px !important; }
 .clip-full { display: block; max-width: 100%; max-height: 70vh; border-radius: 12px; box-shadow: var(--edge); background: var(--hover); }
 .clip-pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 16px/1.6 var(--font); }
 .clip-title { margin: 0 0 8px; font: 600 22px/1.3 var(--display); font-stretch: 114%; }

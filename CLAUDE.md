@@ -8,7 +8,8 @@ notarization or App Store concerns.
   document's shape and the Stash 7 conversion in `src/lib/notes.ts`. Sync server and MCP in `server/`
   (`sync8.ts` the records, `mcp8.ts` Claude's tools).
 - Mac app: `macos/Stash.swift`, a WKWebView around the live site, plus a menu bar, file and save
-  panels, the local Clipboard, and self-update. The page's half is `src/app8/mac.ts`.
+  panels, the local Clipboard, Writing (an English check in any app, by Accessibility and Apple's
+  on-device model), and self-update. The page's half is `src/app8/mac.ts`.
 - How it should look and read: **`DESIGN.md`**. Follow it for any UI or copy change.
 
 Checks before any push: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
@@ -72,7 +73,12 @@ files to commit together: the zip, `Stash.zip.sig`, and `mac.json`. Any change t
 bumping the version first, then rerunning `macos/build.sh` — the zip carries the version, and an
 app only updates when `mac.json` names a newer one.
 
-The signature is made with `~/.config/stash/mac-update.key`, which is not in the repo. Installed apps
+The app itself is signed with the self-signed "Stash Local Signing" certificate (login keychain, a copy
+at `~/.config/stash/signing.p12`), pinned by its SHA-1 in `build.sh`, which refuses to build without it:
+macOS ties the Accessibility permission Writing needs to that certificate, so an ad-hoc or differently
+signed build makes every Mac switch it on again.
+
+The update signature is made with `~/.config/stash/mac-update.key`, which is not in the repo. Installed apps
 accept only zips signed with it, and only a newer version than they run. Lose the key and
 `sign.swift` makes a new one, and each Mac's app has to be replaced by hand once, because it
 still trusts the old key.

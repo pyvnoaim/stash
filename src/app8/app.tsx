@@ -1,13 +1,14 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlignLeft, AtSign, Check as Tick, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, Waypoints, X, type LucideIcon,
+  AlignLeft, AtSign, Check as Tick, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, Waypoints, X, type LucideIcon,
 } from 'lucide-react'
 import { Editor } from './editor.tsx'
 import { GraphSheet } from './graph.tsx'
 import * as core from '../lib/core.ts'
 import { mentionIn, resolveDay, withDue } from '../lib/notes.ts'
 import { signIn } from './sync.ts'
-import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, pinClip, readClips, removeClip, thumbUrl, type Clip } from './mac.ts'
+import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, type Clip } from './mac.ts'
+import { patterns, type Kept } from '../lib/writing.ts'
 import {
   addFolder, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, bucketCounts, factsOf, folderCounts, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
   linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
@@ -154,6 +155,8 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
   const bottom: Node[] = [
     // what was copied on this Mac: only in the Mac app, where there is a clipboard to watch
     ...(mac ? [{ key: 'clips', label: 'Clipboard', icon: ClipboardList, on: v.kind === 'clips', go: () => setView({ kind: 'clips' }) }] : []),
+    // the fixes kept from checking writing (⌥⌘E, or the pill while typing): Mac only, like the clipboard
+    ...(mac ? [{ key: 'writing', label: 'Writing', icon: SpellCheck2, on: v.kind === 'writing', go: () => setView({ kind: 'writing' }) }] : []),
     { key: 'subs', label: 'Subscriptions', icon: P.subs, on: v.kind === 'subs', go: () => setView({ kind: 'subs' }) },
     { key: 'trash', label: 'Trash', icon: P.trash, on: v.kind === 'trash', go: () => setView({ kind: 'trash' }) },
     { key: 'settings', label: 'Settings', icon: P.settings, on: v.kind === 'settings', go: () => setView({ kind: 'settings' }) },
@@ -555,6 +558,51 @@ function AppIcon({ bundle, size = 16 }: { bundle?: string | null, size?: number 
     return () => { live = false }
   }, [bundle])
   return src ? <img src={src} alt="" width={size} height={size} style={{ flex: 'none' }} /> : null
+}
+
+/** Writing: the fixes kept with Replace, as habits (most often first) and as a list, newest first. */
+function WritingSheet() {
+  const [kept, setKept] = useState<Kept[] | null>(null)
+  useEffect(() => {
+    const load = () => void readWriting().then(setKept)
+    load()
+    return onWriting(load)
+  }, [])
+  const list = kept ?? []
+  const week = list.filter((k) => Date.now() - k.date < 7 * 864e5).length
+  const habits = patterns(list)
+  const when = (t: number) => {
+    const d = new Date(t), now = new Date()
+    const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    return d.toDateString() === now.toDateString() ? time : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ', ' + time
+  }
+  return (
+    <section className="sheet" aria-label="Writing"><div className="sheet-scroll scroll"><div className="tasks">
+      <div className="wr-head">
+        <div><h1>Writing</h1><p className="muted" style={{ margin: '6px 0 0' }}>Stash checks your English as you type, or when you press <kbd className="cap">⌥⌘E</kbd>. The fixes you keep show up here.</p></div>
+        {week > 0 && <span className="muted" style={{ fontSize: 13 }}>{week} {week === 1 ? 'fix' : 'fixes'} this week</span>}
+      </div>
+      {habits.length > 0 && (
+        <section className="wr-sec">
+          <h2>Your patterns</h2>
+          <div className="wr-habits">{habits.map((h) => (
+            <div key={h.rule} className="wr-habit"><b>{h.rule}</b><small className="muted">{h.count} times</small><small className="muted">{h.reason}</small></div>
+          ))}</div>
+        </section>
+      )}
+      <section className="wr-sec">
+        <h2>Recent</h2>
+        {kept && !list.length && <p className="muted">Nothing kept yet. Write something in any app, and when the fixes pill shows up, click it and press Replace.</p>}
+        {list.slice(0, 100).map((k) => (
+          <div key={k.id} className="wr-row">
+            <span><s className="muted">{k.from}</s> → <b>{k.to}</b></span>
+            <small className="muted">{k.reason}</small>
+            <small className="muted wr-meta"><AppIcon bundle={k.bundle} size={12} />{k.app ?? 'Unknown app'} · {when(k.date)}</small>
+          </div>
+        ))}
+      </section>
+    </div></div></section>
+  )
 }
 
 function ClipsView({ q }: { q: string }) {
@@ -1100,6 +1148,7 @@ export default function App() {
           {v.kind === 'graph' && <GraphSheet s={s} onOpen={(id) => { keepReading.current = true; openNote(id) }} />}
           {(v.kind === 'trash' || v.kind === 'subs' || v.kind === 'settings') && <OtherSheet s={s} />}
           {v.kind === 'clips' && <ClipsView q={s.q} />}
+          {v.kind === 'writing' && <WritingSheet />}
         </div>
       </div>
 

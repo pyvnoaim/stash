@@ -42,7 +42,7 @@ calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/ap
   you type: markers show only on the line you are on, checkboxes are boxes, `@2026-12-04` is a date
   chip, pictures show as pictures. At the end: "Linked from", then one info line.
 - **Pages**: a note's text is a 66ch column on the left of its sheet, where a page of writing starts,
-  lined up with the info line under it. Tasks, Trash, Subscriptions, Settings and the Clipboard are
+  lined up with the info line under it. Tasks, Trash, Subscriptions, Settings, Writing and the Clipboard are
   one centred 720px column, so a wide window keeps their content in the middle. The sheet's padding and the note list's width grow with the window.
 - **Graph** (`graph.tsx`, a row under Notes): every note a dot in its folder's colour, sized by its
   links, notes of a folder gathered round one spot (a sub-folder beside its parent), a link a line,
@@ -52,6 +52,10 @@ calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/ap
   note and its links follow on springs, settling back home on release. The page opens with the dots
   blooming out of their folders. Folder chips dim all but one; notes without links are hidden
   until asked for. The layout is the same on every visit, so it is one you learn.
+- **Writing** (Mac app only, under Clipboard): the fixes kept from checking English (⌥⌘E, or the
+  "2 fixes" pill that shows beside a field after a pause in typing). "Your patterns" groups fixes by
+  what changed ("until → by"), shown once a habit is seen twice; then each fix with its reason, app
+  and time. The check's popover and pill are native (Stash.swift), drawn as a Float.
 - **Trash**: each note with when it was deleted and the days it has left; Restore and Delete now
   show on hover.
 - **Narrow windows and phones**: one thing at a time. The list, or the note with "‹ Notes"; the

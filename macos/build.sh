@@ -49,7 +49,26 @@ cat > "$app/Contents/Info.plist" <<EOF
 </dict></plist>
 EOF
 
-codesign --force --sign - "$app"   # ad-hoc: enough to run on this Mac
+# Signed by a self-signed certificate kept in the login keychain (a copy in ~/.config/stash/signing.p12,
+# its password beside it), not ad-hoc: an ad-hoc signature changes with every build, and macOS ties the
+# Accessibility permission (Writing reads text fields with it) to the signature, so each update quietly
+# lost it. This one names the certificate, which stays. No certificate on this Mac: ad-hoc, as before.
+# Restore it with: security import ~/.config/stash/signing.p12 -P "$(cat ~/.config/stash/signing.pass)" -T /usr/bin/codesign
+# By its SHA-1, pinned: macOS ties the permission to exactly this certificate, so another one, even of
+# the same name, would reset it all the same (and the name alone is ambiguous after a second import).
+# Self-signed, so `find-identity -v` hides it as untrusted; codesign signs with it regardless.
+# No certificate here: stop, since an ad-hoc zip would go out to every Mac and reset Accessibility on
+# each; STASH_ADHOC=1 builds one anyway, for a local try only.
+id=3977AC172FC305BD67F03E17021B75F9A8F9C5F2
+if security find-identity -p codesigning | grep -q "$id"; then
+  codesign --force --sign "$id" "$app"
+elif [ "$STASH_ADHOC" = 1 ]; then
+  echo "no Stash Local Signing certificate: signing ad-hoc, do not ship this zip"
+  codesign --force --sign - "$app"
+else
+  echo "no Stash Local Signing certificate in the keychain (restore it with the line above, or STASH_ADHOC=1 for a local try)" >&2
+  exit 1
+fi
 echo "built macos/$app"
 rm -f ../public/Stash.zip && ditto -c -k --keepParent "$app" ../public/Stash.zip && echo "zipped public/Stash.zip"
 swift sign.swift sign ../public/Stash.zip > ../public/Stash.zip.sig

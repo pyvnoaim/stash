@@ -3,11 +3,12 @@
  * width of the strip over the sidebar that drags the window, and the menu keys the app catches
  * before the page sees them. In a browser none of it exists and startMac does nothing.
  */
+import type { Kept } from '../lib/writing.ts'
 import { getState, setUi, setView, toast } from './store.ts'
 
 type Op = { op: 'relaunch' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number }
   | { op: 'clips' } | { op: 'copyClip', id: string } | { op: 'removeClip', id: string } | { op: 'clearClips' }
-  | { op: 'pinClip', id: string, on: boolean } | { op: 'clipImage', id: string } | { op: 'appIcon', bundle: string }
+  | { op: 'pinClip', id: string, on: boolean } | { op: 'clipImage', id: string } | { op: 'appIcon', bundle: string } | { op: 'writing' }
 const handler = (window as { webkit?: { messageHandlers?: { stash?: { postMessage(m: Op): Promise<unknown> } } } }).webkit?.messageHandlers?.stash
 export const mac = !!handler
 const native = (m: Op) => void handler?.postMessage(m).catch(() => {})
@@ -49,6 +50,17 @@ export const onClips = (f: (ch: ClipChange) => void) => {
   const on = (e: Event) => { try { f(JSON.parse(String((e as CustomEvent).detail || '{}'))) } catch { f({}) } }
   addEventListener('stash:clips', on)
   return () => removeEventListener('stash:clips', on)
+}
+
+/* ---------- writing: the fixes kept with Replace, on this Mac only (Stash.swift, Writing) ---------- */
+export const readWriting = async (): Promise<Kept[]> => {
+  if (!handler) return []
+  try { return JSON.parse(String(await handler.postMessage({ op: 'writing' }))) } catch { return [] }
+}
+/** Told each time a fix is kept. */
+export const onWriting = (f: () => void) => {
+  addEventListener('stash:writing', f)
+  return () => removeEventListener('stash:writing', f)
 }
 
 export function startMac(focusSearch: () => void) {

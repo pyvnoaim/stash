@@ -11,7 +11,7 @@ export { FOLDER_COLORS, tagsOf, titleOf }
 
 export type View = { kind: 'notes', folder: string | null, tag: string | null }
   | { kind: 'tasks', scope: 'today' | 'week' | null }
-  | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' } | { kind: 'clips' } | { kind: 'graph' }
+  | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' } | { kind: 'clips' } | { kind: 'writing' } | { kind: 'graph' }
 
 export interface Ui {
   theme: 'system' | 'light' | 'dark'
@@ -37,17 +37,34 @@ export interface State {
 
 const DOC_KEY = 'stash8'
 const UI_KEY = 'stash8-ui'
+/** Where you were (the page, the open note), so a relaunch opens there rather than on Notes. */
+const AT_KEY = 'stash8-at'
 const empty: Doc = { v: 2, notes: [], folders: [], subs: [], deletes: [] }
 
 function read<T>(key: string, fallback: T): T {
   try { const raw = localStorage.getItem(key); return raw ? { ...fallback, ...JSON.parse(raw) } : fallback } catch { return fallback }
 }
 
+const notesView: View = { kind: 'notes', folder: null, tag: null }
+const startDoc: Doc = read(DOC_KEY, empty)
+/** The page and note saved at AT_KEY, as long as they still exist: a deleted note or folder, or a Mac-only page outside the app, opens on Notes. */
+function startAt(doc: Doc): { view: View, sel: string | null } {
+  const at = read<{ view: View, sel: string | null }>(AT_KEY, { view: notesView, sel: null })
+  const v = at.view
+  const inApp = !!(window as { webkit?: { messageHandlers?: { stash?: unknown } } }).webkit?.messageHandlers?.stash
+  const ok = v && typeof v.kind === 'string'
+    && (v.kind !== 'notes' || !v.folder || doc.folders.some((f) => f.id === v.folder))
+    && ((v.kind !== 'clips' && v.kind !== 'writing') || inApp)
+  const sel = doc.notes.some((n) => n.id === at.sel && !n.deletedAt) ? at.sel : null
+  return { view: ok ? v : notesView, sel }
+}
+const at = startAt(startDoc)
+
 let state: State = {
-  doc: read(DOC_KEY, empty),
+  doc: startDoc,
   ui: read<Ui>(UI_KEY, { theme: 'system', sidebar: true, fold: {}, allTags: false }),
-  view: { kind: 'notes', folder: null, tag: null },
-  sel: null,
+  view: at.view,
+  sel: at.sel,
   q: '',
   toast: null,
   update: null,
@@ -58,11 +75,14 @@ const listeners = new Set<() => void>()
 let saveTimer = 0
 
 function set(next: Partial<State>) {
-  const prevDoc = state.doc
+  const prevDoc = state.doc, prev = state
   const docChanged = next.doc && next.doc !== state.doc
   const uiChanged = next.ui && next.ui !== state.ui
   state = { ...state, ...next }
   if (uiChanged) try { localStorage.setItem(UI_KEY, JSON.stringify(state.ui)) } catch { /* private window: lives for the session */ }
+  if ((next.view && next.view !== prev.view) || ('sel' in next && next.sel !== prev.sel)) {
+    try { localStorage.setItem(AT_KEY, JSON.stringify({ view: state.view, sel: state.sel })) } catch { /* as above */ }
+  }
   // ponytail: whole-document write, debounced; per-note storage if the document grows past a few MB
   if (docChanged) { clearTimeout(saveTimer); saveTimer = window.setTimeout(save, 300) }
   listeners.forEach((l) => l())
