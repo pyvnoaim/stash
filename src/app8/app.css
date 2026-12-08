@@ -308,6 +308,12 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .wr-habits { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
 .wr-habit { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 12px; background: color-mix(in oklab, var(--fg) 3%, transparent); box-shadow: inset 0 0 0 1px var(--line); font-size: 13px; }
 .wr-habit b { font-size: 15px; font-weight: 600; }
+.wr-drill { display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: 12px; background: color-mix(in oklab, var(--fg) 3%, transparent); box-shadow: inset 0 0 0 1px var(--line); font-size: 15px; }
+.wr-drill small { font-size: 13px; }
+.wr-drill input { height: 36px; margin: 6px 0 2px; padding: 0 12px; border: 0; border-radius: 9px; background: color-mix(in oklab, var(--fg) 6%, transparent); outline: none; font-size: 15px; transition: box-shadow 240ms var(--ease); }
+.wr-drill input::placeholder { color: var(--muted); }
+.wr-drill input:focus { box-shadow: inset 0 0 0 1px var(--acc); }
+.wr-go { display: flex; gap: 8px; margin-top: 8px; }
 .wr-row { display: flex; flex-direction: column; gap: 3px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; }
 .wr-row small { font-size: 13px; }
 .wr-meta { display: flex; align-items: center; gap: 6px; font-size: 12px !important; }

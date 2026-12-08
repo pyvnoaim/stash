@@ -39,7 +39,7 @@ h.done(now: at(2.5))
 guard case .fix(let f, 0) = h.show(now: at(2.5)) else { expect(false, "the hint shows"); exit(1) }
 expect(f.to == "it depends on the weather.", "as the whole sentence: \(f.to)")
 let kept = h.read("it depends on the weather.", now: at(4))
-expect(kept.map(\.to) == ["depends on"], "fixed by hand is kept: \(kept)")
+expect(kept.map(\.to) == ["depends on"] && kept[0].sentence == "it depends of the weather." && kept[0].fixed == "it depends on the weather.", "fixed by hand is kept, with its sentence to practise: \(kept)")
 expect(h.show(now: at(4)) == .checking, "and the sentence as it stands is checked again")
 
 // a hint for a sentence typed on since is not shown over the finished one
@@ -73,7 +73,7 @@ h = Hints("", now: t0)
 _ = h.read("it depends of the weather.", now: at(1))
 let asked = h.due(now: at(1))
 h.got(Hints.correction("it depends of the weather.", "It depends on the weather."))
-h.done(now: at(1.5)); h.drop()
+h.done(now: at(1.5)); h.drop(h.fixes[0])
 expect(h.show(now: at(1.5)) == .nothing, "dropped")
 h.got(Hints.correction("it depends of the weather.", "It depends on the weather."))
 expect(h.fixes.isEmpty, "and not offered again")
@@ -105,12 +105,42 @@ expect(h.due(now: at(1)).isEmpty && h.show(now: at(1)) == .nothing, "no model: n
 _ = h.read("it depends of the weather. i will definitly come", now: at(2))
 _ = h.read("it depends of the weather. i will definitly come", now: at(3.5))
 expect(h.typos.map(\.from) == ["definitly"], "but typos still")
+
+// Claude's answer: only changes whose words stand in the sentence, and more than case or punctuation
+let cf = Hints.fix("i am here since two hours and it depends of you", [
+  ("am here since", "have been here for", "English uses the present perfect with 'for' for a time span.", ""),
+  ("depends of", "depends on", "'Depend' takes 'on'.", "depends of → depends on"), ("i", "I", "capital", ""), ("weather", "whether", "not in the sentence", ""),
+])!
+expect(cf.to == "i have been here for two hours and it depends on you", "applied to the sentence: \(cf.to)")
+expect(cf.parts[1].habit == "depends of → depends on", "the habit it is one of")
+expect(cf.parts.map(\.from) == ["am here since", "depends of"] && cf.parts[1].reason == "'Depend' takes 'on'.", "its parts and reasons: \(cf.parts)")
+expect(Hints.fix("yea sounds good", [("yea", "Yea,", "", "")]) == nil, "nothing left is no fix")
+expect(Hints.fix("i was in the office in monday", [("in", "on", "", "")]) == nil, "words that stand twice say nothing of which is meant")
+expect(Hints.fix("i was in the office in monday", [("in monday", "on monday", "", "")])?.to == "i was in the office on monday", "with a neighbour they do")
+expect(Hints.fix("tho i like it", [("tho", "though", "", "")]) == nil, "a chat word is no typo of Claude's")
+expect(Hints.fix("i will definitly come", [("definitly", "definitely", "", "")])?.typo == true, "a lone misspelled word is a typo")
+
+// where the things to fix stand, for the underlines; × on one part leaves the others
+h = Hints("", now: t0)
+_ = h.read("ok. i am here since two hours and it depends of you\ni will definitly come too", now: at(1))
+_ = h.due(now: at(1))
+h.got(cf); h.done(now: at(1.5))
+_ = h.read(h.text, now: at(3))
+let ns = h.text as NSString
+expect(h.marks().map { ns.substring(with: $0.range) } == ["definitly", "am here since", "depends of"], "marks: \(h.marks().map { ns.substring(with: $0.range) })")
+h.drop(cf.parts[0])
+expect(h.marks().map { ns.substring(with: $0.range) } == ["definitly", "depends of"], "one part dropped")
+expect(h.fixes.last?.to == "i am here since two hours and it depends on you", "and how the sentence should read is without it: \(h.fixes.last?.to ?? "")")
+h.got(cf)
+expect(h.marks().count == 2, "and not offered again")
+h.drop(cf.parts[1])
+expect(h.fixes.map(\.from) == ["definitly"], "the sentence goes with its last part")
+expect(h.before("i will definitly come too") == "i am here since two hours and it depends of you" && h.before("ok.") == nil, "the sentence before")
 print("core ok")
 
 // MARK: the prompt, scored (--model)
 
 guard CommandLine.arguments.contains("--model") else { exit(0) }
-#if canImport(FoundationModels)
 func norm(_ s: String) -> String { s.split(whereSeparator: \.isWhitespace).map { Hints.loose(String($0)) }.filter { !$0.isEmpty }.joined(separator: " ") }
 /// A sentence with a mistake a German speaker makes, and every correction that counts as right.
 let wrong: [(String, [String])] = [
@@ -145,21 +175,33 @@ let right = [
   "also ive made a language checker", "i made a mistake in the config", "we made a plan for tomorrow", "can you make a call later",
   "for a paid api ill look at it again for free api usage", "i did my homework already", "she has a lot of work to do",
 ]
-if #available(macOS 26, *) {
-  let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
-  guard case .available = model.availability else { print("the on-device model is not available here"); exit(1) }
-  var fixed = 0, missed = 0, bad = 0, alarms = 0
-  for (t, ok) in wrong + right.map({ ($0, [norm($0)]) }) {
-    let session = LanguageModelSession(model: model, instructions: Hints.prompt)
-    // what the app would show: the model's answer through `correction`, which leaves some changes out
-    let said = (try? await session.respond(to: t, options: GenerationOptions(samplingMode: .greedy)).content) ?? t
-    let out = norm(Hints.correction(t, said).map { $0.typo ? t.replacingOccurrences(of: $0.from, with: $0.to) : $0.to } ?? t)
-    let clean = ok == [norm(t)]
-    if ok.contains(out) { if !clean { fixed += 1 } }
-    else if clean { alarms += 1; print("false alarm: \(t)  =>  \(out)") }
-    else if out == norm(t) { missed += 1; print("missed:      \(t)") }
-    else { bad += 1; print("wrong fix:   \(t)  =>  \(out)") }
+/// What the app would show for a sentence: Claude's answer where Claude Code is installed, else the on-device
+/// model's through `correction`, which leaves some changes out.
+func check(_ t: String) async -> Fix? {
+  if Claude.cli != nil {
+    do { return try await Claude.hint(t) } catch { print("Claude gave no answer: \(error.localizedDescription)"); exit(1) }
   }
-  print("mistakes: \(fixed) of \(wrong.count) fixed right, \(bad) fixed wrong, \(missed) missed. Clean sentences: \(alarms) of \(right.count) changed.")
+  #if canImport(FoundationModels)
+  if #available(macOS 26, *) {
+    let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
+    guard case .available = model.availability else { print("the on-device model is not available here"); exit(1) }
+    let said = (try? await LanguageModelSession(model: model, instructions: Hints.prompt).respond(to: t, options: GenerationOptions(samplingMode: .greedy)).content) ?? t
+    return Hints.correction(t, said)
+  }
+  #endif
+  print("no Claude Code and no on-device model"); exit(1)
 }
-#endif
+print(Claude.cli == nil ? "on-device model" : "Claude")
+var fixed = 0, missed = 0, bad = 0, alarms = 0
+for (t, ok) in wrong + right.map({ ($0, [norm($0)]) }) {
+  let fix = await check(t)
+  let out = norm(fix.map { $0.typo ? t.replacingOccurrences(of: $0.from, with: $0.to) : $0.to } ?? t)
+  let clean = ok == [norm(t)]
+  if ok.contains(out) { if !clean { fixed += 1 } }
+  else if clean { alarms += 1; print("false alarm: \(t)  =>  \(out)") }
+  else if out == norm(t) { missed += 1; print("missed:      \(t)") }
+  else { bad += 1; print("wrong fix:   \(t)  =>  \(out)") }
+  // the reasons are read, not scored
+  for p in fix.map({ $0.parts.isEmpty ? [$0] : $0.parts }) ?? [] where !p.reason.isEmpty { print("  \(p.from) → \(p.to): \(p.reason)") }
+}
+print("mistakes: \(fixed) of \(wrong.count) fixed right, \(bad) fixed wrong, \(missed) missed. Clean sentences: \(alarms) of \(right.count) changed.")

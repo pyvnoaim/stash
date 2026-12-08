@@ -8,7 +8,7 @@ import * as core from '../lib/core.ts'
 import { mentionIn, resolveDay, withDue } from '../lib/notes.ts'
 import { signIn } from './sync.ts'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingAuto, type Clip } from './mac.ts'
-import { patterns, type Kept } from '../lib/writing.ts'
+import { patterns, type Kept, drills, sameSentence } from '../lib/writing.ts'
 import {
   addFolder, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, bucketCounts, factsOf, folderCounts, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
   linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
@@ -560,7 +560,34 @@ function AppIcon({ bundle, size = 16 }: { bundle?: string | null, size?: number 
   return src ? <img src={src} alt="" width={size} height={size} style={{ flex: 'none' }} /> : null
 }
 
-/** Writing: the fixes kept with Replace, as habits (most often first) and as a list, newest first. */
+/** One sentence of yours that was wrong, to type again right: fixing from memory is what ends a habit. */
+function Practice({ list }: { list: ReturnType<typeof drills> }) {
+  const [i, setI] = useState(0)
+  const [text, setText] = useState('')
+  const [right, setRight] = useState<boolean | null>(null)
+  const d = list[i % list.length]
+  const next = () => { setI(i + 1); setText(''); setRight(null) }
+  return (
+    <section className="wr-sec">
+      <h2>Practice{list.length > 1 && ` · ${(i % list.length) + 1} of ${list.length}`}</h2>
+      <form className="wr-drill" onSubmit={(e) => { e.preventDefault(); if (right === null) setRight(sameSentence(text, d.fixed)); else next() }}>
+        <small className="muted">You wrote</small>
+        <span>{d.sentence}</span>
+        <input key={i} autoFocus={i > 0} aria-label="The sentence, written right" placeholder="Write it right" value={text} readOnly={right !== null} onChange={(e) => setText(e.target.value)} />
+        {right !== null && <>
+          <small className="muted">{right ? 'Right.' : text.trim() ? 'Close. A native would write' : 'A native would write'}</small>
+          {!right && <b>{d.fixed}</b>}
+          {d.why.map((w) => <small key={w} className="muted">{w}</small>)}
+        </>}
+        <div className="wr-go">
+          <button type="submit" className="btn">{right === null ? (text.trim() ? 'Check' : 'Show it') : 'Next'}</button>
+          {right === null && <button type="button" className="btn" onClick={next}>Skip</button>}
+        </div>
+      </form>
+    </section>
+  )
+}
+/** Writing: the fixes made, as practice, as habits (most often first) and as a list, newest first. */
 function WritingSheet() {
   const [kept, setKept] = useState<Kept[] | null>(null)
   useEffect(() => {
@@ -571,6 +598,7 @@ function WritingSheet() {
   const list = kept ?? []
   const week = list.filter((k) => Date.now() - k.date < 7 * 864e5).length
   const habits = patterns(list)
+  const practice = useMemo(() => drills(kept ?? []), [kept]) 
   const when = (t: number) => {
     const d = new Date(t), now = new Date()
     const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
@@ -579,9 +607,10 @@ function WritingSheet() {
   return (
     <section className="sheet" aria-label="Writing"><div className="sheet-scroll scroll"><div className="tasks">
       <div className="wr-head">
-        <div><h1>Writing</h1><p className="muted" style={{ margin: '6px 0 0' }}>Stash checks your English as you type, or when you press <kbd className="cap">⌥⌘E</kbd>. The fixes you keep show up here.</p></div>
+        <div><h1>Writing</h1><p className="muted" style={{ margin: '6px 0 0' }}>Stash checks your English as you type, or when you press <kbd className="cap">⌥⌘E</kbd>. The fixes you make show up here, and their sentences come back as practice.</p></div>
         {week > 0 && <span className="muted" style={{ fontSize: 13 }}>{week} {week === 1 ? 'fix' : 'fixes'} this week</span>}
       </div>
+      {practice.length > 0 && <Practice list={practice} />}
       {habits.length > 0 && (
         <section className="wr-sec">
           <h2>Your patterns</h2>
@@ -592,7 +621,7 @@ function WritingSheet() {
       )}
       <section className="wr-sec">
         <h2>Recent</h2>
-        {kept && !list.length && <p className="muted">Nothing kept yet. Write something in any app, and when the fixes pill shows up, click it and press Replace.</p>}
+        {kept && !list.length && <p className="muted">Nothing kept yet. Write something in any app, and fix what gets underlined.</p>}
         {list.slice(0, 100).map((k) => (
           <div key={k.id} className="wr-row">
             <span><s className="muted">{k.from}</s> → <b>{k.to}</b></span>
@@ -925,7 +954,7 @@ function WritingSetting() {
       <h2>Writing</h2>
       <div className="group">
         <div className="srow">
-          <div className="lbl">Check English while typing<small>A hint by the field you type in, in any app on this Mac. ⌥⌘E checks either way.</small></div>
+          <div className="lbl">Check English while typing<small>Underlines what to fix in the field you type in, in any app on this Mac, and shows the fix and why. ⌥⌘E checks either way.</small></div>
           <div className="seg" role="group" aria-label="Check English while typing">
             {([true, false] as const).map((v) => (
               <button key={String(v)} type="button" aria-pressed={on === v} className={on === v ? 'on' : ''} onClick={() => void writingAuto(v).then(setOn)}>{v ? 'On' : 'Off'}</button>

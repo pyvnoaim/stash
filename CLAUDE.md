@@ -8,8 +8,8 @@ notarization or App Store concerns.
   document's shape and the Stash 7 conversion in `src/lib/notes.ts`. Sync server and MCP in `server/`
   (`sync8.ts` the records, `mcp8.ts` Claude's tools).
 - Mac app: `macos/Stash.swift`, a WKWebView around the live site, plus a menu bar, file and save
-  panels, the local Clipboard, Writing (an English check in any app, by Accessibility and Apple's
-  on-device model), and self-update. The page's half is `src/app8/mac.ts`.
+  panels, the local Clipboard, Writing (an English check in any app, by Accessibility and Claude through the
+  signed-in `claude` command, or Apple's on-device model where that is missing), and self-update. The page's half is `src/app8/mac.ts`.
 - How it should look and read: **`DESIGN.md`**. Follow it for any UI or copy change.
 
 Checks before any push: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
@@ -73,7 +73,7 @@ files to commit together: the zip, `Stash.zip.sig`, and `mac.json`. Any change t
 bumping the version first, then rerunning `macos/build.sh` — the zip carries the version, and an
 app only updates when `mac.json` names a newer one.
 
-Writing's logic (when a hint shows and goes, the model's prompt) sits in `Stash.swift` between the
+Writing's logic (when a hint shows and goes, where its underlines stand, the prompts) sits in `Stash.swift` between the
 "writing core" marks, and `macos/check.sh` runs it without the app; `macos/check.sh --model` also
 scores the prompt on sentences with known answers. Run both after touching it, and add a sentence
 to `macos/check.swift` for every wrong hint found.
