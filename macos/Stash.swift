@@ -4,6 +4,7 @@
 // plus updating itself.
 // The page's half is src/lib/mac.ts.
 // ponytail: no Xcode project, `macos/build.sh` compiles this with swiftc.
+import NaturalLanguage
 import AppKit
 import Carbon.HIToolbox
 import CryptoKit
@@ -387,6 +388,10 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       return (await clipboard.fullImage(body["id"] as? String ?? ""), nil)
     case "writing":
       return (writing.history(), nil)
+    case "writingAuto":
+      // Settings' switch: set when `on` is given, and answered with how it stands either way
+      if let on = body["on"] as? Bool { writing.whileTyping = on }
+      return (writing.whileTyping, nil)
     case "appIcon":
       return (Clipboard.icon(body["bundle"] as? String ?? ""), nil)
     default:
@@ -901,10 +906,286 @@ final class Clipboard {
   }
 }
 
-// MARK: writing
+// MARK: writing core
 
-/// One change the check made, as it reads in the popover: "until friday" → "by Friday", and why.
-struct Fix: Equatable { let from: String, to: String, reason: String }
+/// One change the check made, as it reads in the popover: "until friday" → "by Friday".
+/// `typo`: one word, misspelled. Otherwise a whole sentence and how it should read, with its changed
+/// runs of words in `parts`; a part alone is what ⌥⌘E lists and the Writing page keeps.
+struct Fix: Equatable { let from: String, to: String, reason: String; var typo = false; var parts: [Fix] = [] }
+
+/// While typing, for one field: the text and the time go in; what to show and which sentences to ask
+/// the model about come out. No Accessibility, no model, no window, so `macos/check.sh` runs it alone.
+///
+/// Two layers. A misspelled word is the spell checker's, the moment the word is finished: no model,
+/// no wait. How a sentence is built is the model's, once the sentence is done (something follows it,
+/// it ends in . ! ? or a new line, or the typing has rested a second): asked of every pause, it
+/// answered for half sentences, and those hints were wrong or stayed up over the finished one.
+struct Hints {
+  enum Show: Equatable { case nothing, checking, fine, fix(Fix, more: Int) }
+
+  /// Which `Hints` this is: a check that comes back after the field was left answers to none.
+  let id = UUID()
+  /// Whether the model can be asked at all. Without it only typos show, and no "Checking…".
+  var model = true
+  private(set) var text: String
+  private(set) var changed: Date
+  /// Sentences there before the first keystroke: left alone, only what is typed is checked.
+  private var old: Set<String>
+  /// Sentences the model has been asked about (or that Replace pasted): not asked twice.
+  var asked = Set<String>()
+  private(set) var found: [Fix] = []
+  private(set) var typos: [Fix] = []
+  private(set) var busy = false
+  private var ignored = Set<String>()
+  private var fine: Date?
+  private var wait = Date.distantPast
+  /// The text's sentences, and those of them to check: English, three words or more (fewer are too
+  /// few to tell the language by). Worked out once per change, not per look.
+  private var all: [String] = []
+  private var prose = Set<String>()
+  private var spelled: String?
+
+  init(_ text: String, now: Date) {
+    self.text = text; changed = now; old = Set(Self.sentences(text))
+    split()
+  }
+
+  /// What there is to fix, typos first: they are the quickest to put right.
+  var fixes: [Fix] { typos + found }
+
+  private mutating func split() {
+    all = Self.sentences(text)
+    prose = Set(all.filter { $0.split(whereSeparator: \.isWhitespace).count >= 3 && Self.english($0) })
+  }
+
+  private func fresh(_ s: String) -> Bool { prose.contains(s) && !old.contains(s) && !asked.contains(s) }
+
+  /// The field as it reads now. Returns what was fixed by hand since the last look, for the Writing
+  /// page: its new words are there and its old ones are not.
+  mutating func read(_ new: String, now: Date) -> [Fix] {
+    // another text altogether, not this one edited: another draft in the same place (a chat's next
+    // channel), which is there already and not typed. Told by how little of the old text is left.
+    if !text.isEmpty, !new.isEmpty, text.commonPrefix(with: new).count + String(text.reversed()).commonPrefix(with: String(new.reversed())).count < text.count / 2 {
+      var fresh = Hints(new, now: now)
+      fresh.asked = asked; fresh.model = model
+      self = fresh
+      return []
+    }
+    let before = fixes
+    if new != text {
+      text = new; changed = now; fine = nil
+      if new.isEmpty { old = []; asked = []; ignored = [] }   // sent or cleared: the next message starts fresh
+      split()
+      found = found.filter(stands)   // a sentence edited is checked again as it stands now
+    }
+    spell(now)
+    let still = fixes
+    return before.filter { !still.contains($0) }.flatMap { $0.parts.isEmpty ? [$0] : $0.parts }.filter {
+      // a word only added ("see → see how") still holds its old words, so those may stay
+      Self.holds(text, $0.to) && (Self.holds($0.to, $0.from) || !Self.holds(text, $0.from))
+    }
+  }
+
+  /// The phrase stands in the text as whole words: "the" is not in "other".
+  static func holds(_ text: String, _ phrase: String) -> Bool {
+    text.range(of: "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: phrase) + "(?![\\p{L}\\p{N}])", options: [.regularExpression, .caseInsensitive]) != nil
+  }
+
+  /// The misspelled words of what was typed. Not names (capitals), not chat words, not what × said
+  /// is a word, and not the last word while it may be half typed.
+  private mutating func spell(_ now: Date) {
+    let open = (text.last?.isLetter ?? false) && now.timeIntervalSince(changed) < 1.2
+    let state = "\(open) \(ignored.count) \(text)"
+    guard state != spelled else { return }
+    spelled = state
+    var out: [Fix] = []
+    for s in all where prose.contains(s) && !old.contains(s) {
+      let words = s.split(whereSeparator: \.isWhitespace)
+      for (i, raw) in words.enumerated() where !(open && s == all.last && i == words.count - 1) {
+        let w = raw.trimmingCharacters(in: .punctuationCharacters)
+        guard w.count >= 3, w.allSatisfy(\.isLetter), w.first?.isLowercase == true, !Self.casual.contains(w),
+              !Self.known.contains(w), Self.misspelled(w), let g = Self.guess(w) else { continue }
+        let f = Fix(from: w, to: g, reason: "", typo: true)
+        if !ignored.contains(Self.key(f)), !out.contains(f) { out.append(f) }
+      }
+    }
+    typos = out
+    found.removeAll { f in f.typo && out.contains { $0.from == f.from } }
+  }
+
+  /// The sentences to ask the model about now, the last three at most (a pasted page is not thirty
+  /// checks). Each alone, without its neighbours.
+  mutating func due(now: Date) -> [String] {
+    guard model, !busy, now > wait else { return [] }
+    let ended = text.last { $0 != " " }.map { $0.isNewline || ".!?…".contains($0) } ?? false
+    let rested = now.timeIntervalSince(changed) >= 1
+    let ready = all.enumerated().filter { i, s in fresh(s) && (i < all.count - 1 || ended || rested) }.map(\.element)
+    guard !ready.isEmpty else { return [] }
+    asked.formUnion(ready); busy = true
+    return Array(ready.suffix(3))
+  }
+
+  /// The model's answer for one sentence: shown unless the sentence was edited meanwhile, the fix
+  /// was dismissed, or it is showing already.
+  mutating func got(_ fix: Fix?) {
+    guard let fix, stands(fix), !ignored.contains(Self.key(fix)),
+          !fixes.contains(where: { Self.key($0) == Self.key(fix) || (fix.typo && $0.from == fix.from) }) else { return }
+    found.append(fix)
+  }
+
+  /// All of `due` answered. Nothing to fix and nothing left to check: "Looks good" for a moment, so
+  /// a clean sentence is known to have been read.
+  mutating func done(now: Date) {
+    busy = false
+    if fixes.isEmpty, !all.contains(where: fresh) { fine = now.addingTimeInterval(1.2) }
+  }
+
+  /// The model could not be asked (the system limits an app in the background): tried again shortly.
+  mutating func failed(_ sentences: [String], now: Date) {
+    asked.subtract(sentences); busy = false; wait = now.addingTimeInterval(2)
+  }
+
+  /// The ×: the fix showing is not offered again in this message; a "typo" is taken for a word from now on.
+  mutating func drop() {
+    guard let f = fixes.first else { return }
+    ignored.insert(Self.key(f))
+    if typos.contains(f) { Self.known.insert(f.from) }
+    typos.removeAll { $0 == f }; found.removeAll { $0 == f }
+  }
+
+  func show(now: Date) -> Show {
+    if let f = fixes.first { return .fix(f, more: fixes.count - 1) }
+    if model, busy || all.contains(where: fresh) { return .checking }
+    if let fine, now < fine { return .fine }
+    return .nothing
+  }
+
+  /// A fix still fits the text: its typo is in it, or its sentence is one of the text's, whole. Not
+  /// merely contained: a sentence checked half typed is the start of the finished one.
+  private func stands(_ f: Fix) -> Bool { f.typo ? Self.holds(text, f.from) : all.contains(f.from) }
+
+  static func key(_ f: Fix) -> String { "\(f.from.lowercased())→\(f.to.lowercased())" }
+
+  /// Split after . ! ? … and at line breaks. Not by the system's sentence finder: it takes a
+  /// lowercase chat message ("i agree. it depends") for one sentence, so every sentence added had
+  /// the whole message checked again.
+  static func sentences(_ text: String) -> [String] {
+    text.replacingOccurrences(of: "(?<=[.!?…])\\s+|\\n+", with: "\u{1}", options: .regularExpression)
+      .split(separator: "\u{1}").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+  }
+
+  /// Only English is checked while typing: a German sentence would come back "corrected" into English.
+  /// ponytail: told apart from German only, the one other language typed here; add to the list for more.
+  static func english(_ s: String) -> Bool {
+    let r = NLLanguageRecognizer()
+    r.languageConstraints = [.english, .german]
+    r.processString(s)
+    return r.dominantLanguage == .english
+  }
+
+  /// Chat spellings the spell checker calls wrong and a native writes all day.
+  static let casual: Set<String> = [
+    "yea", "yeah", "yep", "nah", "nope", "lol", "lmao", "tbh", "idk", "ngl", "imo", "btw", "thx", "pls", "plz", "gonna", "wanna",
+    "gotta", "kinda", "sorta", "dunno", "ive", "ill", "dont", "doesnt", "didnt", "cant", "wont", "isnt", "arent", "wasnt",
+    "youre", "thats", "whats", "lets", "tho", "omg", "wtf", "bruh", "nvm", "brb", "okay", "haha", "hahaha", "cuz", "hmm",
+  ]
+  /// Words × said are words, kept across launches.
+  static var known = Set(UserDefaults.standard.stringArray(forKey: "writingKnown") ?? []) {
+    didSet { UserDefaults.standard.set(Array(known), forKey: "writingKnown") }
+  }
+
+  static func misspelled(_ word: String) -> Bool {
+    let w = word.trimmingCharacters(in: .punctuationCharacters)
+    return NSSpellChecker.shared.checkSpelling(of: w, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location != NSNotFound
+  }
+
+  /// The one spelling the system would autocorrect to, which may be two words ("atleast" is "at
+  /// least"); nil where it is not sure, and the word is left to the model, which sees the sentence.
+  /// Not the first of its guesses: that list is by likeness alone, and gave "atlas".
+  static func guess(_ w: String) -> String? {
+    NSSpellChecker.shared.correction(forWordRange: NSRange(location: 0, length: (w as NSString).length), in: w, language: "en", inSpellDocumentWithTag: 0)
+  }
+
+  static func loose(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+
+  /// Which words of `x` are not in `y`, and which of `y` are new. Case and punctuation alone are no
+  /// change ("i", "lets", a final period: casual, not wrong).
+  static func marks(_ x: [String], _ y: [String]) -> (gone: Set<Int>, new: Set<Int>) {
+    var gone = Set<Int>(), new = Set<Int>()
+    for c in y.map(loose).difference(from: x.map(loose)) {
+      switch c { case .remove(let o, _, _): gone.insert(o); case .insert(let o, _, _): new.insert(o) }
+    }
+    return (gone, new)
+  }
+
+  /// Two verbs that are not forms of one ("made", "taken"; not "went", "go"). The model swaps a right
+  /// verb for one it likes better ("made a language checker" came back "taken", then "created"), and
+  /// nothing tells that from a real fix but leaving all such swaps out.
+  /// ponytail: this also drops the real ones ("make a photo" for "take a photo", "borrow" for "lend"),
+  /// which the on-device model got right about half the time. A stronger model would not need it.
+  static func otherVerb(_ a: String, _ b: String) -> Bool {
+    func verb(_ w: String) -> String? {
+      let w = w.trimmingCharacters(in: .punctuationCharacters), t = NLTagger(tagSchemes: [.lemma, .lexicalClass])
+      t.string = w
+      t.setLanguage(.english, range: w.startIndex..<w.endIndex)
+      guard !w.isEmpty, t.tag(at: w.startIndex, unit: .word, scheme: .lexicalClass).0 == .verb else { return nil }
+      return t.tag(at: w.startIndex, unit: .word, scheme: .lemma).0?.rawValue
+    }
+    guard let x = verb(a), let y = verb(b) else { return false }
+    return x != y && !["be", "have", "do"].contains(x) && !["be", "have", "do"].contains(y)
+  }
+
+  /// A sentence against the model's correction of it: nil where nothing changed, a lone misspelled
+  /// word as a typo, else the sentence as it should read, in the words as typed wherever they were right.
+  static func correction(_ a: String, _ b: String) -> Fix? {
+    let x = a.split(whereSeparator: \.isWhitespace).map(String.init), y = b.split(whereSeparator: \.isWhitespace).map(String.init)
+    let (gone, new) = marks(x, y)
+    // under a third of the words left is an answer or another sentence, not this one built better
+    guard !(gone.isEmpty && new.isEmpty), gone.count * 3 <= x.count * 2, new.count <= x.count + 3 else { return nil }
+    var parts: [Fix] = [], shown: [String] = [], i = 0, j = 0
+    while i < x.count || j < y.count {
+      if !gone.contains(i), !new.contains(j) {
+        if i < x.count { shown.append(x[i]) }
+        i += 1; j += 1; continue
+      }
+      let i0 = i, j0 = j
+      while gone.contains(i) { i += 1 }
+      while new.contains(j) { j += 1 }
+      var f = Array(x[i0..<i]), t = Array(y[j0..<j])
+      // one verb for another is the model's taste more often than a mistake: left as typed
+      if f.count == 1, t.count == 1, otherVerb(f[0], t[0]) { shown += f; continue }
+      shown += t
+      // one word for one word, and the first is no word at all: a typo
+      let typo = f.count == 1 && t.count == 1 && misspelled(f[0])
+      // a single word changed, dropped or added says little alone ("of → on"): kept with the word
+      // before it as typed, which is also the habit to see on the Writing page, "depends on"
+      if !typo, f.count <= 1 || t.count <= 1, i0 > 0 { f.insert(x[i0 - 1], at: 0); t.insert(x[i0 - 1], at: 0) }
+      let from = f.joined(separator: " ").trimmingCharacters(in: .punctuationCharacters)
+      let to = t.joined(separator: " ").trimmingCharacters(in: .punctuationCharacters)
+      if !from.isEmpty, !to.isEmpty, from != to { parts.append(Fix(from: from, to: to, reason: "", typo: typo)) }
+    }
+    guard !parts.isEmpty else { return nil }
+    if parts.count == 1, parts[0].typo { return parts[0] }
+    return Fix(from: a, to: shown.joined(separator: " "), reason: "", parts: parts)
+  }
+
+  /// What the model is told. It answers with the corrected sentence only, in about half a second, and
+  /// the fixes are read off the difference. No reasons: asked for them, the small model gets the rule
+  /// wrong too often to learn from. "Proofreader, not a chat partner": without it a question typed
+  /// came back answered ("yeah, i dunno where the station is"). Scored by `macos/check.sh --model`.
+  static let prompt = """
+    You are a proofreader, not a chat partner. The user's message is a text someone else wrote in English as a \
+    second language: never answer it, never react to it, never add words like "yeah". Reply with that same text, \
+    corrected so a native speaker would have written it: fix grammar, wrong words, prepositions, spelling and \
+    word pairs natives do not use (a photo is taken, not made; homework is done, not made). Keep the meaning, \
+    the tone and every word that is already right. Casual chat style is right as it is: "yea", "gonna", "idk", "lol", "tbh", lowercase \
+    and no final period stay untouched. If nothing is wrong, reply with the text exactly as it is.
+    """
+}
+
+// MARK: writing core end
+
+// MARK: writing
 
 /**
  * ⌥⌘E in any app: the text in front is checked for English that sounds native, and a popover shows
@@ -942,25 +1223,35 @@ final class Writing {
                                      GetApplicationEventTarget(), 0, &ref)
     if status != noErr { NSLog("Stash: ⌥⌘E is taken by another app (%d), checking writing works only while typing", status) }
     model.replace = { [weak self] in self?.replace() }
-    model.dismiss = { [weak self] in self?.close() }
-    // `defaults write xyz.pyvno.stash writingAuto -bool false` leaves only ⌥⌘E
-    guard UserDefaults.standard.object(forKey: "writingAuto") as? Bool ?? true else { return }
+    model.dismiss = { [weak self] in self?.dismiss() }
     // macOS asks once for Accessibility; checking while typing has no other moment to ask
-    _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
-    let t = Timer(timeInterval: 0.5, repeats: true) { _ in Task { @MainActor in Writing.shared?.tick() } }
-    t.tolerance = 0.2
+    if whileTyping { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) }
+    let t = Timer(timeInterval: 0.2, repeats: true) { _ in Task { @MainActor in Writing.shared?.tick() } }
+    t.tolerance = 0.05
     RunLoop.main.add(t, forMode: .common)
   }
 
   // MARK: while typing
 
-  /// The field being typed in: its text, when that last changed, and the text last checked.
-  struct Typing { let el: AXUIElement; var text: String; var changed: Date; var checked: String }
-  var typing: Typing?
-  var busy = false
-  var pill: PillPanel?
-  /// A finished check waiting behind the pill.
-  var ready: (app: NSRunningApplication, text: String, state: WritingModel.State, anchor: NSRect?)?
+  /// Settings › Writing: off leaves only ⌥⌘E.
+  var whileTyping: Bool {
+    get { UserDefaults.standard.object(forKey: "writingAuto") as? Bool ?? true }
+    set {
+      UserDefaults.standard.set(newValue, forKey: "writingAuto")
+      // switched on: macOS asks for Accessibility now, if it never has
+      if newValue { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) } else { forget() }
+    }
+  }
+
+  /// The field being typed in, by app and place, and what is known of its text.
+  var hints: Hints?
+  var field = ""
+  var frame = NSRect.zero
+  /// What Replace last pasted: it arrives in the field as if typed, and is not checked again.
+  var pasted = Set<String>()
+  /// The popover opened by itself: it only tells, and never takes the keyboard. Each fix is made by
+  /// hand in the field, and goes as it is.
+  var auto = false
   /// Told when a fix is kept, so the Writing page reads the list again.
   var changed: () -> Void = {}
   /// Every fix replaced, newest first: the Writing page's list. On this Mac only, like the Clipboard.
@@ -977,8 +1268,6 @@ final class Writing {
     try? JSONEncoder().encode(kept).write(to: file, options: .atomic)
     changed()
   }
-  /// What Replace just pasted, so it is not checked again.
-  var replaced: String?
   var asked = Set<pid_t>()
   /// Terminals and code editors: their text is not prose.
   static let notProse: Set<String> = [
@@ -986,15 +1275,15 @@ final class Writing {
     "org.alacritty", "com.apple.dt.Xcode", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed",
   ]
 
-  /// Twice a second: read the focused field by Accessibility only (copying would get in the way of
-  /// typing), and once its text has rested 1.5 s, check it. A result only shows as the pill; a text
-  /// that is fine, or a model that cannot run, shows nothing.
+  /// Five times a second: read the focused field by Accessibility only (copying would get in the way
+  /// of typing) and hand its text to `Hints`, which says what to show and what to ask the model.
   func tick() {
-    guard panel == nil, AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
-          app.processIdentifier != getpid(), let b = app.bundleIdentifier,
+    // not while ⌥⌘E is reading the field: a hint opened in that gap was taken for its result
+    guard whileTyping, job == nil, panel == nil || auto, AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
+          let b = app.bundleIdentifier,
           !Self.notProse.contains(b), !Clipboard.shy.contains(b) else { return forget() }
     let ax = AXUIElementCreateApplication(app.processIdentifier)
-    AXUIElementSetMessagingTimeout(ax, 0.25)   // twice a second on the main thread: a hung app must not freeze Stash
+    AXUIElementSetMessagingTimeout(ax, 0.25)   // five times a second on the main thread: a hung app must not freeze Stash
     var focused = Self.attr(ax, kAXFocusedUIElementAttribute)
     // Electron apps (Slack, Discord) show nothing until asked, and keep a heavier tree once they are:
     // asked once, and only when nothing could be read from them otherwise
@@ -1008,64 +1297,64 @@ final class Writing {
           (Self.attr(el, kAXNumberOfCharactersAttribute) as? Int ?? 0) <= 4000,   // asked before the text itself: a long document is never pulled
           let text = Self.attr(el, kAXValueAttribute) as? String else { return forget() }
     let now = Date()
+    // Which field, by app and its left edge and width: not by the element itself, which Electron apps
+    // (Discord, Slack) hand out new on every ask, so each look seemed a field just clicked into. The
+    // height and top are left out, since a chat box grows upward as it fills.
+    let f = Self.frame(el) ?? .zero
+    let key = "\(app.processIdentifier) \(Int(f.minX)) \(Int(f.width))"
     // a field just clicked into: what is already in it is not checked, only what is typed
-    guard var t = typing, CFEqual(t.el, el) else {
-      hidePill(); typing = Typing(el: el, text: text, changed: now, checked: text); return
+    guard var h = hints, field == key else {
+      dropAuto(); hints = Hints(text, now: now); hints?.asked = pasted; field = key; Self.warm(); return
     }
-    if t.text != text { t.text = text; t.changed = now; typing = t; hidePill(); return }
-    if text == replaced { t.checked = text; typing = t; return }
-    guard !busy, now.timeIntervalSince(t.changed) >= 1.5, t.checked != text,
-          text.split(whereSeparator: \.isWhitespace).count >= 3, text.count <= 4000 else { return }
-    t.checked = text; typing = t
-    busy = true
-    let anchor = Self.frame(el)
+    if h.text != text { Self.warm() }
+    h.model = Self.canCheck()
+    keep(h.read(text, now: now), from: app)
+    let due = h.due(now: now)
+    hints = h; frame = f
+    render()
+    guard !due.isEmpty else { return }
+    let id = h.id
     Task {
-      let state = await Self.run(text)
-      busy = false
-      // typed on meanwhile, moved away, or ⌥⌘E opened: this result is old
-      guard case .result(_, let fixes) = state, typing?.text == text, panel == nil else { return }
-      ready = (app, text, state, anchor)
-      showPill(fixes.count, anchor)
+      for s in due {
+        do {
+          let fix = try await Self.hint(s)
+          guard hints?.id == id else { return }   // the field was left meanwhile: none of this is the next one's
+          hints?.got(fix)
+        } catch {
+          if hints?.id == id { hints?.failed(due, now: Date()); render() }
+          return
+        }
+        render()
+      }
+      if hints?.id == id { hints?.done(now: Date()); render() }
     }
   }
 
-  func forget() { typing = nil; hidePill() }
-
-  func showPill(_ count: Int, _ anchor: NSRect?) {
-    hidePill()
-    let p = PillPanel(label: count == 1 ? "1 fix" : count == 0 ? "Rewrite" : "\(count) fixes") { Task { @MainActor in Writing.shared?.openReady() } }
-    let size = p.contentView?.fittingSize ?? NSSize(width: 80, height: 26)
-    // under the field's right end, else above it, kept on the screen
-    let a = anchor ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
-    let screen = NSScreen.screens.first { $0.frame.intersects(a) } ?? NSScreen.main!
-    let vis = screen.visibleFrame
-    var y = a.minY - 6 - size.height
-    if y < vis.minY { y = a.maxY + 6 }
-    var x = a.maxX - size.width
-    // a whole editor (a document, a mail): inside its bottom-right corner, as much of it as is on screen
-    if a.height > 300 {
-      let on = a.intersection(vis)
-      x = on.maxX - size.width - 12; y = on.minY + 12
+  /// The popover that opens by itself shows what `Hints` says: nothing, "Checking…", "Looks good" or a fix.
+  func render() {
+    guard job == nil, panel == nil || auto else { return }
+    let state: WritingModel.State
+    switch hints?.show(now: Date()) ?? .nothing {
+    case .nothing: return dropAuto()
+    case .checking: state = .checking
+    case .fine: state = .message("Looks good")
+    case .fix: state = .result("", hints?.fixes ?? [])
     }
-    x = min(max(x, vis.minX + 8), vis.maxX - size.width - 8)
-    p.setFrame(NSRect(x: x, y: min(max(y, vis.minY + 8), vis.maxY - size.height - 8), width: size.width, height: size.height), display: true)
-    p.orderFrontRegardless()
-    pill = p
-  }
-
-  func hidePill() { pill?.orderOut(nil); pill = nil; if typing == nil { ready = nil } }
-
-  /// The pill, clicked: the popover with the check already done.
-  func openReady() {
-    guard let r = ready else { return }
-    hidePill()
-    close()
-    target = (r.app, false)
-    anchor = r.anchor
-    model.original = r.text
-    show()
-    model.state = r.state
+    anchor = frame == .zero ? nil : frame
+    guard panel == nil || model.state != state else { return }
+    model.state = state
+    if panel == nil { show(key: false) }
     place()
+  }
+
+  func forget() { hints = nil; dropAuto() }
+  func dropAuto() { if auto { close() } }
+
+  /// The ×, or Dismiss on what ⌥⌘E opened.
+  func dismiss() {
+    guard auto else { return close() }
+    hints?.drop()
+    render()
   }
 
   func check() {
@@ -1082,6 +1371,7 @@ final class Writing {
       await Self.modifiersUp()   // ⌥ still held would turn the ⌘C below into ⌥⌘C
       let read = await self.read(app)
       guard !Task.isCancelled else { return }
+      self.model.state = .checking
       self.show()
       guard let (text, selection) = read.text else { self.model.state = .message(read.why); self.place(); return }
       self.target = (app, selection)
@@ -1141,8 +1431,9 @@ final class Writing {
   // MARK: replacing
 
   func replace() {
-    guard case .result(let text, let fixes) = model.state, let t = target else { return }
-    replaced = text
+    // never an empty text over the field
+    guard case .result(let text, let fixes) = model.state, !text.isEmpty, let t = target else { return }
+    pasted = Set(Hints.sentences(text))
     keep(fixes, from: t.app)
     close()
     Task {
@@ -1166,15 +1457,21 @@ final class Writing {
 
   // MARK: the popover
 
-  func show() {
+  /// `key`: takes Return and Esc (⌥⌘E), and a click elsewhere closes it; without, the app being typed
+  /// in keeps the keyboard and the popover stays through clicks, since fixing means clicking into the text.
+  func show(key: Bool = true) {
+    auto = !key
+    model.keys = key
     let p = WritingPanel(model: model)
     panel = p
     // a click anywhere else closes it (not losing key: that happens by itself as it opens)
-    outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in
-      Task { @MainActor in Writing.shared?.close() }
+    if key {
+      outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in
+        Task { @MainActor in Writing.shared?.close() }
+      }
     }
     place()
-    p.makeKeyAndOrderFront(nil)
+    if key { p.makeKeyAndOrderFront(nil) } else { p.orderFrontRegardless() }
   }
 
   /// Under the field if it fits, else above it, kept on the screen; re-run as the content grows.
@@ -1189,7 +1486,8 @@ final class Writing {
       let vis = screen.visibleFrame
       var y = a.minY - 8 - size.height
       if y < vis.minY { y = a.maxY + 8 }
-      let x = min(max(a.minX, vis.minX + 8), vis.maxX - size.width - 8)
+      // by itself: at the field's right end, off the text being read
+      let x = min(max(self.auto ? a.maxX - size.width : a.minX, vis.minX + 8), vis.maxX - size.width - 8)
       p.setFrame(NSRect(x: x, y: min(max(y, vis.minY + 8), vis.maxY - size.height - 8), width: size.width, height: size.height), display: true)
     }
   }
@@ -1199,16 +1497,64 @@ final class Writing {
     if let o = outside { NSEvent.removeMonitor(o); outside = nil }
     panel?.orderOut(nil)
     panel = nil
+    auto = false
     model.state = .checking
   }
 
   // MARK: the model
 
+  /// ⌥⌘E: sentence by sentence through the same check as while typing, so the two never disagree.
+  /// ponytail: a sentence comes back with single spaces between its words, so a line break or a
+  /// double space inside one sentence is flattened by Replace; keep the words' ranges if that bites.
   static func run(_ text: String) async -> WritingModel.State {
     #if canImport(FoundationModels)
-    if #available(macOS 26, *) { return await OnDevice.check(text) }
+    if #available(macOS 26, *) {
+      if let why = OnDevice.unavailable() { return .message(why) }
+      var fixed = text, fixes: [Fix] = [], failed: Error?
+      for s in Hints.sentences(text) {
+        do {
+          guard let f = try await OnDevice.hint(s) else { continue }
+          // within its own sentence only, a typo as a whole word: "wich" is also in "sandwich"
+          let better = f.typo ? s.replacingOccurrences(of: "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: f.from) + "(?![\\p{L}\\p{N}])",
+                                                       with: NSRegularExpression.escapedTemplate(for: f.to), options: .regularExpression) : f.to
+          fixed = fixed.replacingOccurrences(of: s, with: better)
+          fixes += f.parts.isEmpty ? [f] : f.parts
+        } catch { failed = error }
+      }
+      if let failed, fixes.isEmpty { return .message("The check failed: \(failed.localizedDescription)") }
+      return fixes.isEmpty ? .message("Sounds native already.") : .result(fixed, fixes)
+    }
     #endif
     return .message("Needs macOS 26 with Apple Intelligence.")
+  }
+
+  /// The hint for a sentence, or nil for none; throws where the model could not be asked (the system
+  /// limits how often an app in the background may), so the sentence is tried again.
+  static func hint(_ text: String) async throws -> Fix? {
+    #if canImport(FoundationModels)
+    if #available(macOS 26, *) { return try await OnDevice.hint(text) }
+    #endif
+    throw CocoaError(.featureUnsupported)
+  }
+
+  /// Whether the model can run here, asked again every ten seconds (it may still be downloading).
+  static var could: (at: Date, yes: Bool) = (.distantPast, false)
+  static func canCheck() -> Bool {
+    if Date().timeIntervalSince(could.at) > 10 {
+      var yes = false
+      #if canImport(FoundationModels)
+      if #available(macOS 26, *) { yes = OnDevice.unavailable() == nil }
+      #endif
+      could = (Date(), yes)
+    }
+    return could.yes
+  }
+
+  /// Loads the model ahead of the first pause, so the check starts at once.
+  static func warm() {
+    #if canImport(FoundationModels)
+    if #available(macOS 26, *) { OnDevice.warm() }
+    #endif
   }
 
   // MARK: helpers
@@ -1270,68 +1616,39 @@ final class Writing {
 
 #if canImport(FoundationModels)
 @available(macOS 26, *)
+@MainActor
 enum OnDevice {
-  /// Few-shot: the 3B model's reasons were vague or wrong without examples. It sometimes copies an
-  /// example as a fix where none applies, which `check` drops (its words are not in the text). An
-  /// example it can apply to ordinary words gets copied into the text itself: "made" to "make" turned
-  /// "I can take it" into "I can make it", so every example is one that only fits its own mistake.
-  /// Without the casual rule it "fixed" "yea" to "yes".
-  static let instructions = """
-    You correct English written by a non-native speaker so it sounds natural to a native speaker. \
-    Keep their meaning, tone and register. Fix grammar, word choice, prepositions, capitalization and \
-    phrasing that is correct but unnatural, including words a native speaker would not use together \
-    ("make a photo" becomes "take a photo"). Do not add content. If it already sounds native, return it unchanged with no fixes.
-    Casual writing is fine: natives write "yea", "yeah", "gonna", "wanna", "kinda", "lol", "tbh", "idk", "ngl", lowercase \
-    chat messages and missing final periods all the time. Never make casual text formal, and never fix those. \
-    Only fix what a native speaker would not write.
-    List every change you made in fixes, one per change, never a fix where from and to are the same. \
-    Each reason names the rule in plain words, like these:
-    - "for discuss" to "to discuss": After "time", use "to" plus a verb. "For" only goes with a noun.
-    - "until friday" to "by Friday": Deadlines take "by". "Until" means something keeps going up to then.
-    - "I am agree" to "I agree": "Agree" is already a verb, so it needs no "am".
-    - "didn't understood" to "didn't understand": After "did" or "didn't", the verb stays in its base form.
-    """
-
-  static let schema: GenerationSchema? = {
-    let fix = DynamicGenerationSchema(name: "Fix", properties: [
-      .init(name: "from", description: "the exact words as written", schema: .init(type: String.self)),
-      .init(name: "to", description: "the corrected words", schema: .init(type: String.self)),
-      .init(name: "reason", description: "one short sentence a learner understands", schema: .init(type: String.self)),
-    ])
-    let root = DynamicGenerationSchema(name: "Check", properties: [
-      .init(name: "text", description: "the whole text, corrected", schema: .init(type: String.self)),
-      .init(name: "fixes", schema: .init(arrayOf: .init(referenceTo: "Fix"), maximumElements: 8)),
-    ])
-    return try? GenerationSchema(root: root, dependencies: [fix])
-  }()
-
-  /// For matching a fix's words against the text: case and apostrophes aside ("didnt" is "didn't").
-  static func loose(_ s: String) -> String { s.lowercased().replacingOccurrences(of: "[’']", with: "", options: .regularExpression) }
-
-  static func check(_ text: String) async -> WritingModel.State {
+  /// A session loaded ahead of its one use.
+  static var spare: LanguageModelSession?
+  static var warmed = Date.distantPast
+  /// Called on every keystroke seen: a no-op but once every 20 s of typing, when the model is loaded
+  /// again in case the system put it away (the first check after that took 3 s, not half a one).
+  static func warm() {
+    guard spare == nil || Date().timeIntervalSince(warmed) > 20 else { return }
     let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
-    switch model.availability {
-    case .available: break
-    case .unavailable(.appleIntelligenceNotEnabled): return .message("Turn on Apple Intelligence in System Settings to check writing.")
-    case .unavailable(.modelNotReady): return .message("Apple's on-device model is still downloading. Try again in a bit.")
-    default: return .message("This Mac cannot run Apple's on-device model.")
-    }
-    guard let schema else { return .message("Could not set up the check.") }
-    do {
-      // a new session each time: one that remembers the last texts drifts toward their fixes
-      let session = LanguageModelSession(model: model, instructions: instructions)
-      let r = try await session.respond(to: text, schema: schema, options: GenerationOptions(samplingMode: .greedy))
-      let fixed = try r.content.value(String.self, forProperty: "text")
-      let fixes = try r.content.value([GeneratedContent].self, forProperty: "fixes").compactMap { f -> Fix? in
-        guard let a = try? f.value(String.self, forProperty: "from"), let b = try? f.value(String.self, forProperty: "to"),
-              let why = try? f.value(String.self, forProperty: "reason"),
-              a != b, Self.loose(text).contains(Self.loose(a)), Self.loose(fixed).contains(Self.loose(b)) else { return nil }
-        return Fix(from: a, to: b, reason: why)
-      }
-      let same = fixed.trimmingCharacters(in: .whitespacesAndNewlines) == text.trimmingCharacters(in: .whitespacesAndNewlines)
-      return same ? .message("Sounds native already.") : .result(fixed, fixes)
-    } catch {
-      return .message("The check failed: \(error.localizedDescription)")
+    guard case .available = model.availability else { return }
+    if spare == nil { spare = LanguageModelSession(model: model, instructions: Hints.prompt) }
+    spare?.prewarm()
+    warmed = Date()
+  }
+
+  static func hint(_ text: String) async throws -> Fix? {
+    let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
+    guard case .available = model.availability else { throw CocoaError(.featureUnsupported) }
+    // a new session each time: one that remembers the last texts drifts toward their fixes
+    let session = spare ?? LanguageModelSession(model: model, instructions: Hints.prompt)
+    spare = nil
+    let r = try await session.respond(to: text, options: GenerationOptions(samplingMode: .greedy))
+    return Hints.correction(text, r.content.trimmingCharacters(in: .whitespacesAndNewlines))
+  }
+
+  /// Why the model cannot be asked, for ⌥⌘E to say.
+  static func unavailable() -> String? {
+    switch SystemLanguageModel(guardrails: .permissiveContentTransformations).availability {
+    case .available: return nil
+    case .unavailable(.appleIntelligenceNotEnabled): return "Turn on Apple Intelligence in System Settings to check writing."
+    case .unavailable(.modelNotReady): return "Apple's on-device model is still downloading. Try again in a bit."
+    default: return "This Mac cannot run Apple's on-device model."
     }
   }
 }
@@ -1341,6 +1658,7 @@ enum OnDevice {
 final class WritingModel: ObservableObject {
   enum State: Equatable { case checking, access, message(String), result(String, [Fix]) }
   @Published var state: State = .checking
+  @Published var keys = true
   var original = ""
   var replace: () -> Void = {}
   var dismiss: () -> Void = {}
@@ -1355,6 +1673,7 @@ final class WritingModel: ObservableObject {
 /// A floating panel that takes the keyboard (Return, Esc) without bringing Stash to the front, so
 /// the app being written in stays the active one and gets its focus straight back.
 final class WritingPanel: NSPanel {
+  var keys: () -> Bool = { true }
   init(model: WritingModel) {
     super.init(contentRect: NSRect(x: 0, y: 0, width: 560, height: 120), styleMask: [.nonactivatingPanel, .borderless],
                backing: .buffered, defer: false)
@@ -1366,42 +1685,15 @@ final class WritingPanel: NSPanel {
     isOpaque = false
     hasShadow = true
     appearance = NSAppearance(named: .darkAqua)
-    contentView = NSHostingView(rootView: WritingView(model: model))
+    keys = { [weak model] in model?.keys ?? true }
+    contentView = FirstClick(rootView: WritingView(model: model))
   }
-  override var canBecomeKey: Bool { true }
-}
-
-/// The small "2 fixes" beside a field: never takes the keyboard, so typing goes on under it.
-final class PillPanel: NSPanel {
-  init(label: String, open: @escaping () -> Void) {
-    super.init(contentRect: NSRect(x: 0, y: 0, width: 80, height: 26), styleMask: [.nonactivatingPanel, .borderless],
-               backing: .buffered, defer: false)
-    level = .floating
-    hidesOnDeactivate = false
-    collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-    backgroundColor = .clear
-    isOpaque = false
-    hasShadow = true
-    appearance = NSAppearance(named: .darkAqua)
-    contentView = FirstClick(rootView: AnyView(
-      Button(action: open) {
-        HStack(spacing: 6) {
-          Circle().fill(WritingView.acc).frame(width: 6, height: 6)
-          Text(label).font(.system(size: 12.5, weight: .medium)).foregroundStyle(WritingView.fg)
-        }
-        .padding(.horizontal, 10).frame(height: 26)
-        .background(WritingView.pop, in: Capsule())
-        .overlay(Capsule().strokeBorder(WritingView.line))
-        .contentShape(Capsule())
-      }
-      .buttonStyle(.plain)
-      .fixedSize()))
-  }
-  override var canBecomeKey: Bool { false }
+  /// Not the one that opened by itself: a click on its × must leave the keyboard where the typing is.
+  override var canBecomeKey: Bool { keys() }
 }
 
 /// Takes the click that would otherwise only bring the window forward.
-final class FirstClick: NSHostingView<AnyView> {
+final class FirstClick<V: View>: NSHostingView<V> {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
@@ -1415,10 +1707,13 @@ struct WritingView: View {
   static let muted = Color(red: 0xa3 / 255, green: 0xa8 / 255, blue: 0xb2 / 255)
   static let line = Color.white.opacity(0.08)
   static let acc = Color(red: 0xc2 / 255, green: 0xcc / 255, blue: 0x3a / 255)
+  static let warn = Color(red: 0xf3 / 255, green: 0xb1 / 255, blue: 0x84 / 255)
   static let ink = Color(red: 0x0a / 255, green: 0x0b / 255, blue: 0x0d / 255)
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
+      // opened by itself: no header, so it covers little
+      if model.keys {
       HStack(alignment: .firstTextBaseline, spacing: 10) {
         Text("stash").font(.system(size: 15, weight: .semibold).width(.expanded))
         Text(subtitle).font(.system(size: 13)).foregroundStyle(Self.muted)
@@ -1429,8 +1724,22 @@ struct WritingView: View {
           .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Self.line))
       }
       .padding(EdgeInsets(top: 8, leading: 10, bottom: 10, trailing: 10))
+      }
 
       switch model.state {
+      case .checking where !model.keys:
+        // opened by itself: a small sign that what is being typed is being read
+        HStack(spacing: 7) {
+          ProgressView().controlSize(.mini)
+          Text("Checking…").font(.system(size: 12.5)).foregroundStyle(Self.muted)
+        }
+        .padding(.horizontal, 6).padding(.vertical, 2)
+      case .message(let s) where !model.keys:
+        HStack(spacing: 6) {
+          Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Self.acc)
+          Text(s).font(.system(size: 12.5)).foregroundStyle(Self.muted)
+        }
+        .padding(.horizontal, 6).padding(.vertical, 2)
       case .checking:
         Text("Checking…").font(.system(size: 15)).foregroundStyle(Self.muted).padding(.horizontal, 10).padding(.bottom, 12)
       case .access:
@@ -1439,6 +1748,34 @@ struct WritingView: View {
       case .message(let s):
         Text(s).font(.system(size: 15)).padding(.horizontal, 10).padding(.bottom, 12).fixedSize(horizontal: false, vertical: true)
       case .result(let text, let fixes):
+        if !model.keys, let f = fixes.first {
+          // opened by itself: one thing at a time, read at a glance mid-sentence. What is off and what
+          // is right, left to fix by hand; the next one shows once this is fixed or dropped
+          VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .center, spacing: 6) {
+              Text(f.typo ? "TYPO" : "FIX").font(.system(size: 10.5, weight: .bold)).tracking(0.6).foregroundStyle(Self.warn)
+              if fixes.count > 1 { Text("· \(fixes.count - 1) more").font(.system(size: 11.5)).foregroundStyle(Self.muted) }
+              Spacer()
+              Button(action: model.dismiss) {
+                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Self.muted)
+                  .frame(width: 22, height: 22).contentShape(Rectangle())
+              }
+              .buttonStyle(.plain).accessibilityLabel("Drop this one")
+            }
+            if f.typo {
+              (Text(f.from).strikethrough().foregroundColor(Self.muted) + Text(" → ") + Text(f.to).fontWeight(.semibold))
+                .font(.system(size: 14.5)).fixedSize(horizontal: false, vertical: true)
+            } else {
+              // the sentence as typed, what goes struck out; under it how it should read, what is new marked
+              Text(sentence(f, old: true)).font(.system(size: 12.5)).foregroundStyle(Self.muted).fixedSize(horizontal: false, vertical: true)
+              Text(sentence(f, old: false)).font(.system(size: 14.5)).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+            }
+            if !f.reason.isEmpty {
+              Text(f.reason).font(.system(size: 12.5)).foregroundStyle(Self.muted).fixedSize(horizontal: false, vertical: true)
+            }
+          }
+          .padding(EdgeInsets(top: 4, leading: 8, bottom: 6, trailing: 2))
+        } else {
         Text(highlighted(text, fixes)).font(.system(size: 15)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(14)
@@ -1458,8 +1795,10 @@ struct WritingView: View {
           }
           .padding(EdgeInsets(top: 8, leading: 4, bottom: 4, trailing: 4))
         }
+        }
       }
 
+      if model.keys {
       Rectangle().fill(Self.line).frame(height: 1).padding(.horizontal, 8).padding(.vertical, 4)
       HStack(spacing: 6) {
         Text("On this Mac").font(.system(size: 12)).foregroundStyle(Self.muted).padding(.leading, 6)
@@ -1470,13 +1809,13 @@ struct WritingView: View {
         .buttonStyle(.plain).keyboardShortcut(.cancelAction)
         if model.state == .access {
           Button(action: model.openSettings) {
-            Text("Open Settings ↵").font(.system(size: 14, weight: .semibold)).foregroundStyle(Self.ink)
+            Text(model.keys ? "Open Settings ↵" : "Open Settings").font(.system(size: 14, weight: .semibold)).foregroundStyle(Self.ink)
               .padding(.horizontal, 14).frame(height: 32)
               .background(Self.acc, in: RoundedRectangle(cornerRadius: 8))
           }
           .buttonStyle(.plain).keyboardShortcut(.defaultAction)
         }
-        if case .result = model.state {
+        if model.keys, case .result = model.state {
           Button(action: model.replace) {
             Text("Replace ↵").font(.system(size: 14, weight: .semibold)).foregroundStyle(Self.ink)
               .padding(.horizontal, 14).frame(height: 32)
@@ -1486,13 +1825,32 @@ struct WritingView: View {
         }
       }
       .padding(4)
+      }
     }
     .foregroundStyle(Self.fg)
     .padding(6)
-    .frame(width: 560)
+    .frame(width: model.keys ? 560 : hint ? 340 : nil)
     .background(Self.pop, in: RoundedRectangle(cornerRadius: 12))
     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.08)))
   }
+
+  /// One line of a sentence hint: as typed with the words to go struck out, or as it should read
+  /// with the new words marked as a selection would be.
+  func sentence(_ f: Fix, old: Bool) -> AttributedString {
+    let x = f.from.split(whereSeparator: \.isWhitespace).map(String.init), y = f.to.split(whereSeparator: \.isWhitespace).map(String.init)
+    let m = Hints.marks(x, y)
+    var out = AttributedString()
+    for (i, w) in (old ? x : y).enumerated() {
+      var a = AttributedString(w)
+      if old, m.gone.contains(i) { a.strikethroughStyle = .single }
+      if !old, m.new.contains(i) { a.backgroundColor = Self.acc.opacity(0.28) }
+      out += (i > 0 ? AttributedString(" ") : AttributedString()) + a
+    }
+    return out
+  }
+
+  /// Showing a fix, not the small "Checking…" or "Looks good".
+  var hint: Bool { if case .result = model.state { return true }; return false }
 
   var subtitle: String {
     switch model.state {

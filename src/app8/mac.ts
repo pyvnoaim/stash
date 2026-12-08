@@ -9,6 +9,7 @@ import { getState, setUi, setView, toast } from './store.ts'
 type Op = { op: 'relaunch' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number }
   | { op: 'clips' } | { op: 'copyClip', id: string } | { op: 'removeClip', id: string } | { op: 'clearClips' }
   | { op: 'pinClip', id: string, on: boolean } | { op: 'clipImage', id: string } | { op: 'appIcon', bundle: string } | { op: 'writing' }
+  | { op: 'writingAuto', on?: boolean }
 const handler = (window as { webkit?: { messageHandlers?: { stash?: { postMessage(m: Op): Promise<unknown> } } } }).webkit?.messageHandlers?.stash
 export const mac = !!handler
 const native = (m: Op) => void handler?.postMessage(m).catch(() => {})
@@ -56,6 +57,11 @@ export const onClips = (f: (ch: ClipChange) => void) => {
 export const readWriting = async (): Promise<Kept[]> => {
   if (!handler) return []
   try { return JSON.parse(String(await handler.postMessage({ op: 'writing' }))) } catch { return [] }
+}
+/** Whether English is checked while typing; given `on`, sets it first. An app too old to know answers on. */
+export const writingAuto = async (on?: boolean): Promise<boolean> => {
+  if (!handler) return false
+  try { return (await handler.postMessage({ op: 'writingAuto', on })) !== false } catch { return true }
 }
 /** Told each time a fix is kept. */
 export const onWriting = (f: () => void) => {

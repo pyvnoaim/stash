@@ -73,6 +73,11 @@ files to commit together: the zip, `Stash.zip.sig`, and `mac.json`. Any change t
 bumping the version first, then rerunning `macos/build.sh` — the zip carries the version, and an
 app only updates when `mac.json` names a newer one.
 
+Writing's logic (when a hint shows and goes, the model's prompt) sits in `Stash.swift` between the
+"writing core" marks, and `macos/check.sh` runs it without the app; `macos/check.sh --model` also
+scores the prompt on sentences with known answers. Run both after touching it, and add a sentence
+to `macos/check.swift` for every wrong hint found.
+
 The app itself is signed with the self-signed "Stash Local Signing" certificate (login keychain, a copy
 at `~/.config/stash/signing.p12`), pinned by its SHA-1 in `build.sh`, which refuses to build without it:
 macOS ties the Accessibility permission Writing needs to that certificate, so an ad-hoc or differently

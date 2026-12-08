@@ -53,9 +53,10 @@ calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/ap
   blooming out of their folders. Folder chips dim all but one; notes without links are hidden
   until asked for. The layout is the same on every visit, so it is one you learn.
 - **Writing** (Mac app only, under Clipboard): the fixes kept from checking English (⌥⌘E, or the
-  "2 fixes" pill that shows beside a field after a pause in typing). "Your patterns" groups fixes by
-  what changed ("until → by"), shown once a habit is seen twice; then each fix with its reason, app
-  and time. The check's popover and pill are native (Stash.swift), drawn as a Float.
+  small hint that opens by a field after a pause in typing: one fix at a time, the words as typed
+  and as they should be; fixed by hand, and kept once it is). "Your patterns" groups fixes by
+  what changed ("until → by"), shown once a habit is seen twice; then each fix with its app
+  and time. The check's popover is native (Stash.swift), drawn as a Float.
 - **Trash**: each note with when it was deleted and the days it has left; Restore and Delete now
   show on hover.
 - **Narrow windows and phones**: one thing at a time. The list, or the note with "‹ Notes"; the

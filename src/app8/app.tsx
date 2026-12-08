@@ -7,7 +7,7 @@ import { GraphSheet } from './graph.tsx'
 import * as core from '../lib/core.ts'
 import { mentionIn, resolveDay, withDue } from '../lib/notes.ts'
 import { signIn } from './sync.ts'
-import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, type Clip } from './mac.ts'
+import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingAuto, type Clip } from './mac.ts'
 import { patterns, type Kept } from '../lib/writing.ts'
 import {
   addFolder, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, bucketCounts, factsOf, folderCounts, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
@@ -899,6 +899,7 @@ function OtherSheet({ s }: { s: State }) {
             </div>
           </div>
         </section>
+        {mac && <WritingSetting />}
         <Account />
         <section>
           <h2>About</h2>
@@ -912,6 +913,27 @@ function OtherSheet({ s }: { s: State }) {
         </section>
       </div>
     </div></section>
+  )
+}
+
+/* ---------- Settings: checking English while typing (Mac app only) ---------- */
+function WritingSetting() {
+  const [on, setOn] = useState<boolean | null>(null)
+  useEffect(() => { void writingAuto().then(setOn) }, [])
+  return (
+    <section>
+      <h2>Writing</h2>
+      <div className="group">
+        <div className="srow">
+          <div className="lbl">Check English while typing<small>A hint by the field you type in, in any app on this Mac. ⌥⌘E checks either way.</small></div>
+          <div className="seg" role="group" aria-label="Check English while typing">
+            {([true, false] as const).map((v) => (
+              <button key={String(v)} type="button" aria-pressed={on === v} className={on === v ? 'on' : ''} onClick={() => void writingAuto(v).then(setOn)}>{v ? 'On' : 'Off'}</button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
   )
 }
 
