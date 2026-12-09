@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AlignLeft, AtSign, Check as Tick, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, Waypoints, X, type LucideIcon,
 } from 'lucide-react'
@@ -1087,8 +1087,17 @@ export default function App() {
     menu: (id, x, y) => { select(id); actRef.current.setMenu({ id, x, y }) },
     drag: (id) => actRef.current.setDragging(id),
   }), [])
-  const list = useMemo(() => visibleNotes(s), [s.doc, s.view, s.q]) // eslint-disable-line react-hooks/exhaustive-deps
-  const cur = s.view.kind === 'notes' ? (s.doc.notes.find((n) => n.id === s.sel && !n.deletedAt) ?? list[0]) : undefined
+  /* Typing in the search field paints the letter first and the results after: every letter can put
+     another note on top, and opening it rebuilds the editor, which held the field up. Only a
+     query being typed waits: another page or folder shows its list at once, and so does the note
+     of a cleared field, a click or ⌘N. */
+  const dq0 = useDeferredValue(s.q), dview = useDeferredValue(s.view)
+  const dq = dview === s.view ? dq0 : s.q
+  const shown = useRef(s.sel)
+  const sel = s.q && dq !== s.q ? shown.current : s.sel
+  useEffect(() => { shown.current = sel })
+  const list = useMemo(() => visibleNotes({ ...s, q: dq }), [s.doc, s.view, dq]) // eslint-disable-line react-hooks/exhaustive-deps
+  const cur = s.view.kind === 'notes' ? (s.doc.notes.find((n) => n.id === sel && !n.deletedAt) ?? list[0]) : undefined
   const q = s.q.trim()
   const canCreate = !!q && !q.startsWith('#') && !live(s.doc).some((n) => titleOf(n).toLowerCase() === q.toLowerCase())
 
@@ -1138,13 +1147,18 @@ export default function App() {
   const onSearchKey = (e: React.KeyboardEvent) => {
     // on Clipboard the field only filters: Enter does not make a note, the arrows are the list's
     if (s.view.kind === 'clips') { if (e.key === 'Escape') setQuery(''); return }
-    const i = list.findIndex((n) => n.id === cur?.id)
+    // the store, not what is on screen: Enter or an arrow right after the last letter acts on that letter's results
+    const st = getState()
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+    const now = !step && e.key !== 'Enter' ? [] : s === st && dq === s.q ? list : visibleNotes(st)
+    const at = st.view.kind === 'notes' ? (st.doc.notes.find((n) => n.id === st.sel && !n.deletedAt) ?? now[0])?.id : undefined
+    const to = now[now.findIndex((n) => n.id === at) + step]
     if (e.key === 'Enter') {
       e.preventDefault()
       if (canCreate) { create(q); setReading(true); setTimeout(() => editorFocus.current?.()) }
-      else if (cur) { setQuery(''); openNote(cur.id); setTimeout(() => editorFocus.current?.()) }
-    } else if (e.key === 'ArrowDown' && list[i + 1]) { e.preventDefault(); select(list[i + 1].id) }
-    else if (e.key === 'ArrowUp' && i > 0) { e.preventDefault(); select(list[i - 1].id) }
+      // a search that found nothing opens nothing, rather than the note that was open before it
+      else if (at && (!st.q.trim() || now.some((n) => n.id === at))) { setQuery(''); openNote(at); setTimeout(() => editorFocus.current?.()) }
+    } else if (step && to) { e.preventDefault(); select(to.id) }
     else if (e.key === 'Escape') setQuery('')
   }
 
