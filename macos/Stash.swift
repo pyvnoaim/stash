@@ -1492,7 +1492,7 @@ final class Writing {
   func tick() {
     // not while ⌥⌘E is reading the field: a hint opened in that gap was taken for its result
     guard whileTyping, job == nil, panel == nil || auto, AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
-          let b = app.bundleIdentifier,
+          let b = app.bundleIdentifier, b != Bundle.main.bundleIdentifier,   // never Stash itself: asking our own web view by Accessibility on our own main thread stalls every keystroke
           !Self.notProse.contains(b), !Clipboard.shy.contains(b) else { return forget() }
     let ax = AXUIElementCreateApplication(app.processIdentifier)
     AXUIElementSetMessagingTimeout(ax, 0.25)   // five times a second on the main thread: a hung app must not freeze Stash
