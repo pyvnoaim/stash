@@ -2,6 +2,7 @@
    character card: a face for its mood, HP for its money (it dies under $50), and a terminal strip
    with its open trade or what it is waiting for. Closed lists finished trades, the log every move. */
 import { useEffect, useMemo, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 
 type Pos = { side: number, entry: string, stop: string, since: number, upnl: number, size: number }
 type Bot = {
@@ -109,20 +110,19 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
   const tabs: [Tab, string, number][] = [['alive', 'Alive', alive.length], ['trading', 'Trading', trading.length], ['dead', 'Dead', data.bots.length - alive.length], ['closed', 'Closed', data.closed?.length ?? 0]]
   return (
     <section className="sheet" aria-label="Bots"><div className="sheet-scroll scroll"><div className="bt">
-      <header className="bt-head">
+      <div className="subs-head">
         <div>
           <h1>Bots</h1>
-          <p className="muted">Paper money on real Hyperliquid prices. Updated {clock(now)}{down ? ', not answering right now' : ''}.</p>
+          <p className="subs-total"><b className={tone(total)}>{signed(total)}</b> since the start · {usd.format(alive.reduce((s, b) => s + money(b), 0))} paper money · {usd.format(inTrades)} in trades</p>
         </div>
-        <div className="bt-sum">
-          <b className={'bt-big ' + tone(total)}>{signed(total)}</b>
-          <span className="muted">{usd.format(alive.reduce((s, b) => s + money(b), 0))} paper money · {usd.format(inTrades)} in trades · {data.trades} trades</span>
-        </div>
-      </header>
-      <div className="bt-teams">
+        <span className="muted bt-updated">Paper money on real Hyperliquid prices · {down ? 'not answering right now' : `updated ${clock(now)}`}</span>
+      </div>
+      <div className="group bt-teams">
         {([['slow', 'Slow team', '1h and 4h candles, up to 5% risk, 3x'], ['fast', 'Fast team', '5m and 15m candles, up to 10% risk, 40x']] as const).map(([t, n, what]) => (
-          <div key={t} className="bt-team"><small className="muted">{n}</small><b className={tone(teamPnl(t))}>{signed(teamPnl(t))}</b>
-            <small className="muted">{data.bots.filter((b) => (b.team ?? 'slow') === t && b.alive).length} alive · {what}</small></div>
+          <div key={t} className="srow">
+            <span className="lbl">{n}<small>{data.bots.filter((b) => (b.team ?? 'slow') === t && b.alive).length} alive · {what}</small></span>
+            <b className={'bt-tpnl ' + tone(teamPnl(t))}>{signed(teamPnl(t))}</b>
+          </div>
         ))}
       </div>
       <Race bots={alive.filter(fits)} now={now} focus={focus} setFocus={setFocus} />
@@ -130,13 +130,18 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
         <div className="seg" role="radiogroup" aria-label="Show">{tabs.map(([k, l, n]) => (
           <button key={k} type="button" role="radio" aria-checked={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l} <span className="bt-n">{n}</span></button>
         ))}</div>
+        <div className="bt-filters">
         <div className="seg" role="radiogroup" aria-label="Team">{(['all', 'slow', 'fast'] as const).map((k) => (
           <button key={k} type="button" role="radio" aria-checked={team === k} className={team === k ? 'on' : ''} onClick={() => setTeam(k)}>{k[0].toUpperCase() + k.slice(1)}</button>
         ))}</div>
-        <label className="bt-pick"><span className="muted">Strategy</span><select value={strat} onChange={(e) => setStrat(e.target.value)}>
-          <option value="">All</option>{Object.entries(NAMES).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
-        <label className="bt-pick"><span className="muted">Sort</span><select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
-          {Object.entries(SORTS).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
+        {/* a pill that shows its choice; the real select sits over it, invisible, so the menu stays native */}
+        <label className="bt-pick"><span className="muted">Strategy</span>{strat ? NAMES[strat] : 'All'}<ChevronDown size={14} strokeWidth={2} aria-hidden />
+          <select value={strat} onChange={(e) => setStrat(e.target.value)} aria-label="Strategy">
+            <option value="">All</option>{Object.entries(NAMES).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
+        <label className="bt-pick"><span className="muted">Sort</span>{SORTS[sort]}<ChevronDown size={14} strokeWidth={2} aria-hidden />
+          <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
+            {Object.entries(SORTS).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
+        </div>
       </div>
       <div className="bt-split">
         <div>
@@ -197,7 +202,7 @@ function ClosedList({ data, byId, fits, sort }: { data: Data, byId: Map<number, 
   const won = rows.filter((t) => t.pnl > 0).length, sum = rows.reduce((s, t) => s + t.pnl, 0)
   return <>
     <p className="bt-tsum muted"><b>{rows.length}</b> trades · <b>{Math.round(won / rows.length * 100)}%</b> won · total <b className={tone(sum)}>{signed(sum)}</b></p>
-    <div className="bt-list">{rows.map((t, i) => {
+    <div className="group bt-list">{rows.map((t, i) => {
       const b = byId.get(t.bot)!, s = step(b), close = t.close + s
       const why = t.reason === 'stop' && t.pnl > 0 ? 'locked profit' : REASONS[t.reason] ?? t.reason
       return (

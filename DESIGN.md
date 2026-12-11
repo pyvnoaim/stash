@@ -60,8 +60,8 @@ calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/ap
   what changed ("until → by"), shown once a habit is seen twice; then each fix with its app
   and time. The check's popover is native (Stash.swift), drawn as a Float.
 - **Bots** (`bots.tsx`, only for the owner's account, which `/api/bots` answers; every device): the paper trading bots
-  from `~/dev/hyperevo`, read over the Docker network. A 1180px column, wider than the other pages, because the cards
-  need room. On top the total, the two teams and a race chart (every bot's money a line in its strategy's colour, the
+  from `~/dev/hyperevo`, read over the Docker network. The sheet's full width, not the 720px column, so a wide window
+  shows more cards in a row. On top the total, the two teams and a race chart (every bot's money a line in its strategy's colour, the
   three leaders named, hover lights one). Then the filters (Alive, Trading, Dead, Closed; team; strategy; sort) and the
   bots as character cards: a mono face for the mood, an HP bar for the money (dead under $50), a terminal strip with
   the open trade or what the bot waits for, and its stats. Closed lists finished trades with their exact times. The
