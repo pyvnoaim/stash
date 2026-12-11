@@ -59,6 +59,13 @@ calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/ap
   punctuation aside), then shows the rule; habits made most come first. "Your patterns" groups fixes by
   what changed ("until → by"), shown once a habit is seen twice; then each fix with its app
   and time. The check's popover is native (Stash.swift), drawn as a Float.
+- **Bots** (`bots.tsx`, only for the owner's account, which `/api/bots` answers; every device): the paper trading bots
+  from `~/dev/hyperevo`, read over the Docker network. A 1180px column, wider than the other pages, because the cards
+  need room. On top the total, the two teams and a race chart (every bot's money a line in its strategy's colour, the
+  three leaders named, hover lights one). Then the filters (Alive, Trading, Dead, Closed; team; strategy; sort) and the
+  bots as character cards: a mono face for the mood, an HP bar for the money (dead under $50), a terminal strip with
+  the open trade or what the bot waits for, and its stats. Closed lists finished trades with their exact times. The
+  live log sits beside them. Strategy colours are marks only, like folder colours; profit green, loss `--red`.
 - **Trash**: each note with when it was deleted and the days it has left; Restore and Delete now
   show on hover.
 - **Narrow windows and phones**: one thing at a time. The list, or the note with "‹ Notes"; the

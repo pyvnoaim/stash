@@ -86,6 +86,22 @@ const mia = jar(await account('mia'))
 assert.deepEqual(await (await get('/api/me', leon)).json(), { user: 'leon', avatar: null })
 assert.deepEqual(await (await get('/api/me', mia)).json(), { user: 'mia', avatar: null })
 
+// the bots page: the owner named in the environment reads the bots' data, nobody else knows it exists
+{
+  const { createServer: upstream } = await import('node:http')
+  const bots = upstream((_q, r) => { r.setHeader('content-type', 'application/json'); r.end('{"bots":[1,2]}') }).listen(0)
+  await new Promise((ok) => bots.on('listening', ok))
+  process.env.STASH_BOTS_URL = `http://127.0.0.1:${(bots.address() as { port: number }).port}/dashboard.json`
+  process.env.STASH_BOTS_USER = 'leon'
+  assert.equal((await get('/api/bots')).status, 404, 'signed out, the route showed itself')
+  assert.equal((await get('/api/bots', mia)).status, 404, 'another account saw the bots')
+  assert.deepEqual(await (await get('/api/bots', leon)).json(), { bots: [1, 2] })
+  bots.close()
+  process.env.STASH_BOTS_URL = 'http://127.0.0.1:9/none'
+  assert.equal((await get('/api/bots', leon)).status, 502)
+  delete process.env.STASH_BOTS_URL; delete process.env.STASH_BOTS_USER
+}
+
 // the document: absent, then versioned, then scoped to its owner
 const put = (cookie: string, version: number, state: unknown) => fetch(`${url}/state`, {
   method: 'PUT', headers: { cookie, 'if-match': String(version) }, body: JSON.stringify({ state }),

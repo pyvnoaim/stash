@@ -1,12 +1,13 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlignLeft, AtSign, Check as Tick, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, Waypoints, X, type LucideIcon,
+  AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, Waypoints, X, type LucideIcon,
 } from 'lucide-react'
 import { Editor } from './editor.tsx'
 import { GraphSheet } from './graph.tsx'
 import * as core from '../lib/core.ts'
 import { mentionIn, resolveDay, withDue } from '../lib/notes.ts'
 import { signIn } from './sync.ts'
+import { BotsSheet, useHasBots } from './bots.tsx'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingAuto, type Clip } from './mac.ts'
 import { patterns, type Kept, drills, sameSentence } from '../lib/writing.ts'
 import {
@@ -116,7 +117,11 @@ function treePath(lines: Lines) {
   return d.join('') + lines.hooks.join('')
 }
 
+// the Bots page, restored for an account without bots, hands back to Notes
+const toNotes = () => setView({ kind: 'notes', folder: null, tag: null })
+
 function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: string | null }) {
+  const bots = useHasBots(s.auth)
   const [over, setOver] = useState<string | null>(null)
   // the folder being named right now, and the one a right-click is about
   const [editing, setEditing] = useState<string | null>(null)
@@ -157,6 +162,8 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
     ...(mac ? [{ key: 'clips', label: 'Clipboard', icon: ClipboardList, on: v.kind === 'clips', go: () => setView({ kind: 'clips' }) }] : []),
     // the fixes kept from checking writing (⌥⌘E, or the pill while typing): Mac only, like the clipboard
     ...(mac ? [{ key: 'writing', label: 'Writing', icon: SpellCheck2, on: v.kind === 'writing', go: () => setView({ kind: 'writing' }) }] : []),
+    // the owner's paper trading bots, on every device; the server answers only for that account
+    ...(bots ? [{ key: 'bots', label: 'Bots', icon: BotIcon, on: v.kind === 'bots', go: () => setView({ kind: 'bots' }) }] : []),
     { key: 'subs', label: 'Subscriptions', icon: P.subs, on: v.kind === 'subs', go: () => setView({ kind: 'subs' }) },
     { key: 'trash', label: 'Trash', icon: P.trash, on: v.kind === 'trash', go: () => setView({ kind: 'trash' }) },
     { key: 'settings', label: 'Settings', icon: P.settings, on: v.kind === 'settings', go: () => setView({ kind: 'settings' }) },
@@ -241,6 +248,7 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
 }
 
 function Rail({ s, off }: { s: State, off: boolean }) {
+  const bots = useHasBots(s.auth)
   const [pop, setPop] = useState<'folders' | 'tags' | null>(null)
   const tasks = useMemo(() => openTasks(s.doc), [s.doc])
   const byWhen = useMemo(() => bucketCounts(tasks), [tasks])
@@ -265,6 +273,7 @@ function Rail({ s, off }: { s: State, off: boolean }) {
       <button type="button" className={'icon' + (pop === 'folders' || (v.kind === 'notes' && v.folder) ? ' on' : '')} aria-label="Folders" title="Folders" style={{ width: 36, height: 36 }} onClick={() => setPop(pop === 'folders' ? null : 'folders')}><Icon d={P.folder} size={18} /></button>
       <button type="button" className={'icon' + (pop === 'tags' || (v.kind === 'notes' && v.tag) ? ' on' : '')} aria-label="Tags" title="Tags" style={{ width: 36, height: 36 }} onClick={() => setPop(pop === 'tags' ? null : 'tags')}><Icon d={P.tag} size={18} /></button>
       <div style={{ flex: 1 }} />
+      {bots && btn('Bots', BotIcon, v.kind === 'bots', () => setView({ kind: 'bots' }))}
       {btn('Subscriptions', P.subs, v.kind === 'subs', () => setView({ kind: 'subs' }))}
       {btn('Trash', P.trash, v.kind === 'trash', () => setView({ kind: 'trash' }))}
       {btn('Settings', P.settings, v.kind === 'settings', () => setView({ kind: 'settings' }))}
@@ -1245,6 +1254,7 @@ export default function App() {
           {(v.kind === 'trash' || v.kind === 'subs' || v.kind === 'settings') && <OtherSheet s={s} />}
           {v.kind === 'clips' && <ClipsView q={s.q} />}
           {v.kind === 'writing' && <WritingSheet />}
+          {v.kind === 'bots' && <BotsSheet onGone={toNotes} />}
         </div>
       </div>
 

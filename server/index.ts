@@ -794,6 +794,23 @@ export function start({
       return send(res, 405, { error: 'method not allowed' })
     }
 
+    /* The owner's paper trading bots (~/dev/hyperevo): their page data, fetched over the Docker
+       network the two containers share, so the bots need no website of their own. Only the one
+       account named here sees them; for everyone else the route does not exist. */
+    if (path === '/api/bots' && req.method === 'GET') {
+      const user = auth(req)
+      const url = process.env.STASH_BOTS_URL ?? 'http://hyperevo:8080/dashboard.json'
+      // ponytail: one owner by name, read from the environment; a list when a second person trades
+      if (!user || !url || user.name !== (process.env.STASH_BOTS_USER ?? 'pyvno')) return send(res, 404, { error: 'not found' })
+      try {
+        const r = await fetch(url, { signal: AbortSignal.timeout(8000) })
+        if (!r.ok) throw new Error(String(r.status))
+        return send(res, 200, await r.json())
+      } catch {
+        return send(res, 502, { error: 'the bots are not answering' })
+      }
+    }
+
     if (path === '/state') {
       const user = auth(req)
       if (!user) return send(res, 401, { error: 'unauthorized' })
