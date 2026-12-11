@@ -98,7 +98,8 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
   }
   const now = data.updated
   const alive = data.bots.filter((b) => b.alive), trading = alive.filter((b) => b.pos)
-  const teamPnl = (t: string) => data.pnl[t]?.length ? data.pnl[t].at(-1)![1] : data.bots.filter((b) => (b.team ?? 'slow') === t).reduce((s, b) => s + b.pnl, 0)
+  // live, from every bot the team ever had (the dead with their final money), not the hourly snapshot
+  const teamPnl = (t: string) => data.bots.filter((b) => (b.team ?? 'slow') === t).reduce((s, b) => s + b.pnl, 0)
   const total = teamPnl('slow') + teamPnl('fast')
   const inTrades = trading.reduce((s, b) => s + (b.pos?.size ?? 0), 0)
   const fits = (b: Bot) => (team === 'all' || (b.team ?? 'slow') === team) && (!strat || b.strategy === strat)
