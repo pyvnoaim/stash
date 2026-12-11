@@ -1,6 +1,6 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlignLeft, AtSign, Check as Tick, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, Waypoints, X, type LucideIcon,
+  AlignLeft, AtSign, Check as Tick, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, Waypoints, X, type LucideIcon,
 } from 'lucide-react'
 import { Editor } from './editor.tsx'
 import { GraphSheet } from './graph.tsx'
@@ -10,7 +10,7 @@ import { signIn } from './sync.ts'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingAuto, type Clip } from './mac.ts'
 import { patterns, type Kept, drills, sameSentence } from '../lib/writing.ts'
 import {
-  addFolder, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, bucketCounts, factsOf, folderCounts, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
+  addFolder, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, bucketCounts, duplicate, factsOf, folderCounts, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
   linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
   replaceLine, toggleLine, useStore, visibleNotes, type Doc, type Note, type State, type TaskRow,
 } from './store.ts'
@@ -297,28 +297,59 @@ function Menu({ at, onClose, children }: { at: { x: number, y: number }, onClose
   return <div ref={ref} className="menu" role="menu" style={{ left: pos.x, top: pos.y }} onMouseDown={(e) => e.stopPropagation()}>{children}</div>
 }
 
-/* ---------- a right-click on a note: move it, delete it ---------- */
+/* ---------- a right-click on a note: link, duplicate, move, delete ---------- */
 function NoteMenu({ s, at, id, onClose }: { s: State, at: { x: number, y: number }, id: string, onClose: () => void }) {
   const note = s.doc.notes.find((n) => n.id === id)
-  // folders in the sidebar's order, each sub-folder under its parent by its own name
+  const here = note?.folder ?? null
+  const [fly, setFly] = useState(false)
+  const [q, setQ] = useState('')
+  // folders in the sidebar's order, each sub-folder under its parent; filtered, a flat list of paths
   const rows: { id: string | null, name: string, depth: number }[] = [{ id: null, name: 'No folder', depth: 0 }]
   const walk = (parent: string | null, depth: number) => s.doc.folders.filter((f) => (f.parent ?? null) === parent).forEach((f) => { rows.push({ id: f.id, name: f.name, depth }); walk(f.id, depth + 1) })
   walk(null, 0)
+  const shown = q.trim() ? rows.filter((f) => f.name.toLowerCase().includes(q.trim().toLowerCase())).map((f) => ({ ...f, name: folderPath(s.doc, f.id), depth: 0 })) : rows
+  // the three folders used last: those of the notes edited last
+  // ponytail: sorts every note per open; keep a recent list in the doc if it ever shows
+  const recent = q.trim() ? [] : [...new Set(live(s.doc).toSorted((a, b) => b.edited - a.edited).map((n) => n.folder).filter((f): f is string => !!f))].slice(0, 3)
+  const pick = (folder: string | null) => { move(id, folder); onClose() }
+  const item = (f: { id: string | null, name: string, depth: number }) => (
+    <button key={f.id ?? 'none'} type="button" role="menuitemradio" aria-checked={f.id === here} style={{ paddingLeft: 8 + f.depth * 14 }} onClick={() => pick(f.id)}>
+      <Icon d={P.folder} size={15} style={{ color: folderColor(s.doc, f.id) }} /><span className="one">{f.name}</span>{f.id === here && <Icon d={Tick} size={14} style={{ marginLeft: 'auto' }} />}
+    </button>
+  )
+  // beside the menu, on the left when there is no room on the right; kept inside the window
+  const flyRef = useRef<HTMLDivElement>(null)
+  const [flyPos, setFlyPos] = useState<{ left: boolean, dy: number }>({ left: false, dy: 0 })
+  useLayoutEffect(() => {
+    if (!fly || !flyRef.current) return
+    const r = flyRef.current.getBoundingClientRect()
+    setFlyPos((p) => ({ left: p.left || r.right > innerWidth - 8, dy: Math.min(p.dy, innerHeight - 8 - (r.bottom - p.dy)) }))
+  }, [fly, q])
+  const close = () => { setFly(false); setQ(''); setFlyPos({ left: false, dy: 0 }) }
   return (
     <Menu at={at} onClose={onClose}>
-      <div className="lab">Move to</div>
-      <div className="list">
-        {rows.map((f) => {
-          const here = f.id === (note?.folder ?? null)
-          return (
-            <button key={f.id ?? 'none'} type="button" role="menuitemradio" aria-checked={here} style={{ paddingLeft: 8 + f.depth * 18 }} onClick={() => { if (!here) move(id, f.id); onClose() }}>
-              <Icon d={P.folder} size={15} style={{ color: folderColor(s.doc, f.id) }} /><span className="one">{f.name}</span>{here && <Icon d={Tick} size={14} style={{ marginLeft: 'auto' }} />}
-            </button>
-          )
-        })}
+      <button type="button" role="menuitem" onMouseEnter={close} onClick={() => { void navigator.clipboard?.writeText(`[[${titleOf(note!) || 'Untitled'}]]`); toast('Link copied'); onClose() }}><Icon d={Link2} size={15} />Copy link</button>
+      <button type="button" role="menuitem" onMouseEnter={close} onClick={() => { duplicate(id); onClose() }}><Icon d={Copy} size={15} />Duplicate</button>
+      <hr />
+      <div className="sub">
+        <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={fly} className={fly ? 'on' : ''} onMouseEnter={() => setFly(true)} onClick={() => setFly(true)}>
+          <Icon d={P.folder} size={15} style={{ color: folderColor(s.doc, here) }} />Move to
+          <span className="muted one" style={{ marginLeft: 'auto', fontSize: 13 }}>{here ? s.doc.folders.find((f) => f.id === here)?.name : ''}</span><Icon d={ChevronRight} size={13} />
+        </button>
+        {fly && (
+          <div ref={flyRef} className={'menu fly' + (flyPos.left ? ' left' : '')} role="menu" style={{ top: -4 + flyPos.dy }}>
+            <input className="find" autoFocus placeholder="Folder…" aria-label="Move to folder" value={q} onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Escape') close(); if (e.key === 'Enter' && q.trim() && shown[0]) pick(shown[0].id) }} />
+            <div className="opts">
+              {recent.length > 0 && <><div className="lab">Recent</div>{recent.map((f) => item({ id: f, name: folderPath(s.doc, f), depth: 0 }))}<hr /><div className="lab">All folders</div></>}
+              {shown.map(item)}
+              {!shown.length && <p className="muted" style={{ padding: '6px 8px', fontSize: 13, margin: 0 }}>No folder by that name</p>}
+            </div>
+          </div>
+        )}
       </div>
       <hr />
-      <button type="button" role="menuitem" className="del" onClick={() => { remove(id); onClose() }}><Icon d={P.trash} size={15} />Delete note</button>
+      <button type="button" role="menuitem" className="del" onMouseEnter={close} onClick={() => { remove(id); onClose() }}><Icon d={P.trash} size={15} />Delete note</button>
     </Menu>
   )
 }

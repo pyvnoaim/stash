@@ -466,5 +466,13 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 @keyframes card-in { from { opacity: 0; transform: translateY(10px) scale(0.98); } }
 .small .graph-hint { display: none; }
 /* a long folder list scrolls inside the menu instead of running off the screen */
-.menu .list { max-height: min(360px, 60vh); overflow-y: auto; }
+.menu .opts { max-height: min(320px, 55vh); overflow-y: auto; }
+.menu .sub { position: relative; }
+.menu .sub > button.on { background: var(--hover); }
+.menu .fly { position: absolute; left: calc(100% + 8px); width: 230px; }
+.menu .fly.left { left: auto; right: calc(100% + 8px); }
+/* no room beside it on a phone: the folders open under Move to, inside the menu */
+@media (max-width: 520px) { .menu .fly, .menu .fly.left { position: static; width: auto; padding: 4px 0 0; box-shadow: none; } }
+.menu .find { width: 100%; height: 30px; margin: 0 0 4px; padding: 0 8px; border: 0; border-radius: 8px; background: var(--hover); color: inherit; font: inherit; font-size: 14px; outline: none; }
+.menu .find:focus-visible { box-shadow: 0 0 0 1px var(--acc); }
 .menu button[aria-checked="true"] { font-weight: 500; }

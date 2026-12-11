@@ -288,6 +288,14 @@ export function move(id: string, folder: string | null) {
   withNote(id, (n) => ({ ...n, folder, edited: now() }))
   toast('Moved to ' + folderPath(state.doc, folder), () => { withNote(id, (n) => ({ ...n, folder: was })); closeToast() })
 }
+/** A copy beside it, titled "… copy", opened. */
+export function duplicate(id: string) {
+  const n = state.doc.notes.find((x) => x.id === id)
+  if (!n) return
+  const t = titleOf(n)
+  const c: Note = { ...n, id: uid(), body: `# ${t || 'Untitled'} copy` + (n.body.includes('\n') ? n.body.slice(n.body.indexOf('\n')) : '\n\n'), created: now(), edited: now() }
+  set({ doc: { ...state.doc, notes: [c, ...state.doc.notes] }, sel: c.id })
+}
 export function remove(id: string) {
   const n = state.doc.notes.find((x) => x.id === id)
   if (!n) return
