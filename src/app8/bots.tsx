@@ -12,7 +12,7 @@ type Bot = {
 }
 type Closed = { bot: number, market: string, side: number, open: number, close: number, entry: number, exit: number, pnl: number, reason: string }
 type Feed = { t: number, kind: 'open' | 'close' | 'birth' | 'death', bot: number, detail: string }
-type Data = { updated: number, bots: Bot[], trades: number, pnl: Record<string, [number, number][]>, feed: Feed[], closed?: Closed[] }
+type Data = { updated: number, prices?: number, bots: Bot[], trades: number, pnl: Record<string, [number, number][]>, feed: Feed[], closed?: Closed[] }
 
 /** Whether this account has bots: the sidebar shows the page only then (the server 404s for everyone else).
     Asked again whenever signing in or out changes `auth`; offline keeps the last answer. */
@@ -40,6 +40,7 @@ const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' 
 const signed = (v: number) => (v > 0.004 ? '+' : v < -0.004 ? '−' : '') + usd.format(Math.abs(v))
 const tone = (v: number) => (v > 0.004 ? 'up' : v < -0.004 ? 'down' : '')
 const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
+const secs = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
 const day = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 /** exact length: 35m, 1h 25m, 2d 4h */
 const span = (ms: number) => {
@@ -88,7 +89,8 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
       .then((r) => { if (r.status === 404 || r.status === 401) { onGone(); throw new Error('gone') } return r.ok ? r.json() : Promise.reject(new Error(String(r.status))) })
       .then((d: Data) => { if (live) { setData(d); setDown(false) } }, () => live && setDown(true))
     void load()
-    const t = setInterval(() => void load(), 60_000) // the bots write every 5 minutes
+    // open trades are repriced every 15 seconds; a hidden tab skips the turn
+    const t = setInterval(() => { if (document.visibilityState === 'visible') void load() }, 15_000)
     return () => { live = false; clearInterval(t) }
   }, [onGone])
   const byId = useMemo(() => new Map((data?.bots ?? []).map((b) => [b.id, b])), [data])
@@ -116,7 +118,7 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
           <h1>Bots</h1>
           <p className="subs-total"><b className={tone(total)}>{signed(total)}</b> since the start · {usd.format(alive.reduce((s, b) => s + money(b), 0))} paper money · {usd.format(inTrades)} in trades</p>
         </div>
-        <span className="muted bt-updated">Paper money on real Hyperliquid prices · {down ? 'not answering right now' : `updated ${clock(now)}`}</span>
+        <span className="muted bt-updated">Paper money on real Hyperliquid prices · {down ? 'not answering right now' : `prices ${data.prices && data.prices > now ? secs(data.prices) : clock(now)}`}</span>
       </div>
       <div className="group bt-teams">
         {([['slow', 'Slow team', '1h and 4h candles, up to 5% risk, 3x'], ['fast', 'Fast team', '5m and 15m candles, up to 10% risk, 40x']] as const).map(([t, n, what]) => (
