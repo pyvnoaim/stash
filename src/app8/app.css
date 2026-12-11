@@ -488,6 +488,8 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .bt-updated { font-size: 13px; }
 .bt-teams { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
 .bt-teams .srow + .srow { border-top: 0; box-shadow: inset 1px 0 0 var(--line); }
+/* side by side, a group's rounded first and last row would round the middle of the box too */
+.group.bt-teams > .srow { border-radius: 0; }
 @media (max-width: 640px) { .bt-teams .srow + .srow { box-shadow: inset 0 1px 0 var(--line); } }
 .bt-tpnl { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .bt-race { position: relative; }
