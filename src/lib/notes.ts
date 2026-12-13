@@ -3,7 +3,7 @@
  *
  * A note is markdown. Its first line is its title (`# Title`), `#tags` live in the text, and a
  * checkbox can carry a date (`- [ ] call the bank @2026-12-04`). The note itself can also have a
- * date, which puts it in Today and This week beside the dated checkboxes. Subscriptions ride along
+ * date and a star, which put it in Focus beside the dated checkboxes. Subscriptions ride along
  * unchanged.
  *
  * `migrate` turns a Stash 7 document into this one without dropping anything: every item becomes a
@@ -20,6 +20,8 @@ export interface Note {
   folder: string | null
   /** 'YYYY-MM-DD' or null. */
   due: string | null
+  /** In Focus: being worked on now, with or without a date. */
+  star?: true
   created: number
   edited: number
   /** Set while the note is in the trash; the sweep empties it after TRASH_DAYS. */
@@ -36,6 +38,8 @@ export interface Folder {
   name: string
   parent: string | null
   color: string | null
+  /** Its place among its siblings in the sidebar; without one, the order it was made in. */
+  order?: number
 }
 
 export interface Doc {
@@ -76,6 +80,15 @@ export function resolveDay(word: string, today = localToday()): string | null {
   if (i < 0) return null
   d.setDate(d.getDate() + (((i - d.getDay()) + 7) % 7 || 7))
   return d.toISOString().slice(0, 10)
+}
+
+/** Where a task stands in Focus: late, being worked on (starred, or due today), due within a week, or not in Focus. */
+export function focusOf(due: string | null, star: boolean, today: string): 'late' | 'now' | 'soon' | null {
+  if (due && due < today) return 'late'
+  if (star || due === today) return 'now'
+  if (!due) return null
+  const week = new Date(today + 'T12:00:00'); week.setDate(week.getDate() + 7)
+  return due <= week.toISOString().slice(0, 10) ? 'soon' : null
 }
 
 export const titleOf = (n: Pick<Note, 'body'>) => n.body.split('\n', 1)[0].replace(/^#\s+/, '').trim()

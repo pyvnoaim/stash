@@ -1,24 +1,24 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, SquareCheck, Sun, Trash2, Waypoints, X, type LucideIcon,
+  AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, Star, Trash2, Waypoints, X, type LucideIcon,
 } from 'lucide-react'
 import { Editor } from './editor.tsx'
 import { GraphSheet } from './graph.tsx'
 import * as core from '../lib/core.ts'
-import { mentionIn, resolveDay, withDue } from '../lib/notes.ts'
+import { mentionIn, resolveDay } from '../lib/notes.ts'
 import { signIn } from './sync.ts'
 import { BotsSheet, useHasBots } from './bots.tsx'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingAuto, type Clip } from './mac.ts'
 import { patterns, type Kept, drills, sameSentence } from '../lib/writing.ts'
 import {
-  addFolder, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, bucketCounts, duplicate, factsOf, folderCounts, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
+  addFolder, placeFolder, sortFolders, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, focusCounts, focusOf, setStar, duplicate, factsOf, folderCounts, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
   linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
-  replaceLine, toggleLine, useStore, visibleNotes, type Doc, type Note, type State, type TaskRow,
+  toggleLine, useStore, visibleNotes, type Doc, type Note, type State, type TaskRow,
 } from './store.ts'
 
 /* ---------- icons: Lucide, one outline set, the stroke matched to the text beside it ---------- */
 const P = {
-  notes: FileText, tasks: SquareCheck, today: Sun, week: CalendarDays, folder: Folder, tag: Hash,
+  notes: FileText, star: Star, week: CalendarDays, folder: Folder, tag: Hash,
   graph: Waypoints, subs: CreditCard, trash: Trash2, settings: Settings2, search: Search, side: PanelLeft, x: X, chev: ChevronRight,
 } satisfies Record<string, LucideIcon>
 const Icon = ({ d: I, size = 16, w = 1.5, style }: { d: LucideIcon, size?: number, w?: number, style?: React.CSSProperties }) => (
@@ -123,38 +123,27 @@ const toNotes = () => setView({ kind: 'notes', folder: null, tag: null })
 function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: string | null }) {
   const bots = useHasBots(s.auth)
   const [over, setOver] = useState<string | null>(null)
+  // a folder being dragged, and which half of the row under it the drop would land beside
+  const [fdrag, setFdrag] = useState<string | null>(null)
+  const [after, setAfter] = useState(false)
   // the folder being named right now, and the one a right-click is about
   const [editing, setEditing] = useState<string | null>(null)
   const [fmenu, setFmenu] = useState<{ id: string, x: number, y: number } | null>(null)
   const notes = live(s.doc)
-  const tasks = useMemo(() => openTasks(s.doc), [s.doc])
-  const byWhen = useMemo(() => bucketCounts(tasks), [tasks])
-  const count = (b: (keyof typeof byWhen)[]) => b.reduce((n, k) => n + byWhen[k], 0)
-  const late = count(['over']) > 0
+  const fc = useMemo(() => focusCounts(openTasks(s.doc)), [s.doc])
   const v = s.view
-  const tagCount = new Map<string, number>()
-  for (const n of notes) for (const t of factsOf(n).tags) tagCount.set(t, (tagCount.get(t) ?? 0) + 1)
   const counts = useMemo(() => folderCounts(s.doc), [s.doc])
-  const ranked = [...tagCount].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-  const CAP = 5
   const folderNode = (f: Doc['folders'][number]): Node => ({
     key: f.id, folder: f.id, color: folderColor(s.doc, f.id), label: f.name, icon: P.folder, n: counts.get(f.id) || '',
     on: v.kind === 'notes' && v.folder === f.id, go: () => setView({ kind: 'notes', folder: f.id, tag: null }), drop: f.id,
-    kids: s.doc.folders.filter((k) => k.parent === f.id).map(folderNode),
+    kids: sortFolders(s.doc.folders.filter((k) => k.parent === f.id)).map(folderNode),
     fold: s.doc.folders.some((k) => k.parent === f.id) ? 'f:' + f.id : undefined,
   })
   const tree: Node[] = [
+    { key: 'focus', label: 'Focus', icon: P.star, color: 'var(--star)', n: fc.all || '', late: fc.late > 0, on: v.kind === 'tasks', go: () => setView({ kind: 'tasks' }) },
     { key: 'notes', label: 'Notes', icon: P.notes, n: notes.length, on: v.kind === 'notes' && !v.folder && !v.tag, go: () => setView({ kind: 'notes', folder: null, tag: null }), drop: null },
     { key: 'graph', label: 'Graph', icon: P.graph, on: v.kind === 'graph', go: () => setView({ kind: 'graph' }) },
-    { key: 'tasks', label: 'Tasks', icon: P.tasks, n: count(['over', 'today', 'week', 'later', 'none']), fold: 'tasks', on: v.kind === 'tasks' && !v.scope, go: () => setView({ kind: 'tasks', scope: null }), kids: [
-      { key: 'today', label: 'Today', icon: P.today, n: count(['over', 'today']) || '', late, on: v.kind === 'tasks' && v.scope === 'today', go: () => setView({ kind: 'tasks', scope: 'today' }) },
-      { key: 'week', label: 'This week', icon: P.week, n: count(['over', 'today', 'week']) || '', on: v.kind === 'tasks' && v.scope === 'week', go: () => setView({ kind: 'tasks', scope: 'week' }) },
-    ] },
-    { key: 'folders', label: 'Folders', icon: P.folder, fold: 'folders', mt: true, add: () => { setUi({ fold: { ...s.ui.fold, folders: false } }); setEditing(addFolder(null)) }, kids: s.doc.folders.filter((f) => !f.parent).map(folderNode) },
-    { key: 'tags', label: 'Tags', icon: P.tag, fold: 'tags', mt: true, kids: [
-      ...(s.ui.allTags ? ranked : ranked.slice(0, CAP)).map(([t, n]) => ({ key: '#' + t, label: t, icon: P.tag, n, on: v.kind === 'notes' && v.tag === t, go: () => setView({ kind: 'notes', folder: null, tag: t }) })),
-      ...(ranked.length > CAP ? [{ key: 'more', label: s.ui.allTags ? 'Show fewer' : `Show ${ranked.length - CAP} more`, icon: null, more: true, go: () => setUi({ allTags: !s.ui.allTags }) }] : []),
-    ] },
+    { key: 'folders', label: 'Folders', icon: P.folder, fold: 'folders', mt: true, add: () => { setUi({ fold: { ...s.ui.fold, folders: false } }); setEditing(addFolder(null)) }, kids: sortFolders(s.doc.folders.filter((f) => !f.parent)).map(folderNode) },
   ]
   const toggle = (k: string) => setUi({ fold: { ...s.ui.fold, [k]: !s.ui.fold[k] } })
   const bottom: Node[] = [
@@ -170,6 +159,7 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
   ]
   const row = (r: Row | (Node & { depth: 0, d: '', open: true })) => {
     const droppable = dragging && r.drop !== undefined
+    const slot = fdrag && r.folder && r.folder !== fdrag
     return (
       <div key={r.key} className={'row' + (r.mt ? ' gap' : '')}>
         {r.fold && (
@@ -191,13 +181,20 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
           type="button"
           onContextMenu={r.folder ? (e) => { e.preventDefault(); setFmenu({ id: r.folder!, x: e.clientX, y: e.clientY }) } : undefined}
           onDoubleClick={r.folder ? () => setEditing(r.folder!) : undefined}
-          className={'nav' + (r.on ? ' on' : '') + (r.more ? ' more' : '') + (r.fold && r.depth ? ' kids' + (r.open ? '' : ' shut') : '') + (droppable && over === r.key ? ' drop' : '')}
+          className={'nav' + (r.on ? ' on' : '') + (r.more ? ' more' : '') + (r.fold && r.depth ? ' kids' + (r.open ? '' : ' shut') : '') + (droppable && over === r.key ? ' drop' : '') + (slot && over === r.key ? (after ? ' put-after' : ' put-before') : '')}
+          draggable={!!r.folder && !dragging}
+          onDragStart={r.folder ? (e) => { e.dataTransfer.setData('text/stash-folder', r.folder!); e.dataTransfer.effectAllowed = 'move'; setFdrag(r.folder!) } : undefined}
+          onDragEnd={r.folder ? () => { setFdrag(null); setOver(null) } : undefined}
           /* a child's highlight starts where its branch ends, so it never covers the tree lines */
           style={r.depth ? { marginLeft: BX[r.depth - 1] + 10, width: `calc(100% - ${BX[r.depth - 1] + 10}px)`, paddingLeft: 6 } : { paddingLeft: PAD[0] }}
           onClick={r.go ?? (r.fold ? () => toggle(r.fold!) : undefined)}
-          onDragOver={droppable ? (e) => { e.preventDefault(); setOver(r.key) } : undefined}
-          onDragLeave={droppable ? () => setOver(null) : undefined}
-          onDrop={droppable ? (e) => { e.preventDefault(); setOver(null); move(e.dataTransfer.getData('text/stash-note'), r.drop ?? null) } : undefined}
+          onDragOver={droppable || slot ? (e) => {
+            e.preventDefault(); setOver(r.key)
+            if (slot) { const b = e.currentTarget.getBoundingClientRect(); setAfter(e.clientY > b.top + b.height / 2) }
+          } : undefined}
+          onDragLeave={droppable || slot ? () => setOver(null) : undefined}
+          onDrop={droppable ? (e) => { e.preventDefault(); setOver(null); move(e.dataTransfer.getData('text/stash-note'), r.drop ?? null) }
+            : slot ? (e) => { e.preventDefault(); setOver(null); setFdrag(null); placeFolder(fdrag!, r.folder!, after) } : undefined}
         >
           {r.icon ? <Icon d={r.icon} style={r.color ? { color: r.color } : undefined} /> : <span style={{ width: 16 }} />}
           <span className="one">{r.label}</span>
@@ -250,10 +247,8 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
 function Rail({ s, off }: { s: State, off: boolean }) {
   const bots = useHasBots(s.auth)
   const [pop, setPop] = useState<'folders' | 'tags' | null>(null)
-  const tasks = useMemo(() => openTasks(s.doc), [s.doc])
-  const byWhen = useMemo(() => bucketCounts(tasks), [tasks])
-  const today = byWhen.over + byWhen.today
-  const late = byWhen.over > 0
+  const fc = useMemo(() => focusCounts(openTasks(s.doc)), [s.doc])
+  const late = fc.late > 0
   const v = s.view
   const btn = (label: string, d: LucideIcon, on: boolean, go: () => void, badge?: number) => (
     <button key={label} type="button" className={'icon' + (on ? ' on' : '')} aria-label={label} title={label} style={{ position: 'relative', width: 36, height: 36 }} onClick={() => { setPop(null); go() }}>
@@ -264,11 +259,9 @@ function Rail({ s, off }: { s: State, off: boolean }) {
   const tags = [...new Set(live(s.doc).flatMap((n) => factsOf(n).tags))].sort()
   return (
     <nav aria-label="Sidebar" aria-hidden={off} className={'rail' + (off ? ' off' : '')}>
+      {btn('Focus', P.star, v.kind === 'tasks', () => setView({ kind: 'tasks' }), fc.all)}
       {btn('Notes', P.notes, v.kind === 'notes' && !v.folder && !v.tag, () => setView({ kind: 'notes', folder: null, tag: null }))}
       {btn('Graph', P.graph, v.kind === 'graph', () => setView({ kind: 'graph' }))}
-      {btn('Today', P.today, v.kind === 'tasks' && v.scope === 'today', () => setView({ kind: 'tasks', scope: 'today' }), today)}
-      {btn('This week', P.week, v.kind === 'tasks' && v.scope === 'week', () => setView({ kind: 'tasks', scope: 'week' }))}
-      {btn('All tasks', P.tasks, v.kind === 'tasks' && !v.scope, () => setView({ kind: 'tasks', scope: null }))}
       <div style={{ width: 20, height: 1, margin: '6px 0', background: 'var(--line)' }} />
       <button type="button" className={'icon' + (pop === 'folders' || (v.kind === 'notes' && v.folder) ? ' on' : '')} aria-label="Folders" title="Folders" style={{ width: 36, height: 36 }} onClick={() => setPop(pop === 'folders' ? null : 'folders')}><Icon d={P.folder} size={18} /></button>
       <button type="button" className={'icon' + (pop === 'tags' || (v.kind === 'notes' && v.tag) ? ' on' : '')} aria-label="Tags" title="Tags" style={{ width: 36, height: 36 }} onClick={() => setPop(pop === 'tags' ? null : 'tags')}><Icon d={P.tag} size={18} /></button>
@@ -306,26 +299,89 @@ function Menu({ at, onClose, children }: { at: { x: number, y: number }, onClose
   return <div ref={ref} className="menu" role="menu" style={{ left: pos.x, top: pos.y }} onMouseDown={(e) => e.stopPropagation()}>{children}</div>
 }
 
-/* ---------- a right-click on a note: link, duplicate, move, delete ---------- */
-function NoteMenu({ s, at, id, onClose }: { s: State, at: { x: number, y: number }, id: string, onClose: () => void }) {
-  const note = s.doc.notes.find((n) => n.id === id)
-  const here = note?.folder ?? null
-  const [fly, setFly] = useState(false)
+/** Every folder in the sidebar's order, each sub-folder under its parent, with a field to find one. */
+function FolderList({ s, id, onDone, onEscape }: { s: State, id: string, onDone: () => void, onEscape?: () => void }) {
+  const here = s.doc.notes.find((n) => n.id === id)?.folder ?? null
   const [q, setQ] = useState('')
-  // folders in the sidebar's order, each sub-folder under its parent; filtered, a flat list of paths
   const rows: { id: string | null, name: string, depth: number }[] = [{ id: null, name: 'No folder', depth: 0 }]
-  const walk = (parent: string | null, depth: number) => s.doc.folders.filter((f) => (f.parent ?? null) === parent).forEach((f) => { rows.push({ id: f.id, name: f.name, depth }); walk(f.id, depth + 1) })
+  const walk = (parent: string | null, depth: number) => sortFolders(s.doc.folders.filter((f) => (f.parent ?? null) === parent)).forEach((f) => { rows.push({ id: f.id, name: f.name, depth }); walk(f.id, depth + 1) })
   walk(null, 0)
   const shown = q.trim() ? rows.filter((f) => f.name.toLowerCase().includes(q.trim().toLowerCase())).map((f) => ({ ...f, name: folderPath(s.doc, f.id), depth: 0 })) : rows
   // the three folders used last: those of the notes edited last
   // ponytail: sorts every note per open; keep a recent list in the doc if it ever shows
   const recent = q.trim() ? [] : [...new Set(live(s.doc).toSorted((a, b) => b.edited - a.edited).map((n) => n.folder).filter((f): f is string => !!f))].slice(0, 3)
-  const pick = (folder: string | null) => { move(id, folder); onClose() }
+  const pick = (folder: string | null) => { move(id, folder); onDone() }
   const item = (f: { id: string | null, name: string, depth: number }) => (
     <button key={f.id ?? 'none'} type="button" role="menuitemradio" aria-checked={f.id === here} style={{ paddingLeft: 8 + f.depth * 14 }} onClick={() => pick(f.id)}>
       <Icon d={P.folder} size={15} style={{ color: folderColor(s.doc, f.id) }} /><span className="one">{f.name}</span>{f.id === here && <Icon d={Tick} size={14} style={{ marginLeft: 'auto' }} />}
     </button>
   )
+  return (
+    <>
+      <input className="find" autoFocus placeholder="Folder…" aria-label="Move to folder" value={q} onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Escape') { setQ(''); (onEscape ?? onDone)() } if (e.key === 'Enter' && q.trim() && shown[0]) pick(shown[0].id) }} />
+      <div className="opts">
+        {recent.length > 0 && <><div className="lab">Recent</div>{recent.map((f) => item({ id: f, name: folderPath(s.doc, f), depth: 0 }))}<hr /><div className="lab">All folders</div></>}
+        {shown.map(item)}
+        {!shown.length && <p className="muted" style={{ padding: '6px 8px', fontSize: 13, margin: 0 }}>No folder by that name</p>}
+      </div>
+    </>
+  )
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+/** A typed day: what `@` takes in a note (fri, tomorrow, 2w, 3.1) and "3 jan". */
+function parseDay(q: string) {
+  const w = q.trim().toLowerCase().replace(/^next week$/, 'nextweek')
+  const m = w.match(/^(\d{1,2})\.?\s*([a-z]{3})[a-z]*$/)
+  return resolveDay(m && MONTHS.includes(m[2]) ? `${m[1]}.${MONTHS.indexOf(m[2]) + 1}` : w, TODAY())
+}
+const short = (iso: string, o: Intl.DateTimeFormatOptions) => new Date(iso + 'T12:00:00').toLocaleDateString(undefined, o)
+/** Picks a day: type one, take a common one, or click it on the month. */
+function DatePop({ at, value, onPick, onClose }: { at: { x: number, y: number }, value: string | null, onPick: (d: string | null) => void, onClose: () => void }) {
+  const today = TODAY()
+  const [q, setQ] = useState('')
+  const [month, setMonth] = useState((value ?? today).slice(0, 7))
+  const typed = q.trim() ? parseDay(q) : null
+  const pick = (d: string | null) => { onPick(d); onClose() }
+  const first = new Date(month + '-01T12:00:00')
+  const lead = (first.getDay() + 6) % 7
+  const len = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate()
+  const days = Array.from({ length: Math.ceil((lead + len) / 7) * 7 }, (_, i) => { const d = new Date(first); d.setDate(1 - lead + i); return d.toISOString().slice(0, 10) })
+  const step = (n: number) => { const d = new Date(first); d.setMonth(d.getMonth() + n); setMonth(d.toISOString().slice(0, 7)) }
+  const quick: [string, string][] = [['Today', today], ['Tomorrow', resolveDay('tomorrow', today)!], ['Next week', resolveDay('nextweek', today)!]]
+  return (
+    <Menu at={at} onClose={onClose}>
+      <div className="dpop">
+        <input className="find" autoFocus placeholder="fri, 3 jan, 2w…" aria-label="Type a day" value={q} onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Escape') onClose(); if (e.key === 'Enter' && typed) pick(typed) }} />
+        {q.trim()
+          ? <button type="button" disabled={!typed} onClick={() => typed && pick(typed)}><Icon d={P.week} size={15} />{typed ? short(typed, { weekday: 'short', day: 'numeric', month: 'short', year: typed.slice(0, 4) === today.slice(0, 4) ? undefined : 'numeric' }) : 'No such day'}</button>
+          : quick.map(([label, d]) => <button key={label} type="button" onClick={() => pick(d)}>{label}<span className="muted" style={{ marginLeft: 'auto', fontSize: 13 }}>{short(d, { weekday: 'short' })}</span></button>)}
+        <hr />
+        <div className="dhead">
+          <b>{short(month + '-01', { month: 'long', year: 'numeric' })}</b>
+          <button type="button" className="icon" aria-label="Previous month" onClick={() => step(-1)}><Icon d={ChevronLeft} size={15} /></button>
+          <button type="button" className="icon" aria-label="Next month" onClick={() => step(1)}><Icon d={ChevronRight} size={15} /></button>
+        </div>
+        <div className="dgrid">
+          {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => <span key={d}>{d}</span>)}
+          {days.map((d) => (
+            <button key={d} type="button" onClick={() => pick(d)}
+              className={(d.slice(0, 7) !== month ? 'out' : '') + (d === today ? ' now' : '') + (d === value ? ' on' : '')}>{+d.slice(8)}</button>
+          ))}
+        </div>
+        {value && <><hr /><button type="button" className="del" onClick={() => pick(null)}><Icon d={P.x} size={15} />No date</button></>}
+      </div>
+    </Menu>
+  )
+}
+
+/* ---------- a right-click on a note: link, duplicate, move, delete ---------- */
+function NoteMenu({ s, at, id, onClose }: { s: State, at: { x: number, y: number }, id: string, onClose: () => void }) {
+  const note = s.doc.notes.find((n) => n.id === id)
+  const here = note?.folder ?? null
+  const [fly, setFly] = useState(false)
   // beside the menu, on the left when there is no room on the right; kept inside the window
   const flyRef = useRef<HTMLDivElement>(null)
   const [flyPos, setFlyPos] = useState<{ left: boolean, dy: number }>({ left: false, dy: 0 })
@@ -333,8 +389,8 @@ function NoteMenu({ s, at, id, onClose }: { s: State, at: { x: number, y: number
     if (!fly || !flyRef.current) return
     const r = flyRef.current.getBoundingClientRect()
     setFlyPos((p) => ({ left: p.left || r.right > innerWidth - 8, dy: Math.min(p.dy, innerHeight - 8 - (r.bottom - p.dy)) }))
-  }, [fly, q])
-  const close = () => { setFly(false); setQ(''); setFlyPos({ left: false, dy: 0 }) }
+  }, [fly])
+  const close = () => { setFly(false); setFlyPos({ left: false, dy: 0 }) }
   return (
     <Menu at={at} onClose={onClose}>
       <button type="button" role="menuitem" onMouseEnter={close} onClick={() => { void navigator.clipboard?.writeText(`[[${titleOf(note!) || 'Untitled'}]]`); toast('Link copied'); onClose() }}><Icon d={Link2} size={15} />Copy link</button>
@@ -347,13 +403,7 @@ function NoteMenu({ s, at, id, onClose }: { s: State, at: { x: number, y: number
         </button>
         {fly && (
           <div ref={flyRef} className={'menu fly' + (flyPos.left ? ' left' : '')} role="menu" style={{ top: -4 + flyPos.dy }}>
-            <input className="find" autoFocus placeholder="Folder…" aria-label="Move to folder" value={q} onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Escape') close(); if (e.key === 'Enter' && q.trim() && shown[0]) pick(shown[0].id) }} />
-            <div className="opts">
-              {recent.length > 0 && <><div className="lab">Recent</div>{recent.map((f) => item({ id: f, name: folderPath(s.doc, f), depth: 0 }))}<hr /><div className="lab">All folders</div></>}
-              {shown.map(item)}
-              {!shown.length && <p className="muted" style={{ padding: '6px 8px', fontSize: 13, margin: 0 }}>No folder by that name</p>}
-            </div>
+            <FolderList s={s} id={id} onDone={onClose} onEscape={close} />
           </div>
         )}
       </div>
@@ -366,6 +416,8 @@ function NoteMenu({ s, at, id, onClose }: { s: State, at: { x: number, y: number
 /* ---------- the open note ---------- */
 function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusRef: React.MutableRefObject<((end?: boolean) => void) | null>, onBack?: () => void }) {
   const [draft, setDraft] = useState('')
+  const [pop, setPop] = useState<{ kind: 'date' | 'folder', x: number, y: number } | null>(null)
+  const openPop = (kind: 'date' | 'folder', e: React.MouseEvent) => { const r = e.currentTarget.getBoundingClientRect(); setPop(pop?.kind === kind ? null : { kind, x: r.left, y: r.bottom + 6 }) }
   const due = note.due
   const tags = tagsOf(note.body)
   const title = titleOf(note)
@@ -406,20 +458,20 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
             }}
           />
           <div className="props">
-            <label className={'pc' + (due ? (bucket(due) === 'over' ? ' set late' : ' set') : '')}>
+            <button type="button" className={'pc' + (note.star ? ' star' : '')} aria-pressed={!!note.star} onClick={() => setStar(note.id, !note.star)}>
+              <Icon d={P.star} size={14} />
+              <span>Focus</span>
+            </button>
+            <button type="button" className={'pc' + (due ? (bucket(due) === 'over' ? ' has late' : ' has') : '')} aria-haspopup="menu" onClick={(e) => openPop('date', e)}>
               <Icon d={P.week} size={14} />
               <span>{due ? dayLabel(due) : 'Date'}</span>
-              <input type="date" aria-label="Date" value={due ?? ''} onChange={(e) => setDue(note.id, e.target.value || null)} />
-            </label>
-            {due && <button type="button" className="pcx" aria-label="Clear date" onClick={() => setDue(note.id, null)}><Icon d={P.x} size={10} w={2.25} /></button>}
-            <label className="pc">
+            </button>
+            <button type="button" className={'pc' + (note.folder ? ' has' : '')} aria-haspopup="menu" onClick={(e) => openPop('folder', e)}>
               <Icon d={P.folder} size={14} style={{ color: folderColor(s.doc, note.folder) }} />
               <span>{folderPath(s.doc, note.folder)}</span>
-              <select aria-label="Move to folder" value={note.folder ?? ''} onChange={(e) => move(note.id, e.target.value || null)}>
-                <option value="">No folder</option>
-                {s.doc.folders.map((f) => <option key={f.id} value={f.id}>{folderPath(s.doc, f.id)}</option>)}
-              </select>
-            </label>
+            </button>
+            {pop?.kind === 'date' && <DatePop at={pop} value={due} onPick={(d) => setDue(note.id, d)} onClose={() => setPop(null)} />}
+            {pop?.kind === 'folder' && <Menu at={pop} onClose={() => setPop(null)}><div style={{ width: 240 }}><FolderList s={s} id={note.id} onDone={() => setPop(null)} /></div></Menu>}
             {tags.map((t) => (
               <span key={t} className="tagx">
                 <button type="button" className="name" onClick={() => setView({ kind: 'notes', folder: null, tag: t })}>#{t}</button>
@@ -474,99 +526,82 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
   )
 }
 
-function TasksSheet({ s }: { s: State }) {
-  const v = s.view as Extract<State['view'], { kind: 'tasks' }>
+/** Focus: what is late, what is being worked on (starred or due today), what is due within a week.
+ *  One line a task, the note it lives in open beside the list. */
+function FocusView({ s, focusRef, onOpen, onBack, reading }: { s: State, focusRef: React.RefObject<(() => void) | null>, onOpen: () => void, onBack?: () => void, reading: boolean }) {
   const rows = useMemo(() => openTasks(s.doc), [s.doc])
   // ticked here, kept on screen until you leave, so a slip of the finger can be taken back
-  const [ticked, setTicked] = useState<TaskRow[]>([])
-  const now = TODAY()
-  const scope = v.scope === 'today' ? ['over', 'today'] : v.scope === 'week' ? ['over', 'today', 'week'] : null
-  const groups = ([['over', 'Overdue'], ['today', 'Today'], ['week', 'This week'], ['later', 'Later'], ['none', 'No date']] as const)
-    .filter(([g]) => !scope || scope.includes(g))
-    .map(([g, label]) => ({ g, label, rows: [...rows, ...ticked].filter((r) => bucket(r.due, now) === g).sort((a, b) => (a.due ?? '').localeCompare(b.due ?? '')) }))
-    .filter((x) => x.rows.length)
-  const isTicked = (r: TaskRow) => ticked.includes(r)
-  const tick = (r: TaskRow) => {
-    if (r.isNote) { redate(r, null); return }
-    toggleLine(r.note.id, r.line)
-    setTicked(isTicked(r) ? ticked.filter((x) => x !== r) : [...ticked, r])
-  }
+  const [ticked, setTicked] = useState<{ r: TaskRow, g: 'late' | 'now' | 'soon' }[]>([])
   // a row is known by its note and line, which a new date leaves alone, so the selection follows it
   const keyOf = (r: TaskRow) => r.note.id + ':' + r.line
+  const now = TODAY()
+  const groups = ([['late', 'Late'], ['now', 'Now'], ['soon', 'Upcoming · 7 days']] as const)
+    .map(([g, label]) => ({ g, label, rows: [...rows.filter((r) => focusOf(r, now) === g), ...ticked.filter((x) => x.g === g && !rows.some((r) => keyOf(r) === keyOf(x.r))).map((x) => x.r)].sort((a, b) => (a.due ?? '').localeCompare(b.due ?? '')) }))
+    .filter((x) => x.rows.length)
+  const isTicked = (r: TaskRow) => ticked.some((x) => x.r === r)
+  const tick = (r: TaskRow) => {
+    if (isTicked(r)) {
+      setTicked(ticked.filter((x) => x.r !== r))
+      if (r.isNote) { if (r.note.star) setStar(r.note.id, true); if (r.due) setDue(r.note.id, r.due) } else toggleLine(r.note.id, r.line)
+      return
+    }
+    const g = focusOf(r, now)
+    if (!g) return
+    // a note is done when it leaves Focus: no star, no date
+    if (r.isNote) { setStar(r.note.id, false); setDue(r.note.id, null) } else toggleLine(r.note.id, r.line)
+    setTicked([...ticked, { r, g }])
+  }
   const order = groups.flatMap((g) => g.rows)
   const [sel, setSel] = useState<string | null>(null)
-  // a row that leaves the list (moved out of Today, say) hands the highlight to the one after it
+  // a row that leaves the list hands the highlight to the one after it
   const at = useRef(0)
   const cur = order.find((r) => keyOf(r) === sel) ?? order[Math.min(at.current, order.length - 1)]
   if (cur) at.current = order.indexOf(cur)
   const curKey = cur && keyOf(cur)
-  function redate(r: TaskRow, due: string | null) {
-    if (r.isNote) {
-      const was = r.due
-      setDue(r.note.id, due)
-      toast(due ? `Moved to ${dayLabel(due)}` : 'Date removed', () => setDue(r.note.id, was))
-      return
-    }
-    // Undo puts back the very line it changed, the date where it stood
-    const before = r.note.body.split('\n')[r.line], after = withDue(before, due)
-    replaceLine(r.note.id, r.line, before, after)
-    toast(due ? `Moved to ${dayLabel(due)}` : 'Date removed', () => replaceLine(r.note.id, r.line, after, before))
-  }
-  // the keyboard, while nothing is being typed: ↑↓ move, Space ticks, Enter opens, T / W / ⌫ redate
+  const note = cur && s.doc.notes.find((n) => n.id === cur.note.id && !n.deletedAt)
+  // the keyboard, while nothing is being typed: ↑↓ move, Space ticks, S stars, Enter writes
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement
-      if ((el.closest('input, textarea, select, .cm-editor, a, [role="button"]') || (el.closest('button') && !el.closest('.trow'))) || e.metaKey || e.ctrlKey || e.altKey || !cur) return
-      const i = order.indexOf(cur), k = e.key.toLowerCase(), done = isTicked(cur)
+      if (el.closest('input, textarea, select, .cm-editor, a, [role="button"], .sheet') || (el.closest('button') && !el.closest('.frow')) || e.metaKey || e.ctrlKey || e.altKey || !cur) return
+      const i = order.indexOf(cur), k = e.key.toLowerCase()
       const go = (r: TaskRow) => { e.preventDefault(); (document.activeElement as HTMLElement | null)?.blur(); setSel(keyOf(r)) }
       if (k === 'arrowdown' && order[i + 1]) go(order[i + 1])
       else if (k === 'arrowup' && i > 0) go(order[i - 1])
       else if (e.repeat) return
-      // a focused button in a row answers Space and Enter itself
       else if ((k === ' ' || k === 'enter') && el.closest('button')) return
       else if (k === ' ') { e.preventDefault(); tick(cur) }
-      else if (k === 'enter') { e.preventDefault(); select(cur.note.id) }
-      else if (done) return
-      else if (k === 't') { e.preventDefault(); redate(cur, resolveDay('tomorrow', now)) }
-      else if (k === 'w') { e.preventDefault(); redate(cur, resolveDay('nextweek', now)) }
-      else if ((k === 'backspace' || k === 'delete') && cur.due) { e.preventDefault(); redate(cur, null) }
+      else if (k === 'enter') { e.preventDefault(); onOpen(); setTimeout(() => focusRef.current?.()) }
+      else if (k === 's' && !isTicked(cur)) { e.preventDefault(); setStar(cur.note.id, !cur.note.star) }
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
   })
-  useEffect(() => { document.querySelector('.trow.on')?.scrollIntoView({ block: 'nearest' }) }, [curKey])
+  useEffect(() => { document.querySelector('.frow.on')?.scrollIntoView({ block: 'nearest' }) }, [curKey])
   return (
-    <section className="sheet" aria-label="Tasks">
-      <div className="sheet-scroll scroll">
-        <div className="tasks">
-          <div>
-            <h1>{v.scope === 'today' ? 'Today' : v.scope === 'week' ? 'This week' : 'Tasks'}</h1>
-            <p className="muted" style={{ margin: '6px 0 0' }}>Every open checkbox, from every note. Write a date after one, like @friday, and it lands on that day.</p>
-            {order.length > 0 && <div className="keys on" style={{ padding: '10px 0 0' }}><span><b>↑↓</b> move</span><span><b>Space</b> done</span><span><b>⏎</b> open</span><span><b>T</b> tomorrow</span><span><b>W</b> next week</span><span><b>⌫</b> no date</span></div>}
-          </div>
-          {!groups.length && <p className="muted">Nothing open here.</p>}
+    <>
+      <section className="list" aria-label="Focus">
+        <div className="list-head"><b>Focus</b></div>
+        <div className="list-body scroll">
+          {!groups.length && <p className="muted" style={{ padding: '8px 12px', fontSize: 14 }}>Nothing in Focus. Star a note to work on it now, or give it a date.</p>}
           {groups.map((gr) => (
-            <div key={gr.g}>
-              <div className={'group-head' + (gr.g === 'over' ? ' late' : '')}>{gr.label}<span style={{ letterSpacing: 0 }}>{gr.rows.filter((r) => !isTicked(r)).length}</span></div>
+            <div key={gr.g} className="fgroup">
+              <div className={'fhead' + (gr.g === 'late' ? ' late' : '')}><span>{gr.label}</span><span>{gr.rows.filter((r) => !isTicked(r)).length}</span></div>
               {gr.rows.map((r) => (
-                <div key={keyOf(r)} className={'trow' + (r === cur ? ' on' : '')} onClick={() => { setSel(keyOf(r)); (document.activeElement as HTMLElement | null)?.blur() }}>
-                  <Check on={isTicked(r)} onClick={() => tick(r)} />
-                  <span style={{ flex: 1, minWidth: 0, ...(isTicked(r) ? { color: 'var(--muted)', textDecoration: 'line-through' } : {}), ...(r.isNote ? { fontWeight: 500 } : {}) }}>{r.text}</span>
-                  <button type="button" className="src" onClick={() => select(r.note.id)}>{r.isNote ? 'Note' : titleOf(r.note)}</button>
-                  {r.due && (
-                    <span className={'chip' + (bucket(r.due) === 'over' ? ' late' : '')}>
-                      {dayLabel(r.due)}
-                      {/* a year typed digit by digit passes 0002, 0020 and 0202: only a whole date counts */}
-                      <input key={r.due} type="date" aria-label="Date" defaultValue={r.due} disabled={isTicked(r)} onChange={(e) => { const d = e.target.value; if (d >= '2000-01-01' && d !== r.due) redate(r, d) }} />
-                    </span>
-                  )}
+                <div key={keyOf(r)} className={'frow' + (r === cur ? ' on' : '') + (isTicked(r) ? ' done' : '')} onClick={() => { setSel(keyOf(r)); onOpen(); (document.activeElement as HTMLElement | null)?.blur() }}>
+                  <span onClick={(e) => e.stopPropagation()}><Check on={isTicked(r)} onClick={() => tick(r)} /></span>
+                  <Icon d={P.folder} size={14} style={{ color: folderColor(s.doc, r.note.folder), marginTop: 3 }} />
+                  <span className="ft">{r.text || 'Untitled'}{!r.isNote && <span className="fsrc">{titleOf(r.note)}</span>}</span>
+                  {r.due && <span className={'fd' + (r.due < now ? ' late' : '')}>{r.due === now ? 'Today' : new Date(r.due + 'T12:00:00').toLocaleDateString(undefined, r.due < now ? { day: 'numeric', month: 'short' } : { weekday: 'short' })}</span>}
                 </div>
               ))}
             </div>
           ))}
         </div>
-      </div>
-    </section>
+      </section>
+      {note ? <NoteSheet key={note.id} s={s} note={note} focusRef={focusRef} onBack={onBack} />
+        : <section className="sheet"><div className="plain"><div><h1>{reading ? '' : 'All clear'}</h1><p>Star a note to bring it here.</p></div></div></section>}
+    </>
   )
 }
 
@@ -1249,7 +1284,7 @@ export default function App() {
                 : <section className="sheet"><div className="plain"><div><h1>No note open</h1><p>Search for one, or type a title and press Enter.</p></div></div></section>}
             </>
           )}
-          {v.kind === 'tasks' && <TasksSheet s={s} />}
+          {v.kind === 'tasks' && <FocusView s={s} focusRef={editorFocus} reading={reading} onOpen={() => setReading(true)} onBack={narrow ? () => setReading(false) : undefined} />}
           {v.kind === 'graph' && <GraphSheet s={s} onOpen={(id) => { keepReading.current = true; openNote(id) }} />}
           {(v.kind === 'trash' || v.kind === 'subs' || v.kind === 'settings') && <OtherSheet s={s} />}
           {v.kind === 'clips' && <ClipsView q={s.q} />}

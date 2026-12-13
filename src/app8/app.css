@@ -15,6 +15,7 @@
   --line: oklch(92.5% 0.036 268.3 / 0.08);
   --edge: inset 0 0 0 1px var(--line);
   --red: oklch(66.3% 0.224 28.3);
+  --star: oklch(82% 0.15 85);
   --pop: oklch(21.5% 0.01 264.3);
   --pop-edge: inset 0 0 0 1px oklch(100% 0 0 / 0.08), 0 24px 60px oklch(0% 0 0 / 0.55), 0 4px 12px oklch(0% 0 0 / 0.3);
   --f-l: 75%;
@@ -28,6 +29,7 @@
   --line: oklch(19.4% 0.043 262.9 / 0.09);
   --edge: inset 0 0 0 1px var(--line), 0 1px 2px oklch(0% 0 0 / 0.04);
   --red: oklch(55% 0.2 28.3);
+  --star: oklch(68% 0.15 85);
   --pop: oklch(99.5% 0 0);
   --pop-edge: inset 0 0 0 1px oklch(0% 0 0 / 0.08), 0 24px 60px oklch(0% 0 0 / 0.16), 0 4px 12px oklch(0% 0 0 / 0.06);
   --f-l: 62%;
@@ -100,6 +102,9 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 @media (hover: hover) { .nav:hover { background: var(--hover); color: var(--fg); } }
 .nav.on { background: var(--hover); color: var(--fg); }
 .nav.drop { box-shadow: inset 0 0 0 1px var(--acc); }
+/* where a dragged folder will land: a line on the row's top or bottom edge */
+.nav.put-before { box-shadow: inset 0 2px 0 var(--acc); }
+.nav.put-after { box-shadow: inset 0 -2px 0 var(--acc); }
 .add { position: absolute; z-index: 1; right: 6px; top: 17px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity 240ms var(--ease), background-color 240ms var(--ease); }
 .row:hover .add, .add:focus-visible { opacity: 1; }
 @media (hover: hover) { .add:hover { background: var(--hover); color: var(--fg); } }
@@ -171,7 +176,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .pc svg { flex: none; }
 .pc select, .pc input[type='date'] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .pc input[type='date']::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; opacity: 0; cursor: pointer; }
-.pc.set { color: var(--fg); }
+.pc.has { color: var(--fg); }
 .pc.late { color: var(--red); }
 @media (hover: hover) { .pc:hover { background: var(--hover); color: var(--fg); } }
 .pc:focus-within { box-shadow: inset 0 0 0 1px var(--acc); }
@@ -229,6 +234,23 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .chip.late { color: var(--red); background: color-mix(in oklab, var(--red) 14%, transparent); }
 
 /* tasks */
+.fgroup { display: flex; flex-direction: column; gap: 2px; margin-bottom: 14px; }
+.fhead { display: flex; justify-content: space-between; padding: 4px 12px 6px; color: var(--muted); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.fhead.late { color: var(--red); }
+.frow { display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px; border-radius: 9px; line-height: 20px; cursor: pointer; transition: background-color 240ms var(--ease); }
+.frow .chk { margin: 2px 0 0; }
+.frow > span:first-child { display: flex; }
+.frow .ft { flex: 1; min-width: 0; font-weight: 500; }
+.frow .fsrc { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
+.frow .fd { flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.frow .fd.late { color: var(--red); }
+.frow.on { background: var(--sel); }
+.frow.done .ft { color: var(--muted); text-decoration: line-through; }
+@media (hover: hover) { .frow:not(.on):hover { background: var(--hover); } }
+button.pc { border: 0; background: transparent; font: inherit; }
+.pc.star, .pc.star:hover { color: var(--star); }
+.pc.star svg { fill: currentColor; }
+.nav svg[style*='--star'] { fill: currentColor; }
 .tasks { display: flex; flex-direction: column; gap: 32px; width: 100%; max-width: 720px; margin: 0 auto; }
 .tasks h1, .plain h1 { margin: 0; font: 600 30px/1.25 var(--display); font-stretch: 114%; letter-spacing: -0.02em; }
 .group-head { display: flex; align-items: baseline; gap: 8px; padding: 0 12px 6px; font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
@@ -474,6 +496,17 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 /* no room beside it on a phone: the folders open under Move to, inside the menu */
 @media (max-width: 520px) { .menu .fly, .menu .fly.left { position: static; width: auto; padding: 4px 0 0; box-shadow: none; } }
 .menu .find { width: 100%; height: 30px; margin: 0 0 4px; padding: 0 8px; border: 0; border-radius: 8px; background: var(--hover); color: inherit; font: inherit; font-size: 14px; outline: none; }
+.dpop { width: 252px; }
+.dpop > button { display: flex; align-items: center; gap: 10px; }
+.dhead { display: flex; align-items: center; gap: 2px; padding: 4px 4px 6px 8px; }
+.dhead b { flex: 1; font-size: 14px; font-weight: 500; }
+.dhead .icon { width: 26px; height: 26px; }
+.dgrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; padding: 0 2px 2px; }
+.dgrid span { padding: 2px 0 4px; color: var(--muted); font-size: 11px; text-align: center; }
+.menu .dgrid button { justify-content: center; height: 32px; padding: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.menu .dgrid button.out { color: var(--muted); opacity: 0.6; }
+.menu .dgrid button.now { color: var(--acc); font-weight: 600; }
+.menu .dgrid button.on, .menu .dgrid button.on:hover { background: var(--acc); color: var(--ink, #111); font-weight: 600; }
 .menu .find:focus-visible { box-shadow: 0 0 0 1px var(--acc); }
 .menu button[aria-checked="true"] { font-weight: 500; }
 

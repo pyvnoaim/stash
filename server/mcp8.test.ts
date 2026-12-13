@@ -46,13 +46,16 @@ await call('stash_edit', { note: 'Plan', replace: { find: 'first draft', with: '
 note = await call('stash_read', { note: 'Plan' })
 assert.ok(!note.body.includes('first') && note.body.split('final draft').length === 3)
 
-// tasks by when: overdue is part of today, and ticking one takes it off the list
-let today = await call('stash_read', { tasks: 'today' })
-assert.deepEqual(today.tasks.map((t: { text: string }) => t.text), ['old bill', 'call the bank'])
-assert.equal(today.tasks[0].overdue, true)
-await call('stash_edit', { note: 'Plan', tick: 'bank' })
-today = await call('stash_read', { tasks: 'today' })
-assert.deepEqual(today.tasks.map((t: { text: string }) => t.text), ['old bill'])
+// Focus: late, now (due today or starred), and ticking takes a task off it
+let focus = await call('stash_read', { focus: true })
+assert.deepEqual(focus.late.map((t: { text: string }) => t.text), ['old bill'])
+assert.deepEqual(focus.now.map((t: { text: string }) => t.text), ['call the bank'])
+await call('stash_edit', { note: 'Plan', tick: 'bank', focus: true })
+focus = await call('stash_read', { focus: true })
+assert.deepEqual(focus.now.map((t: { text: string }) => t.text), ['Plan (the note itself)'])
+assert.equal((await call('stash_read', { note: 'Plan' })).focus, true)
+await call('stash_edit', { note: 'Plan', focus: false })
+assert.equal((await call('stash_read', { focus: true })).now.length, 0)
 
 // the trash: listed with its days left, and a note comes back out of it
 await call('stash_edit', { note: 'Plan', trash: true })

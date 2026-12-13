@@ -4,20 +4,19 @@
  * sync to the server comes with the rebuilt server.
  */
 import { useSyncExternalStore } from 'react'
-import { FOLDER_COLORS, mentionIn, migrate, nearestColor, relink, tagsOf, titleOf, type Doc, type Folder, type Note } from '../lib/notes.ts'
+import { FOLDER_COLORS, focusOf as focusOfDue, mentionIn, migrate, nearestColor, relink, tagsOf, titleOf, type Doc, type Folder, type Note } from '../lib/notes.ts'
 
 export type { Doc, Folder, Note }
 export { FOLDER_COLORS, tagsOf, titleOf }
 
 export type View = { kind: 'notes', folder: string | null, tag: string | null }
-  | { kind: 'tasks', scope: 'today' | 'week' | null }
+  | { kind: 'tasks' }
   | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' } | { kind: 'clips' } | { kind: 'writing' } | { kind: 'graph' } | { kind: 'bots' }
 
 export interface Ui {
   theme: 'system' | 'light' | 'dark'
   sidebar: boolean
   fold: Record<string, boolean>
-  allTags: boolean
 }
 
 export interface State {
@@ -62,7 +61,7 @@ const at = startAt(startDoc)
 
 let state: State = {
   doc: startDoc,
-  ui: read<Ui>(UI_KEY, { theme: 'system', sidebar: true, fold: {}, allTags: false }),
+  ui: read<Ui>(UI_KEY, { theme: 'system', sidebar: true, fold: {} }),
   view: at.view,
   sel: at.sel,
   q: '',
@@ -173,7 +172,7 @@ export function openTasks(d: Doc): TaskRow[] {
   const rows: TaskRow[] = []
   for (const n of live(d)) {
     for (const t of factsOf(n).tasks) rows.push({ note: n, ...t })
-    if (n.due) rows.push({ note: n, line: -1, text: titleOf(n), due: n.due, isNote: true })
+    if (n.due || n.star) rows.push({ note: n, line: -1, text: titleOf(n), due: n.due, isNote: true })
   }
   return rows
 }
@@ -196,6 +195,7 @@ export function bucket(due: string | null, today = TODAY()): 'over' | 'today' | 
   if (due === today) return 'today'
   return due <= weekEnd(today) ? 'week' : 'later'
 }
+export const focusOf = (r: TaskRow, today = TODAY()) => focusOfDue(r.due, !!(r.isNote && r.note.star), today)
 /** The Sunday that ends today's week, worked out once per day rather than once per task. */
 let weekFor = '', weekEndIs = ''
 function weekEnd(today: string) {
@@ -206,11 +206,11 @@ function weekEnd(today: string) {
   }
   return weekEndIs
 }
-/** Open tasks counted by when they are due, in one pass, with today asked once. */
-export function bucketCounts(rows: TaskRow[]) {
+/** What Focus holds, counted in one pass with today asked once. */
+export function focusCounts(rows: TaskRow[]) {
   const today = TODAY()
-  const n = { over: 0, today: 0, week: 0, later: 0, none: 0 }
-  for (const r of rows) n[bucket(r.due, today)]++
+  const n = { late: 0, all: 0 }
+  for (const r of rows) { const f = focusOf(r, today); if (f) n.all++; if (f === 'late') n.late++ }
   return n
 }
 export const dayLabel = (iso: string, today = TODAY()) => {
@@ -249,6 +249,7 @@ export const setTitle = (id: string, title: string) => withNote(id, (n) => {
   return { ...n, body: '# ' + title + rest, edited: now() }
 })
 export const setDue = (id: string, due: string | null) => withNote(id, (n) => ({ ...n, due, edited: now() }))
+export const setStar = (id: string, on: boolean) => withNote(id, ({ star: _, ...n }) => ({ ...n, ...(on && { star: true as const }), edited: now() }))
 
 export function toast(text: string, undo?: () => void, opts: { label?: string, stay?: boolean } = {}) {
   const id = now()
@@ -349,14 +350,6 @@ export const toggleLine = (id: string, line: number) => withNote(id, (n) => {
   return { ...n, body: lines.join('\n'), edited: now() }
 })
 
-/** Line `line` of a note, if it still reads `from`, becomes `to`; a line that moved or changed since
- *  is left alone, so a late Undo never lands on another line. */
-export const replaceLine = (id: string, line: number, from: string, to: string) => withNote(id, (n) => {
-  const lines = n.body.split('\n')
-  if (lines[line] !== from) return n
-  lines[line] = to
-  return { ...n, body: lines.join('\n'), edited: now() }
-})
 
 export function addTag(id: string, raw: string) {
   const tag = raw.trim().replace(/^#/, '').toLowerCase().replace(/[^\p{L}\p{N}_-]/gu, '')
@@ -395,6 +388,22 @@ export function folderColorKey(d: Doc, id: string | null): string | null {
   return (f && nearestColor(f.color ?? (f.parent ? d.folders.find((x) => x.id === f.parent)?.color ?? null : null))) || null
 }
 export const folderColor = (d: Doc, id: string | null) => { const c = folderColorKey(d, id); return c ? `var(--f-${c})` : undefined }
+/** Siblings in the sidebar's order: by `order`, else the order they were made in. */
+export const sortFolders = (fs: Folder[]) =>
+  fs.map((f, i) => [f, f.order ?? i] as const).sort((a, b) => a[1] - b[1]).map(([f]) => f)
+/** Puts a dragged folder just before or after another, under that one's parent, and numbers
+ *  that parent's folders afresh so the order syncs. Folders stay one level deep. */
+export function placeFolder(id: string, target: string, after: boolean) {
+  const fs = state.doc.folders
+  const me = fs.find((f) => f.id === id), t = fs.find((f) => f.id === target)
+  if (!me || !t || id === target) return
+  const parent = t.parent ?? null
+  if (parent && fs.some((f) => f.parent === id)) return
+  const sibs = sortFolders(fs.filter((f) => (f.parent ?? null) === parent && f.id !== id))
+  sibs.splice(sibs.findIndex((f) => f.id === target) + (after ? 1 : 0), 0, me)
+  const order = new Map(sibs.map((f, i) => [f.id, i]))
+  set({ doc: { ...state.doc, folders: fs.map((f) => (order.has(f.id) ? { ...f, parent, order: order.get(f.id) } : f)) } })
+}
 export const setFolderColor = (id: string, color: string | null) =>
   set({ doc: { ...state.doc, folders: state.doc.folders.map((f) => (f.id === id ? { ...f, color } : f)) } })
 export const renameFolder = (id: string, name: string) => {

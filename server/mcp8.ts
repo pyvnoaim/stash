@@ -5,7 +5,7 @@
  * edit racing a device is merged by the server like any other.
  */
 import { randomUUID } from 'node:crypto'
-import { resolveDay, tagsOf, titleOf, type Folder, type Note } from '../src/lib/notes.ts'
+import { focusOf, resolveDay, tagsOf, titleOf, type Folder, type Note } from '../src/lib/notes.ts'
 
 type Api = (path: string, init?: RequestInit) => Promise<Response>
 interface Rec { kind: 'note' | 'folder' | 'sub', id: string, seq: number, data: any }
@@ -16,11 +16,6 @@ const str = { type: 'string' }
 const DATE_RE = /@(\d{4}-\d{2}-\d{2})/
 
 const localToday = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
-const weekEnd = (today: string) => {
-  const d = new Date(today + 'T12:00:00')
-  d.setDate(d.getDate() + ((7 - d.getDay()) % 7)) // through Sunday
-  return d.toISOString().slice(0, 10)
-}
 
 export function tools8(api: Api) {
   /* ---------- the records, kept between calls ---------- */
@@ -81,7 +76,7 @@ export function tools8(api: Api) {
   }
   const brief = (d: Pulled) => (n: NoteRec) => ({
     id: n.id, title: titleOf(n.data), folder: pathOf(d, n.data.folder),
-    ...(n.data.due && { due: n.data.due }), edited: new Date(n.data.edited).toISOString().slice(0, 16).replace('T', ' '),
+    ...(n.data.due && { due: n.data.due }), ...(n.data.star && { focus: true }), edited: new Date(n.data.edited).toISOString().slice(0, 16).replace('T', ' '),
     ...(tagsOf(n.data.body).length && { tags: tagsOf(n.data.body) }),
   })
   /** The lines of a note that contain the query, numbered, trimmed to something worth reading. */
@@ -100,9 +95,8 @@ export function tools8(api: Api) {
   /** `@friday` written in a line becomes `@2026-12-04`, the form the app reads. */
   const datesIn = (s: string) => s.replace(/(?<!\S)@([a-zA-Z]+|\d{4}-\d{2}-\d{2}|\d{1,3}[dw]|\d{1,2}\.\d{1,2}(?:\.\d{4})?)(?!\w|\.\d)/g, (m, w) => { const d = resolveDay(w); return d ? '@' + d : m })
 
-  /** Every open checkbox and every dated note, filtered to when they are due. */
-  function tasks(d: Pulled, when: string) {
-    const today = localToday(), end = weekEnd(today)
+  /** Every open checkbox, and every note with a date or a star. */
+  function tasks(d: Pulled) {
     const rows = d.notes.filter((n) => !n.data.deletedAt).flatMap((n) => {
       const out = n.data.body.split('\n').flatMap((l: string, i: number) => {
         const m = l.match(/^\s*- \[ \] (.*)$/)
@@ -110,16 +104,10 @@ export function tools8(api: Api) {
         const due = m[1].match(DATE_RE)?.[1] ?? null
         return [{ text: m[1].replace(DATE_RE, '').trim(), due, note: titleOf(n.data), noteId: n.id, line: i + 1 }]
       })
-      if (n.data.due) out.push({ text: titleOf(n.data) + ' (the note itself)', due: n.data.due, note: titleOf(n.data), noteId: n.id, line: 1 })
+      if (n.data.due || n.data.star) out.push({ text: titleOf(n.data) + ' (the note itself)', due: n.data.due, note: titleOf(n.data), noteId: n.id, line: 1, ...(n.data.star && { star: true }) })
       return out
     })
-    const keep = (due: string | null) => when === 'all' ? true
-      : when === 'overdue' ? !!due && due < today
-      : when === 'today' ? !!due && due <= today
-      : when === 'week' ? !!due && due <= end
-      : when === 'undated' ? !due : true
-    return rows.filter((r) => keep(r.due)).map((r) => ({ ...r, ...(r.due && r.due < today && { overdue: true }) }))
-      .sort((a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999'))
+    return rows.sort((a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999'))
   }
 
   return {
@@ -129,7 +117,8 @@ export function tools8(api: Api) {
         + '- `note`: one note in full (id, or its title; a unique part of the title works too). Returns its markdown `body`, first line `# Title`.\n'
         + '- `query`: search titles and text, newest edit first. Each hit carries up to 3 matching `lines` with line numbers, so you often need not open the note. `#tag` as the query lists notes with that tag.\n'
         + '- `trash: true`: what is in the trash, with the days left before each is gone for good. `stash_edit { note, trash: false }` brings one back.\n'
-        + '- `tasks`: open checkboxes across all notes, plus notes that have a date. `overdue`, `today` (includes overdue), `week` (through Sunday, includes overdue), `undated` or `all`.\n'
+        + '- `focus: true`: what the app shows in Focus. `late` (date passed), `now` (starred, or due today), `upcoming` (due within 7 days). A note is the task; a dated checkbox counts too.\n'
+        + '- `tasks`: every open checkbox, and every note with a date or star. `all`, or `undated` for those with no date.\n'
         + '- nothing: the newest notes and the folder list.\n'
         + '`folder` narrows `query` or the list to a folder and its sub-folders.',
       schema: {
@@ -137,7 +126,8 @@ export function tools8(api: Api) {
         properties: {
           note: { type: 'string', description: 'id or title of the note to open' },
           query: { type: 'string', description: 'words to find, or #tag' },
-          tasks: { type: 'string', enum: ['overdue', 'today', 'week', 'undated', 'all'] },
+          focus: { type: 'boolean', description: 'what is in Focus' },
+          tasks: { type: 'string', enum: ['all', 'undated'] },
           trash: { type: 'boolean', description: 'list deleted notes' },
           folder: { type: 'string', description: 'folder name or path, e.g. "development / kova"' },
           limit: { type: 'integer', description: 'how many notes to list, default 50' },
@@ -153,8 +143,13 @@ export function tools8(api: Api) {
           const gone = d.notes.filter((n) => n.data.deletedAt).sort((x, y) => y.data.deletedAt! - x.data.deletedAt!)
           return { count: gone.length, notes: gone.map((n) => ({ id: n.id, title: titleOf(n.data), deleted: new Date(n.data.deletedAt!).toISOString().slice(0, 10), daysLeft: Math.max(0, 14 - Math.floor((Date.now() - n.data.deletedAt!) / 864e5)) })) }
         }
+        if (a.focus) {
+          const today = localToday(), g = { late: [] as unknown[], now: [] as unknown[], soon: [] as unknown[] }
+          for (const { star, ...r } of tasks(d)) { const f = focusOf(r.due, !!star, today); if (f) g[f].push(r) }
+          return { today, late: g.late, now: g.now, upcoming: g.soon }
+        }
         if (a.tasks) {
-          const t = tasks(d, String(a.tasks === true ? 'all' : a.tasks))
+          const t = tasks(d).filter((r) => a.tasks !== 'undated' || !r.due)
           return { today: localToday(), count: t.length, tasks: t }
         }
         let list = d.notes.filter((n) => !n.data.deletedAt)
@@ -180,13 +175,14 @@ export function tools8(api: Api) {
       description: 'Write something down.\n'
         + '- Without `into`: a NEW note. First line of `text` is the title, the rest is its markdown body. `folder` files it.\n'
         + '- With `into` (id or title of an existing note): every line of `text` is appended to it as a checkbox `- [ ] …`.\n'
-        + 'In both, `@friday`, `@tomorrow` or `@2026-12-24` after a line gives it a date (it then shows in Today / This week), and `#tag` tags it.',
+        + 'In both, `@friday`, `@tomorrow` or `@2026-12-24` after a line gives it a date (it then shows in Focus once due within a week), and `#tag` tags it. `focus: true` stars a new note: it shows in Focus now.',
       schema: {
         type: 'object',
         properties: {
           text: { type: 'string', description: 'the title and body, or the task lines to add' },
           into: { type: 'string', description: 'existing note to add task lines to' },
           folder: { type: 'string', description: 'folder for a new note' },
+          focus: { type: 'boolean', description: 'star the new note, putting it in Focus' },
         },
         required: ['text'],
       },
@@ -204,7 +200,7 @@ export function tools8(api: Api) {
         const [title, ...rest] = text.split('\n')
         const note: Note = {
           id: randomUUID().slice(0, 8), body: `# ${title.replace(/^#\s*/, '')}\n\n${datesIn(rest.join('\n').trim())}\n`,
-          folder: folderId(d, a.folder), due: null, created: Date.now(), edited: Date.now(),
+          folder: folderId(d, a.folder), due: null, ...(a.focus && { star: true as const }), created: Date.now(), edited: Date.now(),
         }
         await push([{ kind: 'note', id: note.id, base: null, data: note }])
         return { created: { id: note.id, title: titleOf(note), folder: pathOf(d, note.folder) } }
@@ -218,7 +214,7 @@ export function tools8(api: Api) {
         + '- `append`: add text at the end.\n'
         + '- `tick` / `untick`: check off or reopen the checkbox whose text contains this.\n'
         + '- `body`: replace the whole note (keep its first line `# Title`). Only when rewriting it all.\n'
-        + '- `due` (a date, or null to clear), `folder` (name, or null for none), `trash` (true deletes, recoverable for 14 days; false restores).\n'
+        + '- `focus` (true stars the note into Focus, false takes it out), `due` (a date, or null to clear), `folder` (name, or null for none), `trash` (true deletes, recoverable for 14 days; false restores).\n'
         + 'Several can be combined in one call.',
       schema: {
         type: 'object', required: ['note'],
@@ -226,7 +222,7 @@ export function tools8(api: Api) {
           note: { type: 'string', description: 'id or title' },
           replace: { type: 'object', properties: { find: str, with: str, all: { type: 'boolean' } }, required: ['find', 'with'] },
           append: str, tick: str, untick: str, body: str,
-          due: { type: ['string', 'null'] }, folder: { type: ['string', 'null'] }, trash: { type: 'boolean' },
+          focus: { type: 'boolean' }, due: { type: ['string', 'null'] }, folder: { type: ['string', 'null'] }, trash: { type: 'boolean' },
         },
       },
       run: async (a: any) => {
@@ -252,6 +248,8 @@ export function tools8(api: Api) {
           next.body = lines.join('\n')
         }
         if ('due' in a) next.due = date(a.due)
+        if (a.focus === true) next.star = true
+        if (a.focus === false) delete next.star
         if ('folder' in a) next.folder = folderId(d, a.folder)
         if (a.trash === true) next.deletedAt = Date.now()
         if (a.trash === false) delete next.deletedAt
