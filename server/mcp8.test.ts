@@ -54,7 +54,14 @@ await call('stash_edit', { note: 'Plan', tick: 'bank', focus: true })
 focus = await call('stash_read', { focus: true })
 assert.deepEqual(focus.now.map((t: { text: string }) => t.text), ['Plan (the note itself)'])
 assert.equal((await call('stash_read', { note: 'Plan' })).focus, true)
-await call('stash_edit', { note: 'Plan', focus: false })
+await call('stash_edit', { note: 'Plan', waiting: true })
+assert.equal((await call('stash_read', { focus: true })).now.length, 0)
+assert.equal((await call('stash_read', { waiting: true })).notes[0].title, 'Plan')
+await call('stash_edit', { note: 'Plan', waiting: false })
+await call('stash_edit', { note: 'Plan', done: true })
+assert.equal((await call('stash_read', { focus: true })).now.length, 0)
+assert.equal((await call('stash_read', { note: 'Plan' })).focus, true) // done keeps the star
+await call('stash_edit', { note: 'Plan', done: false, focus: false })
 assert.equal((await call('stash_read', { focus: true })).now.length, 0)
 
 // the trash: listed with its days left, and a note comes back out of it

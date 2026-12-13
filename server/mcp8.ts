@@ -76,7 +76,7 @@ export function tools8(api: Api) {
   }
   const brief = (d: Pulled) => (n: NoteRec) => ({
     id: n.id, title: titleOf(n.data), folder: pathOf(d, n.data.folder),
-    ...(n.data.due && { due: n.data.due }), ...(n.data.star && { focus: true }), edited: new Date(n.data.edited).toISOString().slice(0, 16).replace('T', ' '),
+    ...(n.data.due && { due: n.data.due }), ...(n.data.star && { focus: true }), ...(n.data.waiting && { waiting: true }), ...(n.data.done && { done: new Date(n.data.done).toISOString().slice(0, 10) }), edited: new Date(n.data.edited).toISOString().slice(0, 16).replace('T', ' '),
     ...(tagsOf(n.data.body).length && { tags: tagsOf(n.data.body) }),
   })
   /** The lines of a note that contain the query, numbered, trimmed to something worth reading. */
@@ -97,7 +97,7 @@ export function tools8(api: Api) {
 
   /** Every open checkbox, and every note with a date or a star. */
   function tasks(d: Pulled) {
-    const rows = d.notes.filter((n) => !n.data.deletedAt).flatMap((n) => {
+    const rows = d.notes.filter((n) => !n.data.deletedAt && !n.data.done && !n.data.waiting).flatMap((n) => {
       const out = n.data.body.split('\n').flatMap((l: string, i: number) => {
         const m = l.match(/^\s*- \[ \] (.*)$/)
         if (!m) return []
@@ -119,6 +119,7 @@ export function tools8(api: Api) {
         + '- `trash: true`: what is in the trash, with the days left before each is gone for good. `stash_edit { note, trash: false }` brings one back.\n'
         + '- `focus: true`: what the app shows in Focus. `late` (date passed), `now` (starred, or due today), `upcoming` (due within 7 days). A note is the task; a dated checkbox counts too.\n'
         + '- `tasks`: every open checkbox, and every note with a date or star. `all`, or `undated` for those with no date.\n'
+        + '- `inbox: true`: notes with no folder yet, open and not waiting. `waiting: true`: notes waiting on someone.\n'
         + '- nothing: the newest notes and the folder list.\n'
         + '`folder` narrows `query` or the list to a folder and its sub-folders.',
       schema: {
@@ -127,6 +128,8 @@ export function tools8(api: Api) {
           note: { type: 'string', description: 'id or title of the note to open' },
           query: { type: 'string', description: 'words to find, or #tag' },
           focus: { type: 'boolean', description: 'what is in Focus' },
+          inbox: { type: 'boolean', description: 'notes with no folder yet' },
+          waiting: { type: 'boolean', description: 'notes waiting on someone' },
           tasks: { type: 'string', enum: ['all', 'undated'] },
           trash: { type: 'boolean', description: 'list deleted notes' },
           folder: { type: 'string', description: 'folder name or path, e.g. "development / kova"' },
@@ -153,6 +156,8 @@ export function tools8(api: Api) {
           return { today: localToday(), count: t.length, tasks: t }
         }
         let list = d.notes.filter((n) => !n.data.deletedAt)
+        if (a.inbox) list = list.filter((n) => !n.data.folder && !n.data.done && !n.data.waiting)
+        if (a.waiting) list = list.filter((n) => n.data.waiting && !n.data.done)
         if (a.folder) {
           const id = folderId(d, a.folder)
           const kids = new Set([id, ...d.folders.filter((f) => f.data.parent === id).map((f) => f.id)])
@@ -200,7 +205,7 @@ export function tools8(api: Api) {
         const [title, ...rest] = text.split('\n')
         const note: Note = {
           id: randomUUID().slice(0, 8), body: `# ${title.replace(/^#\s*/, '')}\n\n${datesIn(rest.join('\n').trim())}\n`,
-          folder: folderId(d, a.folder), due: null, ...(a.focus && { star: true as const }), created: Date.now(), edited: Date.now(),
+          folder: folderId(d, a.folder), due: null, ...(a.focus && { star: Date.now() }), created: Date.now(), edited: Date.now(),
         }
         await push([{ kind: 'note', id: note.id, base: null, data: note }])
         return { created: { id: note.id, title: titleOf(note), folder: pathOf(d, note.folder) } }
@@ -214,7 +219,7 @@ export function tools8(api: Api) {
         + '- `append`: add text at the end.\n'
         + '- `tick` / `untick`: check off or reopen the checkbox whose text contains this.\n'
         + '- `body`: replace the whole note (keep its first line `# Title`). Only when rewriting it all.\n'
-        + '- `focus` (true stars the note into Focus, false takes it out), `due` (a date, or null to clear), `folder` (name, or null for none), `trash` (true deletes, recoverable for 14 days; false restores).\n'
+        + '- `done` (true finishes the note: it leaves Focus, keeping its star and date; false reopens it), `focus` (true stars the note into Focus, false takes it out), `waiting` (true while it waits on someone: out of Focus; false when it can go on), `due` (a date, or null to clear), `folder` (name, or null for none), `trash` (true deletes, recoverable for 14 days; false restores).\n'
         + 'Several can be combined in one call.',
       schema: {
         type: 'object', required: ['note'],
@@ -222,7 +227,7 @@ export function tools8(api: Api) {
           note: { type: 'string', description: 'id or title' },
           replace: { type: 'object', properties: { find: str, with: str, all: { type: 'boolean' } }, required: ['find', 'with'] },
           append: str, tick: str, untick: str, body: str,
-          focus: { type: 'boolean' }, due: { type: ['string', 'null'] }, folder: { type: ['string', 'null'] }, trash: { type: 'boolean' },
+          done: { type: 'boolean' }, focus: { type: 'boolean' }, waiting: { type: 'boolean' }, due: { type: ['string', 'null'] }, folder: { type: ['string', 'null'] }, trash: { type: 'boolean' },
         },
       },
       run: async (a: any) => {
@@ -248,7 +253,11 @@ export function tools8(api: Api) {
           next.body = lines.join('\n')
         }
         if ('due' in a) next.due = date(a.due)
-        if (a.focus === true) next.star = true
+        if (a.focus === true) next.star = Date.now()
+        if (a.waiting === true) next.waiting = true
+        if (a.waiting === false) delete next.waiting
+        if (a.done === true) next.done = Date.now()
+        if (a.done === false) delete next.done
         if (a.focus === false) delete next.star
         if ('folder' in a) next.folder = folderId(d, a.folder)
         if (a.trash === true) next.deletedAt = Date.now()

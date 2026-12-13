@@ -9,7 +9,7 @@ import { FOLDER_COLORS, focusOf as focusOfDue, mentionIn, migrate, nearestColor,
 export type { Doc, Folder, Note }
 export { FOLDER_COLORS, tagsOf, titleOf }
 
-export type View = { kind: 'notes', folder: string | null, tag: string | null }
+export type View = { kind: 'notes', folder: string | null, tag: string | null, /** Inbox: no folder yet. Waiting: flagged so. */ only?: 'inbox' | 'waiting' }
   | { kind: 'tasks' }
   | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' } | { kind: 'clips' } | { kind: 'writing' } | { kind: 'graph' } | { kind: 'bots' }
 
@@ -44,11 +44,11 @@ function read<T>(key: string, fallback: T): T {
   try { const raw = localStorage.getItem(key); return raw ? { ...fallback, ...JSON.parse(raw) } : fallback } catch { return fallback }
 }
 
-const notesView: View = { kind: 'notes', folder: null, tag: null }
+const notesView: View = { kind: 'notes', folder: null, tag: null, only: 'inbox' }
 const startDoc: Doc = read(DOC_KEY, empty)
 /** The page and note saved at AT_KEY, as long as they still exist: a deleted note or folder, or a Mac-only page outside the app, opens on Notes. */
 function startAt(doc: Doc): { view: View, sel: string | null } {
-  const at = read<{ view: View, sel: string | null }>(AT_KEY, { view: notesView, sel: null })
+  const at = read<{ view: View, sel: string | null }>(AT_KEY, { view: { kind: 'tasks' }, sel: null })
   const v = at.view
   const inApp = !!(window as { webkit?: { messageHandlers?: { stash?: unknown } } }).webkit?.messageHandlers?.stash
   const ok = v && typeof v.kind === 'string'
@@ -120,11 +120,16 @@ export function visibleNotes(s: State): Note[] {
   const q = s.q.trim().toLowerCase()
   let list = live(s.doc)
   if (s.view.kind === 'notes' && s.view.folder) list = list.filter(inFolder(s.doc, s.view.folder))
+  // a search looks through every note, whatever list it was typed over
+  if (s.view.kind === 'notes' && s.view.only && !q) list = list.filter(s.view.only === 'inbox' ? isInbox : isWaiting)
   if (s.view.kind === 'notes' && s.view.tag) list = list.filter((n) => factsOf(n).tags.includes(s.view.kind === 'notes' ? s.view.tag! : ''))
   if (q) list = q.startsWith('#') ? list.filter((n) => factsOf(n).tags.includes(q.slice(1)))
     : list.filter((n) => factsOf(n).lower.includes(q))
   return [...list].sort((a, b) => b.edited - a.edited)
 }
+
+export const isInbox = (n: Note) => !n.folder && !n.done && !n.waiting
+export const isWaiting = (n: Note) => !!n.waiting && !n.done
 
 export const folderPath = (d: Doc, id: string | null): string => {
   const f = d.folders.find((x) => x.id === id)
@@ -171,24 +176,13 @@ export function factsOf(n: Note): Facts {
 export function openTasks(d: Doc): TaskRow[] {
   const rows: TaskRow[] = []
   for (const n of live(d)) {
+    if (n.done || n.waiting) continue
     for (const t of factsOf(n).tasks) rows.push({ note: n, ...t })
     if (n.due || n.star) rows.push({ note: n, line: -1, text: titleOf(n), due: n.due, isNote: true })
   }
   return rows
 }
 
-/** Notes per folder, a parent counting its sub-folders' too: one pass, not one per folder. */
-export function folderCounts(d: Doc): Map<string, number> {
-  const parent = new Map(d.folders.map((f) => [f.id, f.parent]))
-  const out = new Map<string, number>()
-  for (const n of d.notes) {
-    if (n.deletedAt || !n.folder) continue
-    out.set(n.folder, (out.get(n.folder) ?? 0) + 1)
-    const p = parent.get(n.folder)
-    if (p) out.set(p, (out.get(p) ?? 0) + 1)
-  }
-  return out
-}
 export function bucket(due: string | null, today = TODAY()): 'over' | 'today' | 'week' | 'later' | 'none' {
   if (!due) return 'none'
   if (due < today) return 'over'
@@ -233,14 +227,18 @@ export const setView = (view: View) => {
 export const setQuery = (q: string) => {
   // the clipboard filters by the same field, and stays the clipboard while it does
   if (state.view.kind === 'clips') { set({ q }); return }
-  const list = visibleNotes({ ...state, q, view: state.view.kind === 'notes' ? state.view : { kind: 'notes', folder: null, tag: null } })
-  set({ q, view: state.view.kind === 'notes' ? state.view : { kind: 'notes', folder: null, tag: null }, sel: list[0]?.id ?? state.sel })
+  const list = visibleNotes({ ...state, q, view: state.view.kind === 'notes' ? state.view : notesView })
+  set({ q, view: state.view.kind === 'notes' ? state.view : notesView, sel: list[0]?.id ?? state.sel })
 }
-export const select = (id: string | null) => set({ sel: id, view: state.view.kind === 'notes' ? state.view : { kind: 'notes', folder: null, tag: null } })
+/** Opens a note: from another page, in its folder's list, or the Inbox's. */
+export const select = (id: string | null) => {
+  const folder = state.doc.notes.find((n) => n.id === id)?.folder ?? null
+  set({ sel: id, view: state.view.kind === 'notes' ? state.view : folder ? { kind: 'notes', folder, tag: null } : notesView })
+}
 
 export function create(title: string, folder: string | null = state.view.kind === 'notes' ? state.view.folder : null) {
-  const n: Note = { id: uid(), body: `# ${title.trim()}\n\n`, folder, due: null, created: now(), edited: now() }
-  set({ doc: { ...state.doc, notes: [n, ...state.doc.notes] }, sel: n.id, q: '', view: state.view.kind === 'notes' ? state.view : { kind: 'notes', folder: null, tag: null } })
+  const n: Note = { id: uid(), body: `# ${title.trim()}\n\n`, folder, due: null, ...(state.view.kind === 'notes' && state.view.only === 'waiting' && { waiting: true as const }), created: now(), edited: now() }
+  set({ doc: { ...state.doc, notes: [n, ...state.doc.notes] }, sel: n.id, q: '', view: state.view.kind === 'notes' ? state.view : notesView })
   return n.id
 }
 export const setBody = (id: string, body: string) => withNote(id, (n) => (n.body === body ? n : { ...n, body, edited: now() }))
@@ -249,7 +247,9 @@ export const setTitle = (id: string, title: string) => withNote(id, (n) => {
   return { ...n, body: '# ' + title + rest, edited: now() }
 })
 export const setDue = (id: string, due: string | null) => withNote(id, (n) => ({ ...n, due, edited: now() }))
-export const setStar = (id: string, on: boolean) => withNote(id, ({ star: _, ...n }) => ({ ...n, ...(on && { star: true as const }), edited: now() }))
+export const setDone = (id: string, on: boolean) => withNote(id, ({ done: _, ...n }) => ({ ...n, ...(on && { done: now() }), edited: now() }))
+export const setStar = (id: string, on: boolean) => withNote(id, ({ star: _, ...n }) => ({ ...n, ...(on && { star: now() }), edited: now() }))
+export const setWaiting = (id: string, on: boolean) => withNote(id, ({ waiting: _, ...n }) => ({ ...n, ...(on && { waiting: true as const }), edited: now() }))
 
 export function toast(text: string, undo?: () => void, opts: { label?: string, stay?: boolean } = {}) {
   const id = now()
@@ -421,7 +421,7 @@ export function removeFolder(id: string) {
       folders: before.folders.filter((x) => x.id !== id).map((x) => (x.parent === id ? { ...x, parent: null } : x)),
       notes: before.notes.map((n) => (n.folder === id ? { ...n, folder: null, edited: now() } : n)),
     },
-    view: state.view.kind === 'notes' && state.view.folder === id ? { kind: 'notes', folder: null, tag: null } : state.view,
+    view: state.view.kind === 'notes' && state.view.folder === id ? notesView : state.view,
   })
   toast(`Deleted folder “${f.name}”`, () => {
     // put back exactly the folders and placements that were taken, leave everything else as it is now

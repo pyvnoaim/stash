@@ -242,9 +242,13 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .frow > span:first-child { display: flex; }
 .frow .ft { flex: 1; min-width: 0; font-weight: 500; }
 .frow .fsrc { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
+.frow .stale { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
 .frow .fd { flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .frow .fd.late { color: var(--red); }
 .frow.on { background: var(--sel); }
+.lhb { height: 22px; margin: -4px -6px -4px 0; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
+@media (hover: hover) { .lhb:hover { background: var(--hover); color: var(--fg); } }
+.item.done .nt { color: var(--muted); text-decoration: line-through; }
 .frow.done .ft { color: var(--muted); text-decoration: line-through; }
 @media (hover: hover) { .frow:not(.on):hover { background: var(--hover); } }
 button.pc { border: 0; background: transparent; font: inherit; }

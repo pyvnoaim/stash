@@ -21,7 +21,12 @@ export interface Note {
   /** 'YYYY-MM-DD' or null. */
   due: string | null
   /** In Focus: being worked on now, with or without a date. */
-  star?: true
+  /** In Focus since then (`true` from before the time was kept). */
+  star?: true | number
+  /** Waiting on someone or something: out of Focus until it is not. */
+  waiting?: true
+  /** When it was finished. A done note leaves Focus and keeps its star and date. */
+  done?: number
   created: number
   edited: number
   /** Set while the note is in the trash; the sweep empties it after TRASH_DAYS. */

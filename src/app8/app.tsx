@@ -1,6 +1,6 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, Star, Trash2, Waypoints, X, type LucideIcon,
+  AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CircleCheck, Clock, Hourglass, Inbox, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, Star, Trash2, Waypoints, X, type LucideIcon,
 } from 'lucide-react'
 import { Editor } from './editor.tsx'
 import { GraphSheet } from './graph.tsx'
@@ -11,7 +11,7 @@ import { BotsSheet, useHasBots } from './bots.tsx'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingAuto, type Clip } from './mac.ts'
 import { patterns, type Kept, drills, sameSentence } from '../lib/writing.ts'
 import {
-  addFolder, placeFolder, sortFolders, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, focusCounts, focusOf, setStar, duplicate, factsOf, folderCounts, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
+  addFolder, placeFolder, sortFolders, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, focusCounts, focusOf, setDone, setStar, duplicate, factsOf, isInbox, isWaiting, setWaiting, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
   linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
   toggleLine, useStore, visibleNotes, type Doc, type Note, type State, type TaskRow,
 } from './store.ts'
@@ -47,7 +47,7 @@ const NoteRow = memo(function NoteRow({ n, on, act, folder, color }: { n: Note, 
   const f = factsOf(n)
   const all = f.tasks.length + f.done
   return (
-    <button type="button" draggable className={'item' + (on ? ' on' : '')}
+    <button type="button" draggable className={'item' + (on ? ' on' : '') + (n.done ? ' done' : '')}
       onClick={() => act.open(n.id)}
       onContextMenu={(e) => { e.preventDefault(); act.menu(n.id, e.clientX, e.clientY) }}
       onDragStart={(e) => { e.dataTransfer.setData('text/stash-note', n.id); e.dataTransfer.effectAllowed = 'move'; act.drag(n.id) }}
@@ -118,7 +118,7 @@ function treePath(lines: Lines) {
 }
 
 // the Bots page, restored for an account without bots, hands back to Notes
-const toNotes = () => setView({ kind: 'notes', folder: null, tag: null })
+const toNotes = () => setView({ kind: 'notes', folder: null, tag: null, only: 'inbox' })
 
 function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: string | null }) {
   const bots = useHasBots(s.auth)
@@ -129,20 +129,20 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
   // the folder being named right now, and the one a right-click is about
   const [editing, setEditing] = useState<string | null>(null)
   const [fmenu, setFmenu] = useState<{ id: string, x: number, y: number } | null>(null)
-  const notes = live(s.doc)
   const fc = useMemo(() => focusCounts(openTasks(s.doc)), [s.doc])
   const v = s.view
-  const counts = useMemo(() => folderCounts(s.doc), [s.doc])
+  const inbox = useMemo(() => live(s.doc).filter(isInbox).length, [s.doc])
+  const waiting = useMemo(() => live(s.doc).filter(isWaiting).length, [s.doc])
   const folderNode = (f: Doc['folders'][number]): Node => ({
-    key: f.id, folder: f.id, color: folderColor(s.doc, f.id), label: f.name, icon: P.folder, n: counts.get(f.id) || '',
-    on: v.kind === 'notes' && v.folder === f.id, go: () => setView({ kind: 'notes', folder: f.id, tag: null }), drop: f.id,
+    key: f.id, folder: f.id, color: folderColor(s.doc, f.id), label: f.name, icon: P.folder,
+    on: v.kind === 'notes' && !v.only && v.folder === f.id, go: () => setView({ kind: 'notes', folder: f.id, tag: null }), drop: f.id,
     kids: sortFolders(s.doc.folders.filter((k) => k.parent === f.id)).map(folderNode),
     fold: s.doc.folders.some((k) => k.parent === f.id) ? 'f:' + f.id : undefined,
   })
   const tree: Node[] = [
     { key: 'focus', label: 'Focus', icon: P.star, color: 'var(--star)', n: fc.all || '', late: fc.late > 0, on: v.kind === 'tasks', go: () => setView({ kind: 'tasks' }) },
-    { key: 'notes', label: 'Notes', icon: P.notes, n: notes.length, on: v.kind === 'notes' && !v.folder && !v.tag, go: () => setView({ kind: 'notes', folder: null, tag: null }), drop: null },
-    { key: 'graph', label: 'Graph', icon: P.graph, on: v.kind === 'graph', go: () => setView({ kind: 'graph' }) },
+    { key: 'inbox', label: 'Inbox', icon: Inbox, n: inbox, on: v.kind === 'notes' && v.only === 'inbox', go: () => setView({ kind: 'notes', folder: null, tag: null, only: 'inbox' }), drop: null },
+    { key: 'waiting', label: 'Waiting', icon: Hourglass, n: waiting || '', on: v.kind === 'notes' && v.only === 'waiting', go: () => setView({ kind: 'notes', folder: null, tag: null, only: 'waiting' }) },
     { key: 'folders', label: 'Folders', icon: P.folder, fold: 'folders', mt: true, add: () => { setUi({ fold: { ...s.ui.fold, folders: false } }); setEditing(addFolder(null)) }, kids: sortFolders(s.doc.folders.filter((f) => !f.parent)).map(folderNode) },
   ]
   const toggle = (k: string) => setUi({ fold: { ...s.ui.fold, [k]: !s.ui.fold[k] } })
@@ -151,6 +151,7 @@ function Sidebar({ s, off, dragging }: { s: State, off: boolean, dragging: strin
     ...(mac ? [{ key: 'clips', label: 'Clipboard', icon: ClipboardList, on: v.kind === 'clips', go: () => setView({ kind: 'clips' }) }] : []),
     // the fixes kept from checking writing (⌥⌘E, or the pill while typing): Mac only, like the clipboard
     ...(mac ? [{ key: 'writing', label: 'Writing', icon: SpellCheck2, on: v.kind === 'writing', go: () => setView({ kind: 'writing' }) }] : []),
+    { key: 'graph', label: 'Graph', icon: P.graph, on: v.kind === 'graph', go: () => setView({ kind: 'graph' }) },
     // the owner's paper trading bots, on every device; the server answers only for that account
     ...(bots ? [{ key: 'bots', label: 'Bots', icon: BotIcon, on: v.kind === 'bots', go: () => setView({ kind: 'bots' }) }] : []),
     { key: 'subs', label: 'Subscriptions', icon: P.subs, on: v.kind === 'subs', go: () => setView({ kind: 'subs' }) },
@@ -260,7 +261,8 @@ function Rail({ s, off }: { s: State, off: boolean }) {
   return (
     <nav aria-label="Sidebar" aria-hidden={off} className={'rail' + (off ? ' off' : '')}>
       {btn('Focus', P.star, v.kind === 'tasks', () => setView({ kind: 'tasks' }), fc.all)}
-      {btn('Notes', P.notes, v.kind === 'notes' && !v.folder && !v.tag, () => setView({ kind: 'notes', folder: null, tag: null }))}
+      {btn('Inbox', Inbox, v.kind === 'notes' && v.only === 'inbox', () => setView({ kind: 'notes', folder: null, tag: null, only: 'inbox' }))}
+      {btn('Waiting', Hourglass, v.kind === 'notes' && v.only === 'waiting', () => setView({ kind: 'notes', folder: null, tag: null, only: 'waiting' }))}
       {btn('Graph', P.graph, v.kind === 'graph', () => setView({ kind: 'graph' }))}
       <div style={{ width: 20, height: 1, margin: '6px 0', background: 'var(--line)' }} />
       <button type="button" className={'icon' + (pop === 'folders' || (v.kind === 'notes' && v.folder) ? ' on' : '')} aria-label="Folders" title="Folders" style={{ width: 36, height: 36 }} onClick={() => setPop(pop === 'folders' ? null : 'folders')}><Icon d={P.folder} size={18} /></button>
@@ -458,17 +460,25 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
             }}
           />
           <div className="props">
+            <button type="button" className={'pc' + (note.done ? ' has' : '')} aria-pressed={!!note.done} onClick={() => setDone(note.id, !note.done)}>
+              <Icon d={CircleCheck} size={14} />
+              <span>Done</span>
+            </button>
             <button type="button" className={'pc' + (note.star ? ' star' : '')} aria-pressed={!!note.star} onClick={() => setStar(note.id, !note.star)}>
               <Icon d={P.star} size={14} />
               <span>Focus</span>
             </button>
-            <button type="button" className={'pc' + (due ? (bucket(due) === 'over' ? ' has late' : ' has') : '')} aria-haspopup="menu" onClick={(e) => openPop('date', e)}>
-              <Icon d={P.week} size={14} />
-              <span>{due ? dayLabel(due) : 'Date'}</span>
+            <button type="button" className={'pc' + (note.waiting ? ' has' : '')} aria-pressed={!!note.waiting} onClick={() => setWaiting(note.id, !note.waiting)}>
+              <Icon d={Hourglass} size={14} />
+              <span>Waiting</span>
             </button>
             <button type="button" className={'pc' + (note.folder ? ' has' : '')} aria-haspopup="menu" onClick={(e) => openPop('folder', e)}>
               <Icon d={P.folder} size={14} style={{ color: folderColor(s.doc, note.folder) }} />
               <span>{folderPath(s.doc, note.folder)}</span>
+            </button>
+            <button type="button" className={'pc' + (due ? (bucket(due) === 'over' ? ' has late' : ' has') : '')} aria-haspopup="menu" onClick={(e) => openPop('date', e)}>
+              <Icon d={P.week} size={14} />
+              <span>{due ? dayLabel(due) : 'Date'}</span>
             </button>
             {pop?.kind === 'date' && <DatePop at={pop} value={due} onPick={(d) => setDue(note.id, d)} onClose={() => setPop(null)} />}
             {pop?.kind === 'folder' && <Menu at={pop} onClose={() => setPop(null)}><div style={{ width: 240 }}><FolderList s={s} id={note.id} onDone={() => setPop(null)} /></div></Menu>}
@@ -538,20 +548,25 @@ function FocusView({ s, focusRef, onOpen, onBack, reading }: { s: State, focusRe
   const groups = ([['late', 'Late'], ['now', 'Now'], ['soon', 'Upcoming · 7 days']] as const)
     .map(([g, label]) => ({ g, label, rows: [...rows.filter((r) => focusOf(r, now) === g), ...ticked.filter((x) => x.g === g && !rows.some((r) => keyOf(r) === keyOf(x.r))).map((x) => x.r)].sort((a, b) => (a.due ?? '').localeCompare(b.due ?? '')) }))
     .filter((x) => x.rows.length)
-  const isTicked = (r: TaskRow) => ticked.some((x) => x.r === r)
+  const [showDone, setShowDone] = useState(false)
+  // the last 30 finished, newest first, ticked; unticking one puts it back where it was
+  const done = useMemo(() => !showDone ? [] : live(s.doc).filter((n) => n.done && !ticked.some((x) => x.r.note.id === n.id && x.r.isNote))
+    .sort((a, b) => b.done! - a.done!).slice(0, 30).map((n): TaskRow => ({ note: n, line: -1, text: titleOf(n), due: n.due, isNote: true })), [s.doc, showDone, ticked])
+  const all = [...groups, ...(done.length ? [{ g: 'done' as const, label: 'Done', rows: done }] : [])]
+  const isTicked = (r: TaskRow) => ticked.some((x) => x.r === r) || (!!r.isNote && !!r.note.done)
   const tick = (r: TaskRow) => {
+    if (r.isNote && r.note.done && !ticked.some((x) => x.r === r)) { setDone(r.note.id, false); return }
     if (isTicked(r)) {
       setTicked(ticked.filter((x) => x.r !== r))
-      if (r.isNote) { if (r.note.star) setStar(r.note.id, true); if (r.due) setDue(r.note.id, r.due) } else toggleLine(r.note.id, r.line)
+      if (r.isNote) setDone(r.note.id, false); else toggleLine(r.note.id, r.line)
       return
     }
     const g = focusOf(r, now)
     if (!g) return
-    // a note is done when it leaves Focus: no star, no date
-    if (r.isNote) { setStar(r.note.id, false); setDue(r.note.id, null) } else toggleLine(r.note.id, r.line)
+    if (r.isNote) setDone(r.note.id, true); else toggleLine(r.note.id, r.line)
     setTicked([...ticked, { r, g }])
   }
-  const order = groups.flatMap((g) => g.rows)
+  const order = all.flatMap((g) => g.rows)
   const [sel, setSel] = useState<string | null>(null)
   // a row that leaves the list hands the highlight to the one after it
   const at = useRef(0)
@@ -581,17 +596,21 @@ function FocusView({ s, focusRef, onOpen, onBack, reading }: { s: State, focusRe
   return (
     <>
       <section className="list" aria-label="Focus">
-        <div className="list-head"><b>Focus</b></div>
+        <div className="list-head"><b>Focus</b><button type="button" className="lhb" aria-pressed={showDone} onClick={() => setShowDone(!showDone)}>{showDone ? 'Hide done' : 'Show done'}</button></div>
         <div className="list-body scroll">
-          {!groups.length && <p className="muted" style={{ padding: '8px 12px', fontSize: 14 }}>Nothing in Focus. Star a note to work on it now, or give it a date.</p>}
-          {groups.map((gr) => (
+          {!all.length && <p className="muted" style={{ padding: '8px 12px', fontSize: 14 }}>Nothing in Focus. Star a note to work on it now, or give it a date.</p>}
+          {all.map((gr) => (
             <div key={gr.g} className="fgroup">
-              <div className={'fhead' + (gr.g === 'late' ? ' late' : '')}><span>{gr.label}</span><span>{gr.rows.filter((r) => !isTicked(r)).length}</span></div>
+              <div className={'fhead' + (gr.g === 'late' ? ' late' : '')}><span>{gr.label}</span><span>{gr.g === 'done' ? '' : gr.rows.filter((r) => !isTicked(r)).length}</span></div>
               {gr.rows.map((r) => (
                 <div key={keyOf(r)} className={'frow' + (r === cur ? ' on' : '') + (isTicked(r) ? ' done' : '')} onClick={() => { setSel(keyOf(r)); onOpen(); (document.activeElement as HTMLElement | null)?.blur() }}>
                   <span onClick={(e) => e.stopPropagation()}><Check on={isTicked(r)} onClick={() => tick(r)} /></span>
                   <Icon d={P.folder} size={14} style={{ color: folderColor(s.doc, r.note.folder), marginTop: 3 }} />
-                  <span className="ft">{r.text || 'Untitled'}{!r.isNote && <span className="fsrc">{titleOf(r.note)}</span>}</span>
+                  <span className="ft">{r.text || 'Untitled'}{!r.isNote && <span className="fsrc">{titleOf(r.note)}</span>}
+                    {gr.g === 'now' && r.isNote && typeof r.note.star === 'number' && Date.now() - r.note.star >= 7 * 864e5 && !isTicked(r) && (
+                      <span className="fsrc stale"><Icon d={Clock} size={13} />{Math.floor((Date.now() - r.note.star) / 864e5)} days · still Focus?</span>
+                    )}
+                  </span>
                   {r.due && <span className={'fd' + (r.due < now ? ' late' : '')}>{r.due === now ? 'Today' : new Date(r.due + 'T12:00:00').toLocaleDateString(undefined, r.due < now ? { day: 'numeric', month: 'short' } : { weekday: 'short' })}</span>}
                 </div>
               ))}
@@ -1238,7 +1257,7 @@ export default function App() {
   }
 
   const v = s.view
-  const listTitle = v.kind === 'notes' ? (v.folder ? folderPath(s.doc, v.folder) : v.tag ? '#' + v.tag : q ? 'Results' : 'Notes') : ''
+  const listTitle = v.kind === 'notes' ? (q && v.only ? 'Results' : v.only === 'inbox' ? 'Inbox' : v.only === 'waiting' ? 'Waiting' : v.folder ? folderPath(s.doc, v.folder) : v.tag ? '#' + v.tag : q ? 'Results' : 'Notes') : ''
 
   // the whole window, no bar above it: the form sits in the true middle (the Mac app's own strip still drags it)
   if (s.auth === false) return <div className="app"><SignIn /></div>
