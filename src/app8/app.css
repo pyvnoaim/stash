@@ -516,8 +516,8 @@ button.pc { border: 0; background: transparent; font: inherit; }
 
 /* Bots (bots.tsx): the owner's paper trading bots. Wider than the 720px pages, the cards need room.
    Strategy colours are the validated chart palette, one set per theme, used only as marks. */
-:root, [data-theme='dark'] { --bt-trend: #338ced; --bt-meanrev: #e76624; --bt-breakout: #00a888; --bt-funding: #d28e05; --bt-scanner: #e24d8b; --bt-up: #3ecf8e; }
-[data-theme='light'] { --bt-trend: #257de0; --bt-meanrev: #f47230; --bt-breakout: #00b894; --bt-funding: #f2a600; --bt-scanner: #ee7fac; --bt-up: #12a150; }
+:root, [data-theme='dark'] { --bt-trend: #338ced; --bt-meanrev: #e76624; --bt-breakout: #00a888; --bt-funding: #d28e05; --bt-scanner: #e24d8b; --bt-random: #8b8f98; --bt-up: #3ecf8e; }
+[data-theme='light'] { --bt-trend: #257de0; --bt-meanrev: #f47230; --bt-breakout: #00b894; --bt-funding: #f2a600; --bt-scanner: #ee7fac; --bt-random: #6b7079; --bt-up: #12a150; }
 .bt { --mono: ui-monospace, 'SF Mono', Menlo, monospace; display: flex; flex-direction: column; gap: 24px; width: 100%; }
 .bt .up { color: var(--bt-up); } .bt .down { color: var(--red); }
 .bt h1 { margin: 0 0 4px; font: 600 30px/1.25 var(--display); font-stretch: 114%; letter-spacing: -0.02em; }

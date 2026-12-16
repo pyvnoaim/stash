@@ -28,7 +28,7 @@ export function useHasBots(auth: unknown) {
   return ok
 }
 
-const NAMES: Record<string, string> = { trend: 'Trend', meanrev: 'Mean reversion', breakout: 'Breakout', funding: 'Funding', scanner: 'Scanner' }
+const NAMES: Record<string, string> = { trend: 'Trend', meanrev: 'Mean reversion', breakout: 'Breakout', funding: 'Funding', scanner: 'Scanner', random: 'Random (control)' }
 const DEATHS: Record<string, string> = { broke: 'lost half its money', inactive: 'stopped trading', neg_expectancy: 'lost on average', cap: 'was pushed out by a better bot' }
 const REASONS: Record<string, string> = { tp: 'hit target', stop: 'hit stop', flip: 'turned around', rotate: 'rotated', death: 'bot died', halt: 'coin halted', end: 'ended' }
 const SORTS = { win: 'Biggest win', loss: 'Biggest loss', hp: 'Lowest HP', trades: 'Most trades', new: 'Newest', old: 'Oldest' }
