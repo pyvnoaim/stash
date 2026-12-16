@@ -13,7 +13,7 @@
   --fg: oklch(94.9% 0.006 264.5);
   --muted: oklch(73% 0.016 264.4);
   --line: oklch(92.5% 0.036 268.3 / 0.08);
-  --edge: inset 0 0 0 1px var(--line);
+  --edge: inset 0 0 0 1px oklch(92.5% 0.036 268.3 / 0.13);
   --red: oklch(66.3% 0.224 28.3);
   --star: oklch(82% 0.15 85);
   --pop: oklch(21.5% 0.01 264.3);
@@ -72,7 +72,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .wordmark { margin-right: auto; font: 600 15px/1 var(--display); font-stretch: 114%; letter-spacing: -0.01em; }
 .search { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; -webkit-app-region: no-drag; }
 .search svg { position: absolute; left: 13px; color: var(--muted); }
-.search input { width: 100%; height: 32px; padding: 0 64px 0 40px; border: 0; border-radius: 9px; background: color-mix(in oklab, var(--fg) 6%, transparent); outline: none; font-size: 15px; transition: box-shadow 240ms var(--ease); }
+.search input { width: 100%; height: 32px; padding: 0 64px 0 40px; border: 0; border-radius: 9px; background: color-mix(in oklab, var(--fg) 6%, transparent); outline: none; font-size: 15px; box-shadow: var(--edge); transition: box-shadow 240ms var(--ease); }
 .search input::placeholder { color: var(--muted); }
 .search input:focus { box-shadow: inset 0 0 0 1px var(--acc); }
 .search .hint { position: absolute; right: 8px; pointer-events: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }

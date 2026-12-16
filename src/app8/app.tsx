@@ -1193,7 +1193,9 @@ export default function App() {
   const list = useMemo(() => visibleNotes({ ...s, q: dq }), [s.doc, s.view, dq]) // eslint-disable-line react-hooks/exhaustive-deps
   const cur = s.view.kind === 'notes' ? (s.doc.notes.find((n) => n.id === sel && !n.deletedAt) ?? list[0]) : undefined
   const q = s.q.trim()
-  const canCreate = !!q && !q.startsWith('#') && !live(s.doc).some((n) => titleOf(n).toLowerCase() === q.toLowerCase())
+  // in a folder only a note of that folder blocks the title: another folder may have its own "Ideas"
+  const here = s.view.kind === 'notes' ? s.view.folder : null
+  const canCreate = !!q && !q.startsWith('#') && !live(s.doc).some((n) => (!here || n.folder === here) && titleOf(n).toLowerCase() === q.toLowerCase())
 
   // theme
   useEffect(() => {
