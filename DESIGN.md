@@ -31,10 +31,11 @@ calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/ap
 - **Search or create**: typing filters titles and text; ↑↓ moves; Enter opens the selected note, or
   makes a note with that title when nothing matches.
 - **Sidebar**: a tree with branch lines (├─ for middle children, a rounded ╰─ for the last), drawn as
-  one SVG path so no stroke is drawn twice. Notes, Tasks (Today, This week), Folders, Tags (the five
-  most used, then "Show more"), and Subscriptions, Trash, Settings at the foot. Closing it lets the
+  one SVG path so no stroke is drawn twice. Folders, then Inbox, with the notes as the tree's leaves
+  (a folder's sub-folders, then its notes by title; finished notes leave it): a click on a folder
+  folds it, a click on a note opens it. Subscriptions, Trash, Settings at the foot. Closing it lets the
   page slide over it and leaves an icon rail, the icons exactly where they were.
-- **Note list**: one flat list, last edited first, never grouped. A row: the title (two lines at most, never cut short at one),
+- **Note list**: only while searching, and as a phone's one column. One flat list, last edited first, never grouped. A row: the title (two lines at most, never cut short at one),
   two lines of its text when it has any, then a quiet line with when it was edited, its folder (icon
   in its colour, then the path; inside a folder only a sub-folder's name, none for its own notes), and a small bar of ticked checkboxes ("2/6") when it has any.
 - **Note**: the title is a field of its own; under it one quiet row of properties (Date, Folder, tags,

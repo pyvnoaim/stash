@@ -48,11 +48,12 @@ const notesView: View = { kind: 'notes', folder: null, tag: null, only: 'inbox' 
 const startDoc: Doc = read(DOC_KEY, empty)
 /** The page and note saved at AT_KEY, as long as they still exist: a deleted note or folder, or a Mac-only page outside the app, opens on Notes. */
 function startAt(doc: Doc): { view: View, sel: string | null } {
-  const at = read<{ view: View, sel: string | null }>(AT_KEY, { view: { kind: 'tasks' }, sel: null })
+  const at = read<{ view: View, sel: string | null }>(AT_KEY, { view: notesView, sel: null })
   const v = at.view
   const inApp = !!(window as { webkit?: { messageHandlers?: { stash?: unknown } } }).webkit?.messageHandlers?.stash
   const ok = v && typeof v.kind === 'string'
     && (v.kind !== 'notes' || !v.folder || doc.folders.some((f) => f.id === v.folder))
+    && v.kind !== 'tasks' && v.kind !== 'graph' // no longer in the sidebar
     && ((v.kind !== 'clips' && v.kind !== 'writing') || inApp)
   const sel = doc.notes.some((n) => n.id === at.sel && !n.deletedAt) ? at.sel : null
   return { view: ok ? v : notesView, sel }
