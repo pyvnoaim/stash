@@ -121,7 +121,7 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
         <span className="muted bt-updated">Paper money on real Hyperliquid prices · {down ? 'not answering right now' : `prices ${data.prices && data.prices > now ? secs(data.prices) : clock(now)}`}</span>
       </div>
       <div className="group bt-teams">
-        {([['slow', 'Slow team', '1h and 4h candles, up to 5% risk, 3x'], ['fast', 'Fast team', '5m and 15m candles, up to 10% risk, 40x']] as const).map(([t, n, what]) => (
+        {([['slow', 'Slow team', '1h and 4h candles, up to 5% risk, 3x'], ['fast', 'Fast team', '15m candles, up to 10% risk, 5x']] as const).map(([t, n, what]) => (
           <div key={t} className="srow">
             <span className="lbl">{n}<small>{data.bots.filter((b) => (b.team ?? 'slow') === t && b.alive).length} alive · {what}</small></span>
             <b className={'bt-tpnl ' + tone(teamPnl(t))}>{signed(teamPnl(t))}</b>
