@@ -143,6 +143,30 @@ export function mentionIn(body: string, title: string): { at: number, len: numbe
 }
 
 /** `#tag` words in the text, lower case, each once. A heading's `# ` is not a tag, nor is `#8673`. */
+/** Whether a note answers a search: every word typed is in its text or its folder's path, in any order.
+ *  2 when title and path hold them all (the note is named by the search), 1 for the text, 0 for no. */
+export function hits(q: string, body: string, path: string): 0 | 1 | 2 {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean)
+  const text = body.toLowerCase(), name = path.toLowerCase() + ' ' + text.split('\n', 1)[0]
+  return words.every((w) => name.includes(w)) ? 2 : words.every((w) => name.includes(w) || text.includes(w)) ? 1 : 0
+}
+
+const ITEM = /^\s*([-*+]|\d+[.)]) /
+/** Adds each line of `text` to a note's own list: the one above its first heading or rule, before
+ *  a last line of tags. As bullets, or as checkboxes where that list is one. */
+export function addLines(body: string, text: string) {
+  const ls = body.split('\n')
+  let code = false   // a # or --- between ``` fences is code, not the list's end
+  const stop = ls.findIndex((l, i) => (/^\s*```/.test(l) && (code = !code), i > 0 && !code) && /^(#{1,3} |(-{3,}|\*{3,}|_{3,})\s*$)/.test(l))
+  let at = stop < 0 ? ls.length : stop
+  while (at > 1 && /^\s*(#[\p{L}\p{N}_-]+\s*)*$/u.test(ls[at - 1])) at--
+  const head = ls.slice(0, at), tail = ls.slice(at), last = head[at - 1]
+  const box = /^\s*- \[[ xX]\] /.test(last) ? '- [ ] ' : '- '
+  const items = text.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => (/^- \[[ xX]\] /.test(l) ? l : box + l.replace(ITEM, '')))
+  if (!items.length) return body
+  return [...head, ...(at > 1 && ITEM.test(last) ? [] : ['']), ...items, ...(tail[0]?.trim() ? [''] : []), ...(tail.length ? tail : [''])].join('\n')
+}
+
 export const tagsOf = (body: string) =>
   [...new Set([...body.matchAll(/(?:^|\s)#(\p{L}[\p{L}\p{N}_-]*)/gu)].map((m) => m[1].toLowerCase()))]
 

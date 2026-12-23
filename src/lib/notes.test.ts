@@ -1,6 +1,6 @@
 // npm test — the Stash 7 → 8 migration: nothing may go missing on the way over
 import assert from 'node:assert/strict'
-import { account, mentionIn, migrate, nearestColor, relink, resolveDay, tagsOf, titleOf, withDue } from './notes.ts'
+import { addLines, hits, account, mentionIn, migrate, nearestColor, relink, resolveDay, tagsOf, titleOf, withDue } from './notes.ts'
 
 const item = (p: Record<string, unknown>) => ({
   id: 'i', type: 'idea', text: 'x', note: '', pid: null, due: null, at: null, repeat: null,
@@ -113,3 +113,17 @@ assert.equal(mentionIn('# x\n\nsee https://x.com/bike and [shop](https://x.com/b
 assert.equal(mentionIn('# x\n\nrun `bike --fast`', 'Bike'), null)
 assert.equal(mentionIn('# x\n\n#bike and the bike', 'Bike')?.at, '# x\n\n#bike and the bike'.lastIndexOf('bike'))
 assert.equal(nearestColor('none'), null)
+
+// a line added lands in the note's own list, not under its last heading
+assert.equal(addLines('# todo\n\n- a\n- b\n\n---\n\n## Plan\n- [ ] x\n', 'c'), '# todo\n\n- a\n- b\n- c\n\n---\n\n## Plan\n- [ ] x\n')
+assert.equal(addLines('# ideas\n\n- a', '- one\n\n* two'), '# ideas\n\n- a\n- one\n- two\n')
+assert.equal(addLines('# ideas\n\n', 'a'), '# ideas\n\n- a\n\n')
+assert.equal(addLines('# list\n- [x] a\n\n#tag\n', 'b'), '# list\n- [x] a\n- [ ] b\n\n#tag\n')
+assert.equal(addLines('# t\n## Plan\n- x\n', 'a'), '# t\n\n- a\n\n## Plan\n- x\n')
+assert.equal(addLines('# t\n\nsome text\n', '- [ ] a'), '# t\n\nsome text\n\n- [ ] a\n')
+assert.equal(addLines('# t\n', ' \n'), '# t\n')
+assert.equal(addLines('# t\n\n- a\n\n```\nnpm ci\n# install\n```\n', 'b'), '# t\n\n- a\n\n```\nnpm ci\n# install\n```\n\n- b\n')
+// a search is words in any order, the folder's included
+assert.equal(hits('kova ideas', '# ideas\n\n- a', 'Projects / kova'), 2)
+assert.equal(hits('pointer kova', '# ideas\n\n- Mouse Pointer', 'Projects / kova'), 1)
+assert.equal(hits('kova stripe', '# ideas\n\n- a', 'Projects / kova'), 0)

@@ -6,10 +6,11 @@
 import type { Kept } from '../lib/writing.ts'
 import { getState, setUi, setView, toast } from './store.ts'
 
-type Op = { op: 'relaunch' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number }
+export type WritingMode = 'on' | 'quiet' | 'off'
+type Op = { op: 'relaunch' } | { op: 'hide' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number }
   | { op: 'clips' } | { op: 'copyClip', id: string } | { op: 'removeClip', id: string } | { op: 'clearClips' }
   | { op: 'pinClip', id: string, on: boolean } | { op: 'clipImage', id: string } | { op: 'appIcon', bundle: string } | { op: 'writing' }
-  | { op: 'writingAuto', on?: boolean }
+  | { op: 'writingMode', mode?: WritingMode } | { op: 'writingAuto' }
 const handler = (window as { webkit?: { messageHandlers?: { stash?: { postMessage(m: Op): Promise<unknown> } } } }).webkit?.messageHandlers?.stash
 export const mac = !!handler
 const native = (m: Op) => void handler?.postMessage(m).catch(() => {})
@@ -17,7 +18,7 @@ const native = (m: Op) => void handler?.postMessage(m).catch(() => {})
 /* ---------- the clipboard: kept by the app, on this Mac only (Stash.swift, Clipboard) ---------- */
 export interface Clip {
   id: string, kind: 'text' | 'link' | 'image' | 'file', text: string, app?: string | null, date: number, bundle?: string | null
-  thumb?: string | null, image?: string | null, path?: string | null, pinned?: boolean | null, title?: string | null
+  thumb?: string | null, image?: string | null, path?: string | null, paths?: string[] | null, pinned?: boolean | null, title?: string | null
   source?: string | null, rich?: string[] | null, secret?: boolean | null, cut?: boolean | null
 }
 /** Pictures come straight off disk through the Mac app's own scheme (Stash.swift, Clipboard.Files). */
@@ -58,10 +59,14 @@ export const readWriting = async (): Promise<Kept[]> => {
   if (!handler) return []
   try { return JSON.parse(String(await handler.postMessage({ op: 'writing' }))) } catch { return [] }
 }
-/** Whether English is checked while typing; given `on`, sets it first. An app too old to know answers on. */
-export const writingAuto = async (on?: boolean): Promise<boolean> => {
-  if (!handler) return false
-  try { return (await handler.postMessage({ op: 'writingAuto', on })) !== false } catch { return true }
+/** How English is checked while typing; given `mode`, sets it first. */
+export const writingMode = async (mode?: WritingMode): Promise<WritingMode> => {
+  if (!handler) return 'off'
+  try { return (await handler.postMessage({ op: 'writingMode', mode })) as WritingMode } catch {
+    // an app from before 8.14: how it stands, unchanged. It updates itself within hours
+    if (mode) toast('This needs the new Mac app. It installs itself, then asks for a restart.')
+    try { return (await handler.postMessage({ op: 'writingAuto' })) === false ? 'off' : 'on' } catch { return 'on' }
+  }
 }
 /** Told each time a fix is kept. */
 export const onWriting = (f: () => void) => {
@@ -93,6 +98,8 @@ export function startMac(focusSearch: () => void) {
   addEventListener('stash:menu', (e) => {
     const what = (e as CustomEvent).detail
     if (what === 'search' || what === 'palette') focusSearch()
+    else if (what === 'clips-again' && getState().view.kind === 'clips') native({ op: 'hide' })
+    else if (what === 'clips' || what === 'clips-again') { setView({ kind: 'clips' }); focusSearch() }
     else if (what === 'settings') setView({ kind: 'settings' })
     else if (what === 'sidebar') setUi({ sidebar: !getState().ui.sidebar })
   })

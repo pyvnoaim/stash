@@ -72,14 +72,28 @@ export function merge3(base: string, ours: string, theirs: string): { text: stri
   return { text: out.join('\n'), clash }
 }
 
+/** Every line of two texts, in order, the ones they share once. */
+function union(ours: string, theirs: string) {
+  const a = ours.split('\n'), b = theirs.split('\n'), out: string[] = []
+  let i = 0, j = 0
+  for (const [x, y] of [...lcs(a, b), [a.length, b.length]]) {
+    out.push(...a.slice(i, x), ...b.slice(j, y), ...a.slice(x, x + 1))
+    i = x + 1; j = y + 1
+  }
+  return out.join('\n')
+}
 
 /**
  * Three-way merge of a record's fields: a field the newer write left as it was in `base` keeps the
  * stored value (another device changed it); otherwise the newer write's value wins. `body` is merged
- * line by line. Without a base to compare against, the newer write is taken whole.
+ * line by line. Without a base to compare against, the newer write's fields are taken, and a note's
+ * text keeps every line of both: a line too many can be deleted, one lost cannot be had back.
  */
 export function mergeFields(base: Record<string, unknown> | null, ours: Record<string, unknown>, theirs: Record<string, unknown>) {
-  if (!base) return { data: theirs, clash: false }
+  if (!base) {
+    if (typeof ours.body !== 'string' || typeof theirs.body !== 'string') return { data: theirs, clash: false }
+    return { data: { ...theirs, body: union(ours.body, theirs.body) }, clash: ours.body !== theirs.body }
+  }
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
   const out: Record<string, unknown> = {}
   let clash = false
@@ -91,7 +105,8 @@ export function mergeFields(base: Record<string, unknown> | null, ours: Record<s
       continue
     }
     const v = same(theirs[k], base[k]) ? ours[k] : theirs[k]
-    if (!same(theirs[k], base[k]) && !same(ours[k], base[k]) && !same(ours[k], theirs[k])) clash = true
+    // every write moves `edited`: two of them are no disagreement
+    if (k !== 'edited' && !same(theirs[k], base[k]) && !same(ours[k], base[k]) && !same(ours[k], theirs[k])) clash = true
     if (v !== undefined) out[k] = v
   }
   return { data: out, clash }

@@ -77,7 +77,7 @@ bumping the version first, then rerunning `macos/build.sh` — the zip carries t
 app only updates when `mac.json` names a newer one.
 
 Writing's logic (when a hint shows and goes, where its underlines stand, the prompts) sits in `Stash.swift` between the
-"writing core" marks, and `macos/check.sh` runs it without the app; `macos/check.sh --model` also
+"writing core" marks, and `macos/check.sh` runs it without the app (the Clipboard's rules too, between "clipboard core" marks); `macos/check.sh --model` also
 scores the prompt on sentences with known answers. Run both after touching it, and add a sentence
 to `macos/check.swift` for every wrong hint found.
 

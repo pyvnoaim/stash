@@ -13,18 +13,19 @@
 ---
 
 One screen: a search field across the top, a sidebar with every note in its folder, and the open
-note beside it. Type to find a note, or type a title that does not exist yet and press Enter to make
-one. Notes are markdown, styled as you type. Everything works offline and syncs to your own server.
+note beside it. New puts a line in a note you keep, or makes a note. Notes are markdown, styled as you type. Everything works offline and syncs to your own server.
 
-- **Search or create**: `⌘F` jumps to the field from anywhere; ↑↓ and Enter open a note
+- **New**: a thought and where it goes, as a bullet in a project's `ideas` or `todo`, or as a note of its own
+- **Search**: every note, by words in its title, folder or text, in any order
+- **History**: older versions of a note, to read or bring back
 - **Notes**: markdown with `- [ ]` checkboxes, `#tags`, `[[links]]` and pasted pictures; `@friday` after a checkbox dates it
 - **Folders**: the sidebar is a tree with the notes as its leaves; drag a note onto a folder to move it. A note without a folder is in the Inbox
 - **Today's note**: `⌘D` opens the note titled with today's date, or makes it
 - **Subscriptions**: what goes out and comes in each month, edited in place
 - **From Claude**: an MCP server Claude Code signs into with a revocable key; it reads, writes and files notes
 - **Mac app**: a native window around the site, with the sidebar material behind it, that updates itself. It adds:
-  - **Clipboard**: what you copy on this Mac, kept on this Mac only
-  - **Writing**: checks your English as you type in any app, or on `⌥⌘E`, and keeps the fixes to practise
+  - **Clipboard**: what you copy on this Mac, kept on this Mac only; `⌥⌘V` opens it from any app
+  - **Writing**: checks your English as you type in any app, or on `⌥⌘E`, and keeps your mistakes to practise; set to Quiet it shows nothing while you type
 - **Bots**: the owner's paper trading bots (`~/dev/hyperevo`), shown only to the owner's account
 
 ## Run it

@@ -4,7 +4,7 @@
  * sync to the server comes with the rebuilt server.
  */
 import { useSyncExternalStore } from 'react'
-import { FOLDER_COLORS, mentionIn, migrate, nearestColor, relink, tagsOf, titleOf, type Doc, type Folder, type Note } from '../lib/notes.ts'
+import { addLines, FOLDER_COLORS, hits, mentionIn, migrate, nearestColor, relink, tagsOf, titleOf, type Doc, type Folder, type Note } from '../lib/notes.ts'
 
 export type { Doc, Folder, Note }
 export { FOLDER_COLORS, tagsOf, titleOf }
@@ -117,19 +117,28 @@ export function inFolder(d: Doc, id: string) {
   return (n: Note) => !!n.folder && kids.has(n.folder)
 }
 
+/** In no folder, or in one deleted on another device: such a note belongs to the Inbox, not nowhere. */
+export const homeless = (d: Doc) => (n: Note) => !n.folder || !d.folders.some((f) => f.id === n.folder)
+
 export function visibleNotes(s: State): Note[] {
   const q = s.q.trim().toLowerCase()
   let list = live(s.doc)
-  if (s.view.kind === 'notes' && s.view.folder) list = list.filter(inFolder(s.doc, s.view.folder))
-  // a search looks through every note, whatever list it was typed over
-  if (s.view.kind === 'notes' && s.view.only && !q) list = list.filter(isInbox)
-  if (s.view.kind === 'notes' && s.view.tag) list = list.filter((n) => factsOf(n).tags.includes(s.view.kind === 'notes' ? s.view.tag! : ''))
+  // a note the search names (title and folder) comes before one that only mentions it
+  const ranks = new Map<Note, number>()
+  const rank = (n: Note) => {
+    if (!q || q.startsWith('#')) return 0
+    let r = ranks.get(n)
+    if (r === undefined) ranks.set(n, r = hits(q, n.body, n.folder ? folderPath(s.doc, n.folder) : ''))
+    return r
+  }
+  // a search looks through every note, whatever folder or list it was typed over
+  if (s.view.kind === 'notes' && s.view.folder && !q) list = list.filter(inFolder(s.doc, s.view.folder))
+  if (s.view.kind === 'notes' && s.view.only && !q) list = list.filter((n) => !n.done && homeless(s.doc)(n))
+  if (s.view.kind === 'notes' && s.view.tag && !q) list = list.filter((n) => factsOf(n).tags.includes(s.view.kind === 'notes' ? s.view.tag! : ''))
   if (q) list = q.startsWith('#') ? list.filter((n) => factsOf(n).tags.includes(q.slice(1)))
-    : list.filter((n) => factsOf(n).lower.includes(q))
-  return [...list].sort((a, b) => b.edited - a.edited)
+    : list.filter((n) => rank(n))
+  return [...list].sort((a, b) => rank(b) - rank(a) || b.edited - a.edited)
 }
-
-export const isInbox = (n: Note) => !n.folder && !n.done
 
 export const folderPath = (d: Doc, id: string | null): string => {
   const f = d.folders.find((x) => x.id === id)
@@ -216,12 +225,22 @@ export const select = (id: string | null) => {
   set({ sel: id, view: state.view.kind === 'notes' ? state.view : folder ? { kind: 'notes', folder, tag: null } : notesView })
 }
 
-export function create(title: string, folder: string | null = state.view.kind === 'notes' ? state.view.folder : null) {
-  const n: Note = { id: uid(), body: `# ${title.trim()}\n\n`, folder, due: null, created: now(), edited: now() }
+export function create(title: string, folder: string | null = state.view.kind === 'notes' ? state.view.folder : null, text = '') {
+  const n: Note = { id: uid(), body: `# ${title.trim()}\n\n${text}`, folder, due: null, created: now(), edited: now() }
   set({ doc: { ...state.doc, notes: [n, ...state.doc.notes] }, sel: n.id, q: '', view: state.view.kind === 'notes' ? state.view : notesView })
   return n.id
 }
 export const setBody = (id: string, body: string) => withNote(id, (n) => (n.body === body ? n : { ...n, body, edited: now() }))
+/** Adds lines to a note's own list, from the New box. */
+export function addTo(id: string, text: string) {
+  const n = state.doc.notes.find((x) => x.id === id)
+  if (!n) return
+  const body = addLines(n.body, text)
+  setBody(id, body)
+  toast(`Added to ${pathOf(state.doc, n)}`, undoBodies(new Map([[id, [n.body, body]]])))
+}
+/** A note by where it is: "Projects / kova / ideas". */
+export const pathOf = (d: Doc, n: Note) => (n.folder ? folderPath(d, n.folder) + ' / ' : '') + (titleOf(n) || 'Untitled')
 export const setTitle = (id: string, title: string) => withNote(id, (n) => {
   const rest = n.body.includes('\n') ? n.body.slice(n.body.indexOf('\n')) : '\n\n'
   return { ...n, body: '# ' + title + rest, edited: now() }
@@ -284,7 +303,7 @@ export function remove(id: string) {
   toast(`Deleted “${titleOf(n) || 'Untitled'}”`, () => { withNote(id, (x) => { const { deletedAt: _, ...rest } = x; return rest }); set({ sel: id }); closeToast() })
 }
 /* Put back what an edit to other notes changed, each note only if nobody touched it since. */
-const undoBodies = (was: Map<string, [before: string, after: string]>) => () => {
+export const undoBodies = (was: Map<string, [before: string, after: string]>) => () => {
   set({ doc: { ...state.doc, notes: state.doc.notes.map((n) => { const w = was.get(n.id); return w && n.body === w[1] ? { ...n, body: w[0] } : n }) } })
   closeToast()
 }

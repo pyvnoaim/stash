@@ -55,6 +55,44 @@ const base = s.pull(1, 0).records.find((r) => r.id === 'ok')!
 s.push(1, [{ kind: 'note', id: 'ok', base: base.seq, data: { ...base.data, folder: 'p', deletedAt: 99 } }])
 const stale = s.push(1, [{ kind: 'note', id: 'ok', base: base.seq, data: { ...base.data, body: '# Fine\n\nmore\n' } }])
 assert.deepEqual({ folder: stale.records[0].data!.folder, deletedAt: stale.records[0].data!.deletedAt, body: stale.records[0].data!.body }, { folder: 'p', deletedAt: 99, body: '# Fine\n\nmore\n' })
+// a device that was away for hundreds of saves still merges; one whose base is gone keeps the lines of both
+let clock = 0
+for (const saves of [40, 260]) {
+  const id = 'long' + saves, N = (b: string) => ({ id, body: b, edited: ++clock })
+  const put = (base: number | null, b: string) => s.push(1, [{ kind: 'note', id, base, data: N(b) }])
+  const away = put(null, '# todo\n\nold\nend').records[0].seq
+  let at = away
+  for (let i = 1; i <= saves; i++) at = put(at, `# todo\n\nold\nmac ${i}\nend`).records[0].seq
+  const late = put(away, '# todo\n\nphone\nold\nend')
+  assert.equal(late.records[0].data!.body, `# todo\n\nphone\nold\nmac ${saves}\nend`)
+  assert.equal(late.clashes.length, saves > 200 ? 1 : 0)
+}
+// History: one version per ten minutes of work, the newest of them, and its text
+{
+  const h = s.history(1, 'long40')
+  assert.ok(h.length === 1 || h.length === 2)
+  assert.match(s.version(1, 'long40', h[0].seq)!, /phone/)
+  assert.equal(s.version(2, 'long40', h[0].seq), null, 'another account sees none of it')
+  // what a clash or a big deletion took is listed, though newer versions share its ten minutes
+  const put = (base: number | null, body: string) => s.push(1, [{ kind: 'note', id: 'c', base, data: { id: 'c', body, edited: ++clock } }])
+  const a = put(null, '# c\n\nx').records[0].seq, mac = put(a, '# c\n\nmac').records[0].seq, won = put(a, '# c\n\nphone')
+  assert.deepEqual(won.clashes, ['c'])
+  const long = put(won.records[0].seq, '# c\n\n' + 'words '.repeat(30)).records[0].seq
+  put(long, '# c\n')
+  const seqs = s.history(1, 'c').map((v) => v.seq)
+  assert.ok(seqs.includes(mac) && seqs.includes(long), 'the lost text can be found: ' + seqs)
+  // a first write whose answer never came back is typed on, not doubled
+  s.push(1, [{ kind: 'note', id: 'd', base: null, data: { id: 'd', body: '# d\n\ncall the bank' } }])
+  const again = s.push(1, [{ kind: 'note', id: 'd', base: null, data: { id: 'd', body: '# d\n\ncall the bank tomorrow' } }])
+  assert.deepEqual([again.records[0].data!.body, again.clashes], ['# d\n\ncall the bank tomorrow', []])
+  // older ones thin out to hours, then days, then go
+  const add = db.prepare("insert into revs (user, kind, id, seq, ts, json) values (1, 'note', 'old', ?, ?, '{\"body\":\"x\"}')")
+  const day = 864e5, noon = Math.floor(Date.now() / day) * day - 20 * day
+  add.run(-9, noon - 100 * day); add.run(-8, noon); add.run(-7, noon + 60_000); add.run(-6, noon + day)
+  let b: number | null = null
+  for (let i = 0; i < 201; i++) b = s.push(1, [{ kind: 'note', id: 'old', base: b, data: { id: 'old', body: 'v' + i } }]).records[0].seq
+  assert.deepEqual((db.prepare("select seq from revs where id = 'old' and seq < 0 order by seq").all() as { seq: number }[]).map((r) => r.seq), [-7, -6])
+}
 // and the account is live on Stash 8 from its first record
 assert.equal(s.live(1), true)
 assert.equal(s.live(2), false)

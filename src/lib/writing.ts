@@ -5,7 +5,10 @@
  */
 export interface Kept { id: string, date: number, app?: string | null, bundle?: string | null, from: string, to: string, reason: string,
   /** The whole sentence as typed, and as it should read: there on fixes kept since 8.8, and what Practice asks for. */
-  sentence?: string | null, fixed?: string | null }
+  sentence?: string | null, fixed?: string | null, typo?: boolean | null }
+
+/** A slip of the finger, not a habit of the language. Before 8.14 nothing said so: one word, with no rule. */
+export const isTypo = (k: Kept) => k.typo ?? (!k.reason && !/\s/.test(k.from))
 
 const words = (s: string) => s.split(/\s+/).filter(Boolean)
 
@@ -22,6 +25,7 @@ export function patternOf(from: string, to: string): string {
 export function patterns(kept: Kept[], top = 3): { rule: string, count: number, reason: string }[] {
   const by = new Map<string, { rule: string, count: number, reason: string }>()
   for (const k of kept) {
+    if (isTypo(k)) continue
     const rule = patternOf(k.from, k.to)
     const p = by.get(rule)
     if (p) p.count++

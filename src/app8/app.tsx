@@ -7,10 +7,10 @@ import * as core from '../lib/core.ts'
 import { mentionIn, resolveDay } from '../lib/notes.ts'
 import { signIn } from './sync.ts'
 import { BotsSheet, useHasBots } from './bots.tsx'
-import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingAuto, type Clip } from './mac.ts'
+import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingMode, type Clip, type WritingMode } from './mac.ts'
 import { patterns, type Kept, drills, sameSentence } from '../lib/writing.ts'
 import {
-  addFolder, placeFolder, sortFolders, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move,
+  addFolder, addTo, homeless, undoBodies, pathOf, placeFolder, sortFolders, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move,
   linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
   useStore, visibleNotes, type Doc, type Note, type State,
 } from './store.ts'
@@ -55,13 +55,13 @@ const NoteRow = memo(function NoteRow({ n, on, act, folder, color }: { n: Note, 
     </button>
   )
 })
-interface RowActions { open: (id: string) => void, go: (id: string) => void, menu: (id: string, x: number, y: number) => void, drag: (id: string | null) => void }
+interface RowActions { add: (folder: string | null) => void, open: (id: string) => void, go: (id: string) => void, menu: (id: string, x: number, y: number) => void, drag: (id: string | null) => void }
 const words = (s: string) => s.replace(/[#*[\]@>-]/g, ' ').split(/\s+/).filter(Boolean).length
 /** the note's text without its title line */
 const textOf = (n: Note) => { const i = n.body.indexOf('\n'); return i < 0 ? '' : n.body.slice(i + 1).replace(/^\n/, '') }
 
 /* ---------- the sidebar: a tree, each child hung off its parent's icon ---------- */
-interface Node { note?: string, folder?: string, color?: string, add?: () => void, key: string, label: string, icon: LucideIcon | null, n?: number | string, late?: boolean, on?: boolean, go?: () => void, fold?: string, kids?: Node[], mt?: boolean, more?: boolean, drop?: string | null }
+interface Node { addLabel?: string, note?: string, folder?: string, color?: string, add?: () => void, key: string, label: string, icon: LucideIcon | null, n?: number | string, late?: boolean, on?: boolean, go?: () => void, fold?: string, kids?: Node[], mt?: boolean, more?: boolean, drop?: string | null }
 interface Row extends Node { depth: number, d: string, open: boolean }
 /* The whole tree's lines are one path in one SVG, every point drawn once: drawn row by row, the
    see-through ends of neighbouring pieces overlapped by a fraction of a pixel and showed as seams. */
@@ -129,11 +129,12 @@ function Sidebar({ s, off, dragging, act, cur }: { s: State, off: boolean, dragg
   const noteNode = (n: Note): Node => ({ key: 'n:' + n.id, note: n.id, label: titleOf(n) || 'Untitled', icon: null, on: v.kind === 'notes' && cur === n.id, go: () => act.go(n.id) })
   const folderNode = (f: Doc['folders'][number]): Node => {
     const kids = [...sortFolders(s.doc.folders.filter((k) => k.parent === f.id)).map(folderNode), ...notes.filter((n) => n.folder === f.id).map(noteNode)]
-    return { key: f.id, folder: f.id, color: folderColor(s.doc, f.id), label: f.name, icon: P.folder, drop: f.id, kids, fold: kids.length ? 'f:' + f.id : undefined }
+    return { key: f.id, folder: f.id, color: folderColor(s.doc, f.id), label: f.name, icon: P.folder, drop: f.id, add: () => act.add(f.id), addLabel: `New in ${f.name}`, kids, fold: kids.length ? 'f:' + f.id : undefined }
   }
-  const inbox = notes.filter((n) => !n.folder).map(noteNode)
+  const inbox = notes.filter(homeless(s.doc)).map(noteNode)
   const tree: Node[] = [
-    { key: 'folders', label: 'Folders', icon: P.folder, fold: 'folders', add: () => { setUi({ fold: { ...s.ui.fold, folders: false } }); setEditing(addFolder(null)) }, kids: sortFolders(s.doc.folders.filter((f) => !f.parent)).map(folderNode) },
+    { key: 'new', label: 'New', icon: Plus, go: () => act.add(null) },
+    { key: 'folders', label: 'Folders', icon: P.folder, mt: true, fold: 'folders', add: () => { setUi({ fold: { ...s.ui.fold, folders: false } }); setEditing(addFolder(null)) }, kids: sortFolders(s.doc.folders.filter((f) => !f.parent)).map(folderNode) },
     { key: 'inbox', label: 'Inbox', icon: Inbox, mt: true, drop: null, kids: inbox, fold: inbox.length ? 'inbox' : undefined },
   ]
   const toggle = (k: string) => setUi({ fold: { ...s.ui.fold, [k]: !s.ui.fold[k] } })
@@ -159,7 +160,7 @@ function Sidebar({ s, off, dragging, act, cur }: { s: State, off: boolean, dragg
             <Icon d={P.chev} size={11} w={2.25} />
           </button>
         )}
-        {r.add && <button type="button" className="add" aria-label="New folder" title="New folder" onClick={r.add}><Icon d={Plus} size={14} w={1.75} /></button>}
+        {r.add && <button type="button" className={'add' + (r.fold && r.depth ? ' two' : '')} aria-label={r.addLabel ?? 'New folder'} title={r.addLabel ?? 'New folder'} onClick={r.add}><Icon d={Plus} size={14} w={1.75} /></button>}
         {editing === r.key && r.folder ? (
           <input
             className="rename" aria-label="Folder name" autoFocus defaultValue={r.label} style={{ marginLeft: PAD[r.depth] + 26 }}
@@ -236,33 +237,52 @@ function Sidebar({ s, off, dragging, act, cur }: { s: State, off: boolean, dragg
   )
 }
 
-function Rail({ s, off }: { s: State, off: boolean }) {
+function Rail({ s, off, act }: { s: State, off: boolean, act: RowActions }) {
   const bots = useHasBots(s.auth)
-  const [pop, setPop] = useState<'folders' | 'tags' | null>(null)
+  const [pop, setPop] = useState<{ kind: 'inbox' | 'folders' | 'tags', x: number, y: number } | null>(null)
+  // beside the icon it belongs to; the mousedown stops here, or the menu closes and the click opens it again
+  const opens = (kind: 'inbox' | 'folders' | 'tags', label: string, d: LucideIcon, on: boolean) => (
+    <button type="button" className={'icon' + (pop?.kind === kind || on ? ' on' : '')} aria-label={label} title={label} aria-haspopup="menu" style={{ width: 36, height: 36 }}
+      onMouseDown={(e) => { if (pop?.kind === kind) e.stopPropagation() }}
+      onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPop(pop?.kind === kind ? null : { kind, x: r.right + 8, y: r.top }) }}><Icon d={d} size={18} /></button>
+  )
+  const notes = live(s.doc).filter((n) => !n.done).sort((a, b) => titleOf(a).localeCompare(titleOf(b)))
+  const rows: { k: string, label: string, d?: LucideIcon, color?: string, depth?: number, go?: () => void }[] = []
+  const put = (list: Note[], depth: number) => list.forEach((n) => rows.push({ k: n.id, label: titleOf(n) || 'Untitled', depth, go: () => act.go(n.id) }))
+  if (pop?.kind === 'inbox') put(notes.filter(homeless(s.doc)), 0)
+  const walk = (parent: string | null, depth: number) => sortFolders(s.doc.folders.filter((f) => (f.parent ?? null) === parent)).forEach((f) => {
+    rows.push({ k: f.id, label: f.name, d: P.folder, color: folderColor(s.doc, f.id), depth }); walk(f.id, depth + 1); put(notes.filter((n) => n.folder === f.id), depth + 1)
+  })
+  if (pop?.kind === 'folders') walk(null, 0)
   const v = s.view
   const btn = (label: string, d: LucideIcon, on: boolean, go: () => void) => (
     <button key={label} type="button" className={'icon' + (on ? ' on' : '')} aria-label={label} title={label} style={{ position: 'relative', width: 36, height: 36 }} onClick={() => { setPop(null); go() }}>
       <Icon d={d} size={18} />
     </button>
   )
-  const tags = [...new Set(live(s.doc).flatMap((n) => factsOf(n).tags))].sort()
+  if (pop?.kind === 'tags') [...new Set(live(s.doc).flatMap((n) => factsOf(n).tags))].sort().forEach((t) => rows.push({ k: t, label: t, d: P.tag, go: () => setView({ kind: 'notes', folder: null, tag: t }) }))
   return (
     <nav aria-label="Sidebar" aria-hidden={off} className={'rail' + (off ? ' off' : '')}>
-      {btn('Inbox', Inbox, v.kind === 'notes' && v.only === 'inbox', () => setView({ kind: 'notes', folder: null, tag: null, only: 'inbox' }))}
-      <button type="button" className={'icon' + (pop === 'folders' || (v.kind === 'notes' && v.folder) ? ' on' : '')} aria-label="Folders" title="Folders" style={{ width: 36, height: 36 }} onClick={() => setPop(pop === 'folders' ? null : 'folders')}><Icon d={P.folder} size={18} /></button>
-      <button type="button" className={'icon' + (pop === 'tags' || (v.kind === 'notes' && v.tag) ? ' on' : '')} aria-label="Tags" title="Tags" style={{ width: 36, height: 36 }} onClick={() => setPop(pop === 'tags' ? null : 'tags')}><Icon d={P.tag} size={18} /></button>
+      {btn('New', Plus, false, () => act.add(null))}
+      {opens('inbox', 'Inbox', Inbox, v.kind === 'notes' && v.only === 'inbox')}
+      {opens('folders', 'Folders', P.folder, v.kind === 'notes' && !!v.folder)}
+      {opens('tags', 'Tags', P.tag, v.kind === 'notes' && !!v.tag)}
       <div style={{ flex: 1 }} />
+      {mac && btn('Clipboard', ClipboardList, v.kind === 'clips', () => setView({ kind: 'clips' }))}
+      {mac && btn('Writing', SpellCheck2, v.kind === 'writing', () => setView({ kind: 'writing' }))}
       {bots && btn('Bots', BotIcon, v.kind === 'bots', () => setView({ kind: 'bots' }))}
       {btn('Subscriptions', P.subs, v.kind === 'subs', () => setView({ kind: 'subs' }))}
       {btn('Trash', P.trash, v.kind === 'trash', () => setView({ kind: 'trash' }))}
       {btn('Settings', P.settings, v.kind === 'settings', () => setView({ kind: 'settings' }))}
       {pop && (
-        <div className="popover scroll" style={{ top: pop === 'tags' ? 200 : 160, maxHeight: 360, overflow: 'auto' }}>
-          {(pop === 'folders' ? s.doc.folders.map((f) => ({ k: f.id, label: folderPath(s.doc, f.id), d: P.folder, color: folderColor(s.doc, f.id), go: () => setView({ kind: 'notes', folder: f.id, tag: null }) }))
-            : tags.map((t) => ({ k: t, label: t, d: P.tag, color: undefined as string | undefined, go: () => setView({ kind: 'notes', folder: null, tag: t }) }))).map((r) => (
-            <button key={r.k} type="button" className="nav" onClick={() => { setPop(null); r.go() }}><Icon d={r.d} style={{ color: r.color }} /><span className="one">{r.label}</span></button>
-          ))}
-        </div>
+        <Menu at={pop} onClose={() => setPop(null)}>
+          <div className="opts jump">
+            {rows.map((r) => (r.go
+              ? <button key={r.k} type="button" role="menuitem" style={{ paddingLeft: 8 + (r.depth ?? 0) * 14 }} onClick={() => { setPop(null); r.go!() }}>{r.d && <Icon d={r.d} size={15} />}<span className="one">{r.label}</span></button>
+              : <div key={r.k} className="lab" style={{ paddingLeft: 8 + (r.depth ?? 0) * 14 }}><Icon d={r.d!} size={14} style={{ color: r.color }} />{r.label}</div>))}
+            {!rows.length && <p className="muted" style={{ margin: 0, padding: '6px 8px', fontSize: 13 }}>Nothing here.</p>}
+          </div>
+        </Menu>
       )}
     </nav>
   )
@@ -399,9 +419,125 @@ function NoteMenu({ s, at, id, onClose }: { s: State, at: { x: number, y: number
   )
 }
 
+/* ---------- New: one box for a line in a note you keep, or a note of its own ---------- */
+const LAST_KEY = 'stash8-add'
+/** A modal in the browser's own top layer; a click beside it, or Esc, closes it. */
+function Dialog({ label, className, onClose, children }: { label: string, className: string, onClose: () => void, children: React.ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  // showModal puts the cursor on the first button; where there is something to write, it belongs there
+  useEffect(() => { ref.current?.showModal(); ref.current?.querySelector('textarea')?.focus() }, [])
+  return <dialog ref={ref} aria-label={label} className={'dlg ' + className} onClose={onClose} onMouseDown={(e) => {
+    // the box's own padding is the dialog too: outside is by where, not by what
+    const r = e.currentTarget.getBoundingClientRect()
+    if (e.target === e.currentTarget && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) onClose()
+  }}>{children}</dialog>
+}
+// what was being written when the box was closed without adding it
+let draftText = ''
+/** `folder`: opened from a folder's +, for a note in it. Otherwise it starts at the list of the project you are in. */
+function NewBox({ s, folder, from, text: given, onClose, onMade }: { s: State, folder: string | null, from: string | null, text?: string, onClose: () => void, onMade: (id: string, folder: string | null) => void }) {
+  const notes = useMemo(() => live(s.doc).filter((n) => !n.done), [s.doc])
+  const [to, setTo] = useState<string | null>(() => {
+    const last = notes.find((n) => n.id === localStorage.getItem(LAST_KEY))
+    const f = folder ?? from
+    if (!f) return last?.id ?? null
+    const named = (t: string) => notes.find((n) => n.folder === f && titleOf(n).toLowerCase() === t)
+    return (last?.folder === f ? last : named('ideas') ?? named('todo') ?? null)?.id ?? null
+  })
+  const [into, setInto] = useState<string | null>(folder ?? from)
+  const [mode, setMode] = useState<'line' | 'note'>(folder || given || !to ? 'note' : 'line')
+  const [text, setText_] = useState(given ?? draftText)
+  const setText = (t: string) => { setText_(t); draftText = t }
+  const [picking, setPicking] = useState(false)
+  const [q, setQ] = useState('')
+  const field = useRef<HTMLTextAreaElement>(null)
+  const target = notes.find((n) => n.id === to)
+  const ready = !!text.trim() && (mode === 'note' || !!target)
+  const add = () => {
+    if (!ready) return
+    if (mode === 'line') { addTo(target!.id, text); try { localStorage.setItem(LAST_KEY, target!.id) } catch { /* private window */ } }
+    else {
+      const [title, ...rest] = text.trim().split('\n')
+      onMade(create(title, into, rest.join('\n').trim()), into)
+    }
+    draftText = ''
+    onClose()
+  }
+  const options = mode === 'line'
+    ? notes.map((n) => ({ id: n.id as string | null, label: pathOf(s.doc, n), color: folderColor(s.doc, n.folder) }))
+    : [{ id: null as string | null, label: 'Inbox', color: undefined as string | undefined }, ...s.doc.folders.map((f) => ({ id: f.id as string | null, label: folderPath(s.doc, f.id), color: folderColor(s.doc, f.id) }))]
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean)
+  const shown = options.filter((o) => words.every((w) => o.label.toLowerCase().includes(w))).sort((a, b) => Number(!!a.id) - Number(!!b.id) || a.label.localeCompare(b.label))
+  const choose = (id: string | null) => { if (mode === 'line') setTo(id); else setInto(id); setPicking(false); setQ(''); field.current?.focus() }
+  const where = mode === 'line' ? (target ? pathOf(s.doc, target) : 'Choose a note') : into ? folderPath(s.doc, into) : 'Inbox'
+  const turn = (m: 'line' | 'note') => { setMode(m); setPicking(false); setQ(''); field.current?.focus() }
+  return (
+    <Dialog label="New" className="newbox" onClose={onClose}>
+      <div className="seg" role="group" aria-label="What to make">
+        <button type="button" aria-pressed={mode === 'line'} className={mode === 'line' ? 'on' : ''} onClick={() => turn('line')}>Add to a note</button>
+        <button type="button" aria-pressed={mode === 'note'} className={mode === 'note' ? 'on' : ''} onClick={() => turn('note')}>New note</button>
+      </div>
+      <textarea ref={field} autoFocus rows={3} aria-label={mode === 'line' ? 'What to add' : 'Title and text'} placeholder={mode === 'line' ? 'One line, or several' : 'Title'} value={text} onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); add() } }} />
+      <div className="nb-foot">
+        <button type="button" className="nb-to" aria-expanded={picking} onClick={() => setPicking(!picking)}>
+          <Icon d={mode === 'note' && !into ? Inbox : P.folder} size={15} style={{ color: folderColor(s.doc, mode === 'line' ? target?.folder ?? null : into) }} /><span className="one">{where}</span><Icon d={ChevronRight} size={13} style={{ transform: picking ? 'rotate(90deg)' : undefined }} />
+        </button>
+        <button type="button" className="btn primary" disabled={!ready} onClick={add}>{mode === 'line' ? 'Add' : 'Create'}</button>
+      </div>
+      {picking && (
+        <div className="nb-pick">
+          <input className="find" autoFocus placeholder={mode === 'line' ? 'Find a note' : 'Find a folder'} aria-label={mode === 'line' ? 'Find a note' : 'Find a folder'} value={q} onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && shown[0]) { e.preventDefault(); choose(shown[0].id) } }} />
+          <div className="opts">
+            {shown.map((o) => <button key={o.id ?? 'inbox'} type="button" aria-pressed={o.id === (mode === 'line' ? to : into)} onClick={() => choose(o.id)}><Icon d={o.id ? P.folder : Inbox} size={15} style={{ color: o.color }} /><span className="one">{o.label}</span></button>)}
+            {!shown.length && <p className="muted">Nothing by that name</p>}
+          </div>
+        </div>
+      )}
+    </Dialog>
+  )
+}
+
+/* ---------- a note's older versions, from the server ---------- */
+function HistoryBox({ note, onClose }: { note: Note, onClose: () => void }) {
+  const [list, setList] = useState<{ seq: number, ts: number }[] | null>(null)
+  const [at, setAt] = useState<{ seq: number, body: string } | null>(null)
+  const [failed, setFailed] = useState(false)
+  const get = async (q: string) => {
+    const r = await fetch(`/api/history?note=${encodeURIComponent(note.id)}${q}`, { cache: 'no-store' })
+    if (!r.ok) throw new Error(String(r.status))
+    return r.json()
+  }
+  const asked = useRef(0)
+  const open = (seq: number) => { asked.current = seq; void get('&seq=' + seq).then((v: { body: string }) => { if (asked.current === seq) { setAt({ seq, body: v.body }); setFailed(false) } }, () => setFailed(true)) }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { void get('').then((v: { versions: { seq: number, ts: number }[] }) => { setList(v.versions); if (v.versions[0]) open(v.versions[0].seq) }, () => setFailed(true)) }, [note.id])
+  const same = at?.body === note.body
+  const back = () => {
+    const was = note.body
+    setBody(note.id, at!.body)
+    toast('Older version restored', undoBodies(new Map([[note.id, [was, at!.body]]])))
+    onClose()
+  }
+  return (
+    <Dialog label="History" className="hist" onClose={onClose}>
+      <div className="hist-list scroll">
+        <b>History</b>
+        {list?.map((v) => <button key={v.seq} type="button" aria-pressed={v.seq === at?.seq} onClick={() => open(v.seq)}>{new Date(v.ts).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</button>)}
+      </div>
+      <div className="hist-text">
+        <pre className="scroll">{failed ? 'The server is not answering. History needs a connection.' : list && !list.length ? 'No older versions yet.' : at?.body.replace(/^# /, '')}</pre>
+        <div className="nb-foot"><button type="button" className="btn" onClick={onClose}>Close</button><button type="button" className="btn primary" disabled={!at || same} onClick={back}>{same ? 'This is the note now' : 'Restore this version'}</button></div>
+      </div>
+    </Dialog>
+  )
+}
+
 /* ---------- the open note ---------- */
 function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusRef: React.MutableRefObject<((end?: boolean) => void) | null>, onBack?: () => void }) {
   const [draft, setDraft] = useState('')
+  const [hist, setHist] = useState(false)
   const [pop, setPop] = useState<{ kind: 'date' | 'folder', x: number, y: number } | null>(null)
   const openPop = (kind: 'date' | 'folder', e: React.MouseEvent) => { const r = e.currentTarget.getBoundingClientRect(); setPop(pop?.kind === kind ? null : { kind, x: r.left, y: r.bottom + 6 }) }
   const due = note.due
@@ -503,11 +639,12 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
             </div>
           )}
           <div className="nfoot-row">
-            <span>Edited {ago(note.edited)} · Created {new Date(note.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+            <span>Edited {ago(note.edited)} · <button type="button" className="lnk" onClick={() => setHist(true)}>History</button> · Created {new Date(note.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
             <span>{words(textOf(note))} words</span>
           </div>
         </footer>
       </div>
+      {hist && <HistoryBox note={note} onClose={() => setHist(false)} />}
     </article>
   )
 }
@@ -515,7 +652,13 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
 /* ---------- the clipboard: newest first, by day, on this Mac only ---------- */
 type ClipKind = 'text' | 'code' | 'link' | 'email' | 'phone' | 'color' | 'image' | 'file'
 /** What a copied text is, read off its shape: a colour, an address, a number, code, or just text. */
+const kinds = new WeakMap<Clip, ClipKind>()
 function kindOf(c: Clip): ClipKind {
+  const k = kinds.get(c) ?? readKind(c)
+  kinds.set(c, k)
+  return k
+}
+function readKind(c: Clip): ClipKind {
   if (c.kind !== 'text') return c.kind
   const s = c.text.trim()
   if (/^(#[0-9a-f]{3}|#[0-9a-f]{4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgba?|hsla?|oklch|oklab)\([^)]{3,60}\))$/i.test(s)) return 'color'
@@ -577,6 +720,8 @@ function WritingSheet() {
     load()
     return onWriting(load)
   }, [])
+  const [mode, setMode] = useState<WritingMode | null>(null)
+  useEffect(() => { void writingMode().then(setMode) }, [])
   const list = kept ?? []
   const week = list.filter((k) => Date.now() - k.date < 7 * 864e5).length
   const habits = patterns(list)
@@ -589,8 +734,9 @@ function WritingSheet() {
   return (
     <section className="sheet" aria-label="Writing"><div className="sheet-scroll scroll"><div className="tasks">
       <div className="wr-head">
-        <div><h1>Writing</h1><p className="muted" style={{ margin: '6px 0 0' }}>Stash checks your English as you type, or when you press <kbd className="cap">⌥⌘E</kbd>. The fixes you make show up here, and their sentences come back as practice.</p></div>
-        {week > 0 && <span className="muted" style={{ fontSize: 13 }}>{week} {week === 1 ? 'fix' : 'fixes'} this week</span>}
+        <div><h1>Writing</h1><p className="muted" style={{ margin: '6px 0 0' }}>{mode === 'off' ? 'Stash does not check your English while you type' : mode === 'quiet' ? 'Stash checks your English while you type, without showing anything' : 'Stash checks your English as you type'}{mode === 'off' ? ', only' : ', or'} when you press <kbd className="cap">⌥⌘E</kbd>. What you fix, and mistakes you sent, show up here and come back as practice.</p>
+          {mode === 'off' && <button type="button" className="btn" style={{ marginTop: 12 }} onClick={() => void writingMode('quiet').then(setMode)}>Check quietly</button>}</div>
+        {week > 0 && <span className="muted" style={{ fontSize: 13 }}>{week} this week</span>}
       </div>
       {practice.length > 0 && <Practice list={practice} />}
       {habits.length > 0 && (
@@ -603,7 +749,7 @@ function WritingSheet() {
       )}
       <section className="wr-sec">
         <h2>Recent</h2>
-        {kept && !list.length && <p className="muted">Nothing kept yet. Write something in any app, and fix what gets underlined.</p>}
+        {kept && !list.length && <p className="muted">Nothing here yet. Write something in English in any app.</p>}
         {list.slice(0, 100).map((k) => (
           <div key={k.id} className="wr-row">
             <span><s className="muted">{k.from}</s> → <b>{k.to}</b></span>
@@ -615,6 +761,30 @@ function WritingSheet() {
     </div></div></section>
   )
 }
+
+const copyBack = async (c: Clip) => { toast(await copyClip(c.id) ? (c.kind === 'image' ? 'Picture copied' : 'Copied') : c.kind === 'file' ? `Not copied: ${c.paths ? 'one of these files' : 'the file'} was moved or deleted` : 'Not copied: it is no longer there') }
+/** One row, memoised on its clip: an arrow key redraws two of up to 1200, not all of them. */
+const ClipRow = memo(function ClipRow({ c, on, secret, pick }: { c: Clip, on: boolean, secret: boolean, pick: (id: string) => void }) {
+  const k = kindOf(c)
+  const host = k === 'link' ? URL.parse(c.text)?.hostname.replace(/^www\./, '') : null
+  return (
+    <button type="button" className={'item clip-row' + (on ? ' on' : '')} onClick={() => pick(c.id)} onFocus={() => pick(c.id)} onDoubleClick={() => void copyBack(c)}>
+      {secret ? <span className="clip-icon"><Icon d={Lock} size={15} /></span>
+        : thumbUrl(c) ? <img className="clip-thumb" src={thumbUrl(c)!} alt="" loading="lazy" />
+        : k === 'color' ? <span className="clip-icon" style={{ background: c.text.trim() }} />
+        : <span className="clip-icon"><Icon d={CLIP_ICON[k]} size={15} /></span>}
+      <span className="clip-body">
+        <span className={'clip-line' + (k === 'code' && !secret ? ' mono' : '')}>{secret ? 'Hidden: looks like a code or a key' : k === 'image' ? 'Picture' : k === 'link' ? (c.title || host || c.text) : c.text}</span>
+        <small className="muted clip-meta">
+          {c.pinned && <Icon d={Pin} size={11} />}
+          <AppIcon bundle={c.bundle} size={12} />
+          <span className="one">{k === 'link' && c.title ? host : c.app}</span>
+          <span style={{ marginLeft: 'auto', flex: 'none' }}>{new Date(c.date).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
+        </small>
+      </span>
+    </button>
+  )
+})
 
 function ClipsView({ q }: { q: string }) {
   const [clips, setClips] = useState<Clip[] | null>(null)
@@ -646,19 +816,26 @@ function ClipsView({ q }: { q: string }) {
   for (const c of rest) { const l = day(c.date); if (groups.at(-1)?.label !== l) groups.push({ label: l, clips: [] }); groups.at(-1)!.clips.push(c) }
   const order = groups.flatMap((g) => g.clips)
   const cur = order.find((c) => c.id === sel) ?? order[0]
-  const copy = async (c: Clip) => { if (await copyClip(c.id)) toast(c.kind === 'image' ? 'Picture copied' : 'Copied') }
   const remove = (c: Clip) => { const i = order.indexOf(c); setSel(order[i + 1]?.id ?? order[i - 1]?.id ?? null); void removeClip(c.id) }
 
-  // the keyboard, while nothing is being typed: ↑↓ move, Enter copies, ⌫ removes, P pins
+  // ⌥⌘V (mac.ts) starts at the newest, whatever was picked last time
+  useEffect(() => {
+    const top = (e: Event) => { if ((e as CustomEvent).detail === 'clips') setSel(null) }
+    addEventListener('stash:menu', top)
+    return () => removeEventListener('stash:menu', top)
+  }, [])
+  // the keyboard: ↑↓ move and Enter copies, from the search field too; while nothing is being typed, ⌫ removes and P pins
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement
-      if ((el.closest('input, textarea, select, .cm-editor, button, a, [role="button"]') && !el.closest('.clip-row')) || e.metaKey || e.ctrlKey || e.altKey || !cur) return
+      const searching = !!el.closest('.search input')
+      if (searching && (e.isComposing || !['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key))) return
+      if ((!searching && el.closest('input, textarea, select, .cm-editor, button, a, [role="button"]') && !el.closest('.clip-row')) || e.metaKey || e.ctrlKey || e.altKey || !cur) return
       if (e.repeat && (e.key === 'Backspace' || e.key === 'Delete' || e.key === 'Enter')) return
       const i = order.indexOf(cur)
       if (e.key === 'ArrowDown' && order[i + 1]) { e.preventDefault(); setSel(order[i + 1].id) }
       else if (e.key === 'ArrowUp' && i > 0) { e.preventDefault(); setSel(order[i - 1].id) }
-      else if (e.key === 'Enter') { e.preventDefault(); void copy(cur) }
+      else if (e.key === 'Enter') { e.preventDefault(); void copyBack(cur) }
       else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); remove(cur) }
       else if (e.key.toLowerCase() === 'p') { e.preventDefault(); void pinClip(cur.id, !cur.pinned) }
     }
@@ -668,7 +845,6 @@ function ClipsView({ q }: { q: string }) {
   // keep the selected row in view as the keys move it
   useEffect(() => { document.querySelector('.clip-row.on')?.scrollIntoView({ block: 'nearest' }) }, [cur?.id])
 
-  const time = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
   return (
     <>
       <section className="list" aria-label="Clipboard">
@@ -681,35 +857,13 @@ function ClipsView({ q }: { q: string }) {
           {groups.map((g) => (
             <div key={g.label}>
               <div className="clip-day">{g.label}</div>
-              {g.clips.map((c) => {
-                const k = kindOf(c)
-                const I = CLIP_ICON[k]
-                const host = k === 'link' ? URL.parse(c.text)?.hostname.replace(/^www\./, '') : null
-                const secret = hidden(c)
-                return (
-                  <button key={c.id} type="button" className={'item clip-row' + (c.id === cur?.id ? ' on' : '')} onClick={() => setSel(c.id)} onDoubleClick={() => void copy(c)}>
-                    {secret ? <span className="clip-icon"><Icon d={Lock} size={15} /></span>
-                      : thumbUrl(c) ? <img className="clip-thumb" src={thumbUrl(c)!} alt="" loading="lazy" />
-                      : k === 'color' ? <span className="clip-icon" style={{ background: c.text.trim() }} />
-                      : <span className="clip-icon"><Icon d={I} size={15} /></span>}
-                    <span className="clip-body">
-                      <span className={'clip-line' + (k === 'code' && !secret ? ' mono' : '')}>{secret ? 'Hidden: looks like a code or a key' : k === 'image' ? 'Picture' : k === 'link' ? (c.title || host || c.text) : c.text}</span>
-                      <small className="muted clip-meta">
-                        {c.pinned && <Icon d={Pin} size={11} />}
-                        <AppIcon bundle={c.bundle} size={12} />
-                        <span className="one">{k === 'link' && c.title ? host : c.app}</span>
-                        <span style={{ marginLeft: 'auto', flex: 'none' }}>{time(c.date)}</span>
-                      </small>
-                    </span>
-                  </button>
-                )
-              })}
+              {g.clips.map((c) => <ClipRow key={c.id} c={c} on={c.id === cur?.id} secret={hidden(c)} pick={setSel} />)}
             </div>
           ))}
         </div>
-        <div className="keys" style={{ opacity: 1 }}><span><b>↑↓</b> move</span><span><b>⏎</b> copy</span><span><b>P</b> pin</span><span><b>⌫</b> remove</span></div>
+        <div className="keys on"><span><b>⌥⌘V</b> from any app, and back</span><span><b>↑↓</b> move</span><span><b>⏎</b> copy</span><span><b>P</b> pin</span><span><b>⌫</b> remove</span></div>
       </section>
-      {cur ? <ClipPreview c={cur} hidden={hidden(cur)} onReveal={() => reveal(cur.id)} onCopy={() => void copy(cur)} onRemove={() => remove(cur)} arm={arm} onClear={() => { if (arm) { void clearClips(); setArm(false) } else setArm(true) }} />
+      {cur ? <ClipPreview c={cur} hidden={hidden(cur)} onReveal={() => reveal(cur.id)} onCopy={() => void copyBack(cur)} onRemove={() => remove(cur)} arm={arm} onClear={() => { if (arm) { void clearClips(); setArm(false) } else setArm(true) }} />
         : <section className="sheet"><div className="plain"><div><h1>Clipboard</h1><p>What you copy on this Mac shows up here. It stays on this Mac and never syncs.</p></div></div></section>}
     </>
   )
@@ -746,10 +900,10 @@ function ClipPreview({ c, hidden, onReveal, onCopy, onRemove, arm, onClear }: { 
           {hidden ? (
             <div className="clip-secret">
               <Icon d={Lock} size={20} />
-              <p>This looks like a one-time code or a key, so it is hidden. It is kept on this Mac only.</p>
+              <p>This looks like a one-time code or a key, so it is hidden. It is kept on this Mac only, and removed after an hour unless you pin it.</p>
               <button type="button" className="btn" onClick={onReveal}>Show</button>
             </div>
-          ) : k === 'image' || (k === 'file' && c.thumb) ? <img className="clip-full" src={k === 'image' ? imageUrl(c) ?? thumbUrl(c) ?? '' : full ?? thumbUrl(c) ?? ''} alt={c.text || 'Copied picture'} />
+          ) : k === 'image' || (k === 'file' && c.thumb && !c.paths) ? <img className="clip-full" src={k === 'image' ? imageUrl(c) ?? thumbUrl(c) ?? '' : full ?? thumbUrl(c) ?? ''} alt={c.text || 'Copied picture'} />
             : k === 'color' ? (
               <div style={{ display: 'flex', gap: 20, alignItems: 'center' }}>
                 <span className="swatch" style={{ background: c.text.trim() }} />
@@ -761,7 +915,7 @@ function ClipPreview({ c, hidden, onReveal, onCopy, onRemove, arm, onClear }: { 
                 <a className="lnk" href={c.text} target="_blank" rel="noreferrer" style={{ wordBreak: 'break-all', fontSize: 14 }}>{c.text}</a>
               </div>
             ) : k === 'file' ? (
-              <div><h2 className="clip-title">{c.text}</h2><p className="muted" style={{ wordBreak: 'break-all', fontSize: 13 }}>{c.path}</p></div>
+              <div><h2 className="clip-title">{c.text}</h2>{(c.paths ?? [c.path]).map((p) => <p key={p} className="muted" style={{ wordBreak: 'break-all', fontSize: 13 }}>{p}</p>)}</div>
             ) : (
               <pre className={'clip-pre' + (k === 'code' ? ' mono' : '')}>{c.text}</pre>
             )}
@@ -929,17 +1083,17 @@ function OtherSheet({ s }: { s: State }) {
 
 /* ---------- Settings: checking English while typing (Mac app only) ---------- */
 function WritingSetting() {
-  const [on, setOn] = useState<boolean | null>(null)
-  useEffect(() => { void writingAuto().then(setOn) }, [])
+  const [on, setOn] = useState<WritingMode | null>(null)
+  useEffect(() => { void writingMode().then(setOn) }, [])
   return (
     <section>
       <h2>Writing</h2>
       <div className="group">
         <div className="srow">
-          <div className="lbl">Check English while typing<small>Underlines what to fix in the field you type in, in any app on this Mac, and shows the fix and why. ⌥⌘E checks either way.</small></div>
+          <div className="lbl">Check English while typing<small>On underlines what to fix in any app on this Mac and says why. Quiet shows nothing while you type and keeps the mistakes for the Writing page. ⌥⌘E checks either way.</small></div>
           <div className="seg" role="group" aria-label="Check English while typing">
-            {([true, false] as const).map((v) => (
-              <button key={String(v)} type="button" aria-pressed={on === v} className={on === v ? 'on' : ''} onClick={() => void writingAuto(v).then(setOn)}>{v ? 'On' : 'Off'}</button>
+            {([['on', 'On'], ['quiet', 'Quiet'], ['off', 'Off']] as const).map(([v, label]) => (
+              <button key={v} type="button" aria-pressed={on === v} className={on === v ? 'on' : ''} onClick={() => void writingMode(v).then(setOn)}>{label}</button>
             ))}
           </div>
         </div>
@@ -1063,9 +1217,11 @@ export default function App() {
   useEffect(() => { setDrawer(false); setReading(keepReading.current); keepReading.current = false }, [s.view])
   const openNote = (id: string) => { select(id); setReading(true) }
   const goNote = (id: string, folder: string | null) => { keepReading.current = true; setView(folder ? { kind: 'notes', folder, tag: null } : { kind: 'notes', folder: null, tag: null, only: 'inbox' }); select(id) }
-  const actRef = useRef({ openNote, goNote, setMenu, setDragging })
-  actRef.current = { openNote, goNote, setMenu, setDragging }
+  const [adding, setAdding] = useState<{ folder: string | null, text?: string } | null>(null)
+  const actRef = useRef({ openNote, goNote, setMenu, setDragging, setAdding })
+  actRef.current = { openNote, goNote, setMenu, setDragging, setAdding }
   const rowAct = useMemo<RowActions>(() => ({
+    add: (folder) => { setDrawer(false); actRef.current.setAdding({ folder }) },
     open: (id) => actRef.current.openNote(id),
     // from the sidebar: the note's own folder becomes the place, so a title typed next is made there
     go: (id) => { const f = getState().doc.notes.find((n) => n.id === id)?.folder ?? null; actRef.current.goNote(id, f) },
@@ -1084,9 +1240,6 @@ export default function App() {
   const list = useMemo(() => visibleNotes({ ...s, q: dq }), [s.doc, s.view, dq]) // eslint-disable-line react-hooks/exhaustive-deps
   const cur = s.view.kind === 'notes' ? (s.doc.notes.find((n) => n.id === sel && !n.deletedAt) ?? list[0]) : undefined
   const q = s.q.trim()
-  // in a folder only a note of that folder blocks the title: another folder may have its own "Ideas"
-  const here = s.view.kind === 'notes' ? s.view.folder : null
-  const canCreate = !!q && !q.startsWith('#') && !live(s.doc).some((n) => (!here || n.folder === here) && titleOf(n).toLowerCase() === q.toLowerCase())
 
   // theme
   useEffect(() => {
@@ -1109,13 +1262,14 @@ export default function App() {
   // keys that work everywhere
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return   // the note behind an open box is not what the keys are for
       const mod = e.metaKey || e.ctrlKey
       const typing = (e.target as HTMLElement).closest('input, textarea, select, .cm-editor')
       /* ⌘F, what most Mac apps use; ⌘/ still works, by the character and by the key that types it where
          "/" is shifted (⇧7 on a German keyboard, which reaches the page as "7" once ⌘ is held). */
       if (mod && (e.key.toLowerCase() === 'f' || e.key === '/' || (e.shiftKey && e.code === 'Digit7'))) { e.preventDefault(); search.current?.focus(); search.current?.select() }
       else if (mod && e.key === '\\') { e.preventDefault(); setUi({ sidebar: !getState().ui.sidebar }) }
-      else if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); create(''); setTimeout(() => (document.querySelector<HTMLElement>('.title'))?.focus()) }
+      else if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); rowAct.add(null) }
       else if (mod && e.key.toLowerCase() === 'd' && !e.shiftKey) {
         // today's note: one per day, titled with the date, found again or made
         e.preventDefault()
@@ -1142,15 +1296,14 @@ export default function App() {
     const to = now[now.findIndex((n) => n.id === at) + step]
     if (e.key === 'Enter') {
       e.preventDefault()
-      if (canCreate) { create(q); setReading(true); setTimeout(() => editorFocus.current?.()) }
       // a search that found nothing opens nothing, rather than the note that was open before it
-      else if (at && (!st.q.trim() || now.some((n) => n.id === at))) { setQuery(''); openNote(at); setTimeout(() => editorFocus.current?.()) }
+      if (at && (!st.q.trim() || now.some((n) => n.id === at))) { setQuery(''); openNote(at); setTimeout(() => editorFocus.current?.()) }
     } else if (step && to) { e.preventDefault(); select(to.id) }
     else if (e.key === 'Escape') setQuery('')
   }
 
   const v = s.view
-  const listTitle = v.kind === 'notes' ? (q && v.only ? 'Results' : v.only === 'inbox' ? 'Inbox' : v.folder ? folderPath(s.doc, v.folder) : v.tag ? '#' + v.tag : q ? 'Results' : 'Notes') : ''
+  const listTitle = v.kind === 'notes' ? (q ? 'Results' : v.only === 'inbox' ? 'Inbox' : v.folder ? folderPath(s.doc, v.folder) : v.tag ? '#' + v.tag : 'Notes') : ''
 
   // the whole window, no bar above it: the form sits in the true middle (the Mac app's own strip still drags it)
   if (s.auth === false) return <div className="app"><SignIn /></div>
@@ -1164,7 +1317,7 @@ export default function App() {
         </div>
         <label className="search">
           <Icon d={P.search} />
-          <input ref={search} type="text" aria-label="Search or create a note" placeholder="Search or create" value={s.q}
+          <input ref={search} type="text" aria-label="Search notes" placeholder="Search" value={s.q}
             onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} />
           <span className="hint">{q ? (v.kind === 'clips' ? '' : `${list.length} ${list.length === 1 ? 'note' : 'notes'}`) : !focus && <kbd className="cap">⌘F</kbd>}</span>
         </label>
@@ -1174,27 +1327,22 @@ export default function App() {
       <div className="body">
         {narrow && drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
         <Sidebar s={s} off={narrow ? !drawer : !s.ui.sidebar} dragging={dragging} act={rowAct} cur={cur?.id} />
-        {!narrow && <Rail s={s} off={s.ui.sidebar} />}
+        {!narrow && <Rail s={s} off={s.ui.sidebar} act={rowAct} />}
         <div className={'page' + (s.ui.sidebar ? '' : ' narrow') + (reading ? ' reading' : '')}>
           {v.kind === 'notes' && (
             <>
               {/* the notes are in the sidebar now: the list is for a search, a tag, and a phone's one column */}
               {(narrow || q || (v.kind === 'notes' && v.tag)) && <section className="list" aria-label="Notes">
-                <div className="list-head"><b className="one">{listTitle}</b><span className="muted" style={{ fontSize: 13 }}>{list.length}</span></div>
+                <div className="list-head"><b className="one">{listTitle}</b><span className="muted" style={{ fontSize: 13 }}>{list.length}</span>{narrow && <button type="button" className="btn" onClick={() => rowAct.add(v.folder)}>New</button>}</div>
                 <div className="list-body scroll">
-                  {canCreate && (
-                    <button type="button" className="item on" onClick={() => { create(q); setTimeout(() => editorFocus.current?.()) }}>
-                      <span className="t"><b className="one">Create “{q}”</b><span>⏎</span></span>
-                      <span className="p muted">A new note with this title</span>
-                    </button>
-                  )}
-                  {list.map((n) => <NoteRow key={n.id} n={n} on={n.id === cur?.id} act={rowAct} folder={!n.folder ? undefined : v.kind === 'notes' && v.folder ? (n.folder === v.folder ? undefined : s.doc.folders.find((x) => x.id === n.folder)?.name) : folderPath(s.doc, n.folder)} color={folderColor(s.doc, n.folder)} />)}
-                  {!list.length && !canCreate && <p className="muted" style={{ padding: '8px 12px', fontSize: 14 }}>{q ? 'Nothing matches.' : 'No notes here yet. Type a title above and press Enter.'}</p>}
+                  {list.map((n) => <NoteRow key={n.id} n={n} on={n.id === cur?.id} act={rowAct} folder={!n.folder ? undefined : v.kind === 'notes' && v.folder && !q ? (n.folder === v.folder ? undefined : s.doc.folders.find((x) => x.id === n.folder)?.name) : folderPath(s.doc, n.folder)} color={folderColor(s.doc, n.folder)} />)}
+                  {!list.length && <p className="muted" style={{ margin: 0, padding: '8px 12px', fontSize: 14 }}>{q ? 'Nothing matches.' : 'No notes here yet.'}</p>}
+                  {q && !q.startsWith('#') && <button type="button" className="make" onClick={() => setAdding({ folder: null, text: q })}><Icon d={Plus} size={15} /><span className="one">New note “{q}”</span></button>}
                 </div>
-                <div className={'keys' + (focus ? ' on' : '')}><span><b>⏎</b> open or create</span><span><b>↑↓</b> move</span><span><b>esc</b> clear</span></div>
+                <div className={'keys' + (focus ? ' on' : '')}><span><b>⏎</b> open</span><span><b>↑↓</b> move</span><span><b>esc</b> clear</span></div>
               </section>}
               {cur ? <NoteSheet key={cur.id} s={s} note={cur} focusRef={editorFocus} onBack={narrow ? () => setReading(false) : undefined} />
-                : <section className="sheet"><div className="plain"><div><h1>No note open</h1><p>Search for one, or type a title and press Enter.</p></div></div></section>}
+                : <section className="sheet"><div className="plain"><div><h1>No note open</h1><p><button type="button" className="btn" onClick={() => rowAct.add(null)}>New</button></p></div></div></section>}
             </>
           )}
           {(v.kind === 'trash' || v.kind === 'subs' || v.kind === 'settings') && <OtherSheet s={s} />}
@@ -1204,6 +1352,8 @@ export default function App() {
         </div>
       </div>
 
+      {adding && <NewBox s={s} folder={adding.folder} text={adding.text} from={v.kind === 'notes' ? cur?.folder ?? v.folder : null} onClose={() => setAdding(null)}
+        onMade={(id, folder) => { goNote(id, folder); setTimeout(() => editorFocus.current?.(true)) }} />}
       {menu && <NoteMenu s={s} at={menu} id={menu.id} onClose={() => setMenu(null)} />}
       {s.toast && (
         <div role="status" className="toast">

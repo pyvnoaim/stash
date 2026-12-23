@@ -114,6 +114,11 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     clipboard.changed = { [weak self] change in self?.send("stash:clips", change) }
     writing = Writing(clipboard: clipboard)
     writing.changed = { [weak self] in self?.send("stash:writing", "") }
+    clipsKey(for: NSWorkspace.shared.frontmostApplication)
+    NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+      let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+      MainActor.assumeIsolated { self?.clipsKey(for: app) }
+    }
     Task { await update() }
     Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in Task { @MainActor in await self.update() } }
   }
@@ -369,6 +374,9 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     case "relaunch":
       relaunch()
       return (true, nil)
+    case "hide":
+      NSApp.hide(nil)
+      return (true, nil)
     case "clips":
       // as JSON text: the page parses it, and a Codable round-trip keeps the shapes exact
       let json = (try? JSONEncoder().encode(clipboard.clips)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
@@ -388,10 +396,10 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       return (await clipboard.fullImage(body["id"] as? String ?? ""), nil)
     case "writing":
       return (writing.history(), nil)
-    case "writingAuto":
-      // Settings' switch: set when `on` is given, and answered with how it stands either way
-      if let on = body["on"] as? Bool { writing.whileTyping = on }
-      return (writing.whileTyping, nil)
+    case "writingMode":
+      // Settings' switch: set when `mode` is given, and answered with how it stands either way
+      if let m = (body["mode"] as? String).flatMap(Writing.Mode.init) { writing.mode = m }
+      return (writing.mode.rawValue, nil)
     case "appIcon":
       return (Clipboard.icon(body["bundle"] as? String ?? ""), nil)
     default:
@@ -407,6 +415,27 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   @objc func search() { tell("search") }
   @objc func settings() { tell("settings") }
   func tell(_ what: String) { send("stash:menu", what) }
+
+  var clipsRef: EventHotKeyRef?
+  /// ⌥⌘V, in every app but the Finder, where it moves the copied files here.
+  func clipsKey(for app: NSRunningApplication?) {
+    if app?.bundleIdentifier == "com.apple.finder" {
+      if let r = clipsRef { UnregisterEventHotKey(r); clipsRef = nil }
+    } else if clipsRef == nil {
+      let status = RegisterEventHotKey(UInt32(kVK_ANSI_V), UInt32(cmdKey | optionKey), EventHotKeyID(signature: 0x5354_4153, id: 2), GetApplicationEventTarget(), 0, &clipsRef)
+      if status != noErr { NSLog("Stash: ⌥⌘V is taken by another app (%d)", status) }
+    }
+  }
+  /// ⌥⌘V: the Clipboard, over whatever is in front. Pressed again there, the page asks to hide, and
+  /// the app you came from is back.
+  func clips() {
+    if NSApp.isActive && window.isKeyWindow { return tell("clips-again") }
+    if window.isMiniaturized { window.deminiaturize(nil) }
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
+    window.makeFirstResponder(web)
+    tell("clips")
+  }
 
   func menu() -> NSMenu {
     let bar = NSMenu()
@@ -473,7 +502,7 @@ MainActor.assumeIsolated {
   NSApplication.shared.run()
 }
 
-// MARK: clipboard
+// MARK: clipboard core
 
 /// One thing that was copied, as the page lists it. Kept on this Mac only: it never syncs.
 /// Pictures, previews and rich text live in files beside the index, never inside it.
@@ -483,10 +512,11 @@ struct Clip: Codable {
   var text: String          // the text, the link, or the file's name; empty for a picture
   let app: String?          // what was in front when it was copied
   let bundle: String?       // that app's bundle id, for its icon
-  let date: Double          // ms since 1970, the way the page counts
+  var date: Double          // ms since 1970, the way the page counts
   var image: String? = nil  // the full picture, `<sha256>.png`
   var thumb: String? = nil  // a small preview, `<name>.jpg`, served as stash-clip://thumb/<name>
   var path: String? = nil   // a copied file's path
+  var paths: [String]? = nil // every path, where several files were copied at once
   var pinned: Bool? = nil   // pinned ones stay on top and are never pushed out
   var title: String? = nil  // a link's page title, fetched once
   var source: String? = nil // the page a text was copied from, when the browser says
@@ -495,12 +525,44 @@ struct Clip: Codable {
   var cut: Bool? = nil      // the text was longer than kept, and was cut
 }
 
+/// What is kept and as what: no pasteboard, no disk, so `macos/check.sh` runs it alone.
+enum ClipRules {
+  /// Pictures have a limit of their own: with one for all, a few days of screenshots pushed every text out.
+  static let texts = 1000, pictures = 200
+  /// What looks like a code or a key goes after an hour, unless it is pinned.
+  static let secretFor: Double = 3_600_000
+
+  /// The clips to let go of, of a list newest first.
+  static func gone(_ clips: [Clip], now: Double) -> [Clip] {
+    var t = 0, p = 0
+    return clips.filter { c in
+      if c.pinned == true { return false }
+      if c.secret == true && now - c.date > secretFor { return true }
+      if c.kind == "image" { p += 1; return p > pictures }
+      t += 1; return t > texts
+    }
+  }
+
+  /// Copied as both a text and a picture: a spreadsheet's cells are the text, a browser's picture
+  /// comes with nothing but its own address.
+  static func isPicture(text: String, png: Bool) -> Bool {
+    text.isEmpty || png && text.hasPrefix("http") && !text.contains(where: \.isWhitespace)
+  }
+
+  static func name(_ files: [String]) -> String {
+    let first = files.first.map { ($0 as NSString).lastPathComponent } ?? ""
+    return files.count > 1 ? "\(first) and \(files.count - 1) more" : first
+  }
+}
+// MARK: clipboard core end
+
 /**
  * The clipboard, watched: macOS has no change notification, so `changeCount` is polled, as every
  * clipboard app does (0.7s, with slack so the system can batch it, and not at all while the screen
- * is locked or asleep). Newest first, 300 kept plus whatever is pinned; the same text copied again
- * moves to the top. Nothing is kept from what a password manager marks as concealed, or while a
- * password manager is in front; what looks like a code or a key is kept but flagged secret.
+ * is locked or asleep). Newest first, 1000 texts and 200 pictures kept plus whatever is pinned; the
+ * same text copied again moves to the top. Nothing is kept from what a password manager marks as concealed, or while a
+ * password manager is in front; what looks like a code or a key is flagged secret, and
+ * goes after an hour.
  *
  * On disk, in Application Support/Stash/clips: `index.json` (the list, small: no picture data),
  * and one file per picture, preview and rich copy. The page is told each change as it happens
@@ -508,7 +570,6 @@ struct Clip: Codable {
  */
 @MainActor
 final class Clipboard {
-  static let keep = 300
   static let maxText = 50_000, maxRich = 2_000_000, maxImage = 30_000_000
   /// Password managers and the like: nothing is recorded while one of them is in front.
   static let shy: Set<String> = [
@@ -540,6 +601,11 @@ final class Clipboard {
     let timer = Timer(timeInterval: 0.7, repeats: true) { _ in Task { @MainActor in self.look() } }
     timer.tolerance = 0.3
     RunLoop.main.add(timer, forMode: .common)
+    // an hour-old code goes even if nothing is copied after it
+    let sweeper = Timer(timeInterval: 60, repeats: true) { _ in Task { @MainActor in self.sweep() } }
+    sweeper.tolerance = 20
+    RunLoop.main.add(sweeper, forMode: .common)
+    sweep()
     // asleep or locked: nobody is copying, so nothing is asked
     let ws = NSWorkspace.shared.notificationCenter, dn = DistributedNotificationCenter.default()
     for (center, off, on) in [(ws, NSWorkspace.screensDidSleepNotification.rawValue, NSWorkspace.screensDidWakeNotification.rawValue),
@@ -586,9 +652,11 @@ final class Clipboard {
     let app = front?.localizedName, bundle = front?.bundleIdentifier
     let now = Date().timeIntervalSince1970 * 1000
     let id = UUID().uuidString
+    let plain = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-    if let url = (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first {
-      add(Clip(id: id, kind: "file", text: url.lastPathComponent, app: app, bundle: bundle, date: now, path: url.path))
+    if let urls = (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]), let url = urls.first {
+      let paths = urls.map(\.path)
+      add(Clip(id: id, kind: "file", text: ClipRules.name(paths), app: app, bundle: bundle, date: now, path: url.path, paths: paths.count > 1 ? paths : nil))
       // only a picture under 50 MB gets a preview, made off the main thread: a video, a folder or a
       // file on a slow share is never read
       if Self.isPicture(url) {
@@ -599,7 +667,7 @@ final class Clipboard {
           clips[i].thumb = id + ".jpg"; save(); tell("updated", clips[i])
         }
       }
-    } else if types.contains(where: { [.png, .tiff].contains($0) }), !types.contains(.string) || types.contains(.png),
+    } else if types.contains(where: { [.png, .tiff].contains($0) }), ClipRules.isPicture(text: plain, png: types.contains(.png)),
               let raw = pb.data(forType: .png) ?? pb.data(forType: .tiff), raw.count <= Self.maxImage,
               let rep = NSBitmapImageRep(data: raw), let png = rep.representation(using: .png, properties: [:]) {
       let name = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined() + ".png"
@@ -611,7 +679,8 @@ final class Clipboard {
       var c = Clip(id: id, kind: "image", text: "", app: app, bundle: bundle, date: now, image: name, pinned: was?.pinned)
       if let img = NSImage(data: png) { c.thumb = writeThumb(img, String(name.dropLast(4))) }
       add(c)
-    } else if var s = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+    } else if !plain.isEmpty {
+      var s = plain
       var cut: Bool? = nil
       if s.count > Self.maxText { s = String(s.prefix(Self.maxText)); cut = true }
       let link = !s.contains(where: \.isWhitespace) && (s.hasPrefix("http://") || s.hasPrefix("https://"))
@@ -663,18 +732,19 @@ final class Clipboard {
 
   private func add(_ c: Clip) {
     clips.insert(c, at: 0)
-    // the newest 300 unpinned, and every pinned one whatever its age
-    var unpinned = 0
-    var gone: [Clip] = []
-    clips = clips.filter { x in
-      if x.pinned == true { return true }
-      unpinned += 1
-      if unpinned <= Self.keep { return true }
-      gone.append(x); return false
-    }
-    for g in gone { deleteFiles(g) }
     save()
     tell("added", c)
+    sweep()
+  }
+
+  /// Lets go of what is over the limits, and of codes and keys an hour old.
+  private func sweep() {
+    let gone = ClipRules.gone(clips, now: Date().timeIntervalSince1970 * 1000)
+    guard !gone.isEmpty else { return }
+    let ids = Set(gone.map(\.id))
+    clips.removeAll { ids.contains($0.id) }
+    for g in gone { deleteFiles(g) }
+    save()
     for g in gone { tell("removed", "\"\(g.id)\"") }
   }
 
@@ -848,23 +918,33 @@ final class Clipboard {
   }
 
   /// Put one back on the clipboard, formatting and all, without listing it again as a new copy.
+  /// False, with the clipboard left as it was, where the picture or a file is no longer there.
   func copy(_ id: String) -> Bool {
     guard let c = clips.first(where: { $0.id == id }) else { return false }
     let pb = NSPasteboard.general
-    pb.clearContents()
     switch c.kind {
-    case "image": if let i = c.image, let img = NSImage(contentsOf: dir.appending(path: i)) { pb.writeObjects([img]) }
-    case "file": if let p = c.path { pb.writeObjects([URL(fileURLWithPath: p) as NSURL]) }
+    case "image":
+      guard let i = c.image, let img = NSImage(contentsOf: dir.appending(path: i)) else { return false }
+      pb.clearContents()
+      pb.writeObjects([img])
+    case "file":
+      let paths = c.paths ?? [c.path].compactMap { $0 }
+      guard !paths.isEmpty, paths.allSatisfy({ FileManager.default.fileExists(atPath: $0) }) else { return false }
+      pb.clearContents()
+      pb.writeObjects(paths.map { URL(fileURLWithPath: $0) as NSURL })
     default:
+      pb.clearContents()
       pb.setString(c.text, forType: .string)
       if c.rich?.contains("html") == true, let h = try? String(contentsOf: dir.appending(path: c.id + ".html"), encoding: .utf8) { pb.setString(h, forType: .html) }
       if c.rich?.contains("rtf") == true, let r = try? Data(contentsOf: dir.appending(path: c.id + ".rtf")) { pb.setData(r, forType: .rtf) }
     }
     seen = pb.changeCount
-    // and to the top, as the thing most recently copied
-    if let i = clips.firstIndex(where: { $0.id == id }), i > 0 {
-      let x = clips.remove(at: i); clips.insert(x, at: 0); save()
-      tell("removed", "\"\(id)\""); tell("added", x)
+    // and to the top, as the thing most recently copied: dated now, or it would sit above today under its old day
+    if let i = clips.firstIndex(where: { $0.id == id }) {
+      var x = clips.remove(at: i)
+      x.date = Date().timeIntervalSince1970 * 1000
+      clips.insert(x, at: 0); save()
+      tell("added", x)
     }
     return true
   }
@@ -933,6 +1013,8 @@ struct Hints {
   let id = UUID()
   /// Whether the model can be asked at all. Without it only typos show, and no "Checking…".
   var model = true
+  /// Nothing is shown: only finished sentences are asked about, and typos are not looked for.
+  var quiet = false
   private(set) var text: String
   private(set) var changed: Date
   /// Sentences there before the first keystroke: left alone, only what is typed is checked.
@@ -942,6 +1024,8 @@ struct Hints {
   private(set) var found: [Fix] = []
   private(set) var typos: [Fix] = []
   private(set) var busy = false
+  /// Asked about and not answered yet.
+  private(set) var open: [String] = []
   private var ignored = Set<String>()
   private var fine: Date?
   private var wait = Date.distantPast
@@ -971,16 +1055,16 @@ struct Hints {
   mutating func read(_ new: String, now: Date) -> [Fix] {
     // another text altogether, not this one edited: another draft in the same place (a chat's next
     // channel), which is there already and not typed. Told by how little of the old text is left.
-    if !text.isEmpty, !new.isEmpty, text.commonPrefix(with: new).count + String(text.reversed()).commonPrefix(with: String(new.reversed())).count < text.count / 2 {
+    if Self.other(text, new) {
       var fresh = Hints(new, now: now)
-      fresh.asked = asked; fresh.model = model
+      fresh.asked = asked; fresh.model = model; fresh.quiet = quiet
       self = fresh
       return []
     }
     let before = fixes
     if new != text {
       text = new; changed = now; fine = nil
-      if new.isEmpty { old = []; asked = []; ignored = [] }   // sent or cleared: the next message starts fresh
+      if Self.blank(new) { old = []; asked = []; ignored = [] }   // sent or cleared: the next message starts fresh
       split()
       found = found.filter(stands)   // a sentence edited is checked again as it stands now
     }
@@ -992,6 +1076,36 @@ struct Hints {
       // a word only added ("see → see how") still holds its old words, so those may stay
       Self.holds(text, $0.to) && (Self.holds($0.to, $0.from) || !Self.holds(text, $0.from))
     }
+  }
+
+  /// Empty, or what an editor leaves in an empty field (a line break, a zero-width mark).
+  static func blank(_ s: String) -> Bool { s.allSatisfy { $0.isWhitespace || $0 == "\u{FEFF}" || $0 == "\u{200B}" } }
+  static func other(_ a: String, _ b: String) -> Bool {
+    !blank(a) && !blank(b) && a.commonPrefix(with: b).count + String(a.reversed()).commonPrefix(with: String(b.reversed())).count < a.count / 2
+  }
+
+  /// The text as it was when it went: what is left to learn from it. `made`: mistakes found and still
+  /// in it. `wait`: sentences whose answer is on its way. `ask`: ones never asked about, each with the
+  /// sentence before it; of a text only left, not sent, just the finished ones. `cut`: the last
+  /// sentence, where it was still being typed at the last look, so its last word may be half there.
+  func leave(sent: Bool, now: Date) -> (made: [Fix], wait: [String], ask: [(String, String?)], cut: String?) {
+    let ended = text.last { $0 != " " }.map { $0.isNewline || ".!?…".contains($0) } ?? false
+    let cut = sent && !ended && now.timeIntervalSince(changed) < 0.6 ? all.last : nil
+    func whole(_ s: String) -> Bool {
+      guard s == cut, let w = s.split(whereSeparator: \.isWhitespace).last?.trimmingCharacters(in: .punctuationCharacters) else { return true }
+      return Self.casual.contains(w.lowercased()) || Self.known.contains(w.lowercased()) || !Self.misspelled(w)
+    }
+    let ask = all.enumerated().filter { i, s in fresh(s) && (sent || ended || i < all.count - 1) && whole(s) }.map(\.element)
+    return (found, open.filter { all.contains($0) && whole($0) }, ask.suffix(5).map { ($0, before($0)) }, cut)
+  }
+
+  /// A mistake as the Writing page keeps it: its parts, each with the whole sentence, wrong and right.
+  /// Not typos, nor changes without a rule (the on-device model gives none), and of a sentence that
+  /// may be cut short nothing about its last word.
+  static func lesson(_ fix: Fix, cut: Bool) -> [Fix] {
+    func end(_ s: String) -> String { loose(s.split(whereSeparator: \.isWhitespace).last.map(String.init) ?? "") }
+    guard !fix.typo, !fix.parts.isEmpty, let f = cut ? without(fix, { end($0.from) == end(fix.from) }) : fix, !f.typo else { return [] }
+    return f.parts.filter { !$0.typo && !$0.reason.isEmpty }.map { var p = $0; p.sentence = f.from; p.fixed = f.to; return p }
   }
 
   /// The phrase stands in the text as whole words: "the" is not in "other".
@@ -1024,6 +1138,7 @@ struct Hints {
   /// The misspelled words of what was typed. Not names (capitals), not chat words, not what × said
   /// is a word, and not the last word while it may be half typed.
   private mutating func spell(_ now: Date) {
+    if quiet { typos = []; return }
     let open = (text.last?.isLetter ?? false) && now.timeIntervalSince(changed) < 1.2
     let state = "\(open) \(ignored.count) \(text)"
     guard state != spelled else { return }
@@ -1048,11 +1163,12 @@ struct Hints {
   mutating func due(now: Date) -> [String] {
     guard model, !busy, now > wait else { return [] }
     let ended = text.last { $0 != " " }.map { $0.isNewline || ".!?…".contains($0) } ?? false
-    let rested = now.timeIntervalSince(changed) >= 1
+    let rested = !quiet && now.timeIntervalSince(changed) >= 1
     let ready = all.enumerated().filter { i, s in fresh(s) && (i < all.count - 1 || ended || rested) }.map(\.element)
     guard !ready.isEmpty else { return [] }
     asked.formUnion(ready); busy = true
-    return Array(ready.suffix(3))
+    open = Array(ready.suffix(3))
+    return open
   }
 
   /// The sentence before this one, sent along so a tense or a pronoun is judged in its place.
@@ -1063,7 +1179,8 @@ struct Hints {
 
   /// The model's answer for one sentence: shown unless the sentence was edited meanwhile, the fix
   /// was dismissed, or it is showing already.
-  mutating func got(_ fix: Fix?) {
+  mutating func got(_ fix: Fix?, for s: String? = nil) {
+    open.removeAll { $0 == s }
     guard var fix, stands(fix), !ignored.contains(Self.key(fix)) else { return }
     if fix.parts.contains(where: { ignored.contains(Self.key($0)) }) {
       guard let rest = Self.without(fix, { self.ignored.contains(Self.key($0)) }) else { return }
@@ -1077,13 +1194,13 @@ struct Hints {
   /// All of `due` answered. Nothing to fix and nothing left to check: "Looks good" for a moment, so
   /// a clean sentence is known to have been read.
   mutating func done(now: Date) {
-    busy = false
+    busy = false; open = []
     if fixes.isEmpty, !all.contains(where: fresh) { fine = now.addingTimeInterval(1.2) }
   }
 
   /// The model could not be asked (the system limits an app in the background): tried again shortly.
   mutating func failed(_ sentences: [String], now: Date) {
-    asked.subtract(sentences); busy = false; wait = now.addingTimeInterval(2)
+    asked.subtract(sentences); busy = false; open = []; wait = now.addingTimeInterval(2)
   }
 
   /// The ×: that fix is not offered again in this message; a "typo" is taken for a word from now on.
@@ -1389,6 +1506,8 @@ enum Claude {
  *
  * While typing, what to fix is underlined in the field itself, and the first fix opens under its words
  * by itself with its reason; pointing at another underline, or moving the caret into it, shows that one.
+ * Set to quiet, none of that shows. Either way the mistakes still in a text when it is sent or left are
+ * kept for the Writing page (`learn`).
  */
 @MainActor
 final class Writing {
@@ -1409,8 +1528,11 @@ final class Writing {
     self.clipboard = clipboard
     Self.shared = self
     var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-    InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-      Task { @MainActor in Writing.shared?.check() }
+    InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+      var key = EventHotKeyID()
+      GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &key)
+      let id = key.id
+      Task { @MainActor in if id == 2 { (NSApp.delegate as? App)?.clips() } else { Writing.shared?.check() } }
       return noErr
     }, 1, &spec, nil, nil)
     var ref: EventHotKeyRef?
@@ -1420,7 +1542,7 @@ final class Writing {
     model.replace = { [weak self] in self?.replace() }
     model.dismiss = { [weak self] in self?.dismiss() }
     // macOS asks once for Accessibility; checking while typing has no other moment to ask
-    if whileTyping { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) }
+    if mode != .off { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) }
     let t = Timer(timeInterval: 0.2, repeats: true) { _ in Task { @MainActor in Writing.shared?.tick() } }
     t.tolerance = 0.05
     RunLoop.main.add(t, forMode: .common)
@@ -1428,13 +1550,38 @@ final class Writing {
 
   // MARK: while typing
 
-  /// Settings › Writing: off leaves only ⌥⌘E.
-  var whileTyping: Bool {
-    get { UserDefaults.standard.object(forKey: "writingAuto") as? Bool ?? true }
+  /// Settings › Writing. Quiet checks the same and shows nothing: mistakes go to the Writing page.
+  /// Off leaves only ⌥⌘E.
+  enum Mode: String { case on, quiet, off }
+  var mode: Mode {
+    // before 8.14 it was on or off, under another name
+    get { UserDefaults.standard.string(forKey: "writingMode").flatMap(Mode.init) ?? (UserDefaults.standard.object(forKey: "writingAuto") as? Bool == false ? .off : .on) }
     set {
-      UserDefaults.standard.set(newValue, forKey: "writingAuto")
+      UserDefaults.standard.set(newValue.rawValue, forKey: "writingMode")
+      hints = nil   // what was typed under the last setting is not checked under this one
       // switched on: macOS asks for Accessibility now, if it never has
-      if newValue { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) } else { forget() }
+      if newValue != .off { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) } else { forget() }
+    }
+  }
+
+  /// The app the field is in, and the sentences sent before their answer came: kept when it does.
+  var typist: NSRunningApplication?
+  var awaited: [String: (app: NSRunningApplication, cut: Bool)] = [:]
+
+  /// The text went (sent, or the field left): its mistakes are kept for the Writing page, those not
+  /// found yet once Claude has answered. In a chat a message is gone before any hint could show.
+  func learn(sent: Bool) {
+    guard let h = hints, let app = typist else { return }
+    let l = h.leave(sent: sent, now: Date())
+    for f in l.made { keep(Hints.lesson(f, cut: false), from: app) }
+    for s in l.wait { awaited[s] = (app, s == l.cut) }
+    guard Claude.up, !l.ask.isEmpty else { return }
+    let known = habits
+    Task {
+      for (s, before) in l.ask {
+        guard let f = try? await Claude.hint(s, before: before, habits: known) else { continue }
+        keep(Hints.lesson(f, cut: s == l.cut), from: app)
+      }
     }
   }
 
@@ -1455,28 +1602,31 @@ final class Writing {
   var auto = false
   /// Told when a fix is kept, so the Writing page reads the list again.
   var changed: () -> Void = {}
-  /// Every fix replaced, newest first: the Writing page's list. On this Mac only, like the Clipboard.
+  /// Every fix made, and every mistake sent, newest first: the Writing page's list. On this Mac only, like the Clipboard.
   /// `sentence`, `fixed`: the whole sentence as typed and as it should read, to practise it later.
   struct Kept: Codable { let id: String, date: Double, app: String?, bundle: String?, from: String, to: String, reason: String
-                         var sentence: String?, fixed: String? }
+                         var sentence: String?, fixed: String?, typo: Bool? }
   let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "Stash/writing.json")
   lazy var kept: [Kept] = (try? JSONDecoder().decode([Kept].self, from: Data(contentsOf: file))) ?? []
   func history() -> String { (try? JSONEncoder().encode(kept)).map { String(decoding: $0, as: UTF8.self) } ?? "[]" }
   func keep(_ fixes: [Fix], from app: NSRunningApplication) {
-    guard !fixes.isEmpty else { return }
     let now = Date().timeIntervalSince1970 * 1000
+    // the same change to the same sentence twice in ten minutes is one mistake, found twice
+    let fixes = fixes.filter { f in f.sentence.isEmpty || !kept.prefix(50).contains { $0.sentence == f.sentence && $0.from == f.from && now - $0.date < 600_000 } }
+    guard !fixes.isEmpty else { return }
     let new = fixes.map { Kept(id: UUID().uuidString, date: now, app: app.localizedName, bundle: app.bundleIdentifier, from: $0.from, to: $0.to, reason: $0.reason,
-                                sentence: $0.sentence.isEmpty ? nil : $0.sentence, fixed: $0.fixed.isEmpty ? nil : $0.fixed) }
+                                sentence: $0.sentence.isEmpty ? nil : $0.sentence, fixed: $0.fixed.isEmpty ? nil : $0.fixed, typo: $0.typo ? true : nil) }
     kept = Array((new + kept).prefix(1000))   // ponytail: the newest 1000, plenty for patterns
     try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
     try? JSONEncoder().encode(kept).write(to: file, options: .atomic)
     changed()
   }
-  /// The mistakes made most, each fixed twice or more, as "wrong → right": told to Claude with
+  /// The mistakes made most, each made twice or more, as "wrong → right": told to Claude with
   /// every sentence, to look for first.
   var habits: [String] {
     // not a word finished after a pause ("agai", then "again"): that was typing, not a mistake
-    let count = Dictionary(kept.filter { !($0.to.lowercased().hasPrefix($0.from.lowercased()) && $0.to.dropFirst($0.from.count).first?.isLetter == true) }
+    // and not a typo: a slip of the finger is no habit of the language
+    let count = Dictionary(kept.filter { $0.typo != true && !($0.reason.isEmpty && !$0.from.contains(" ")) && !($0.to.lowercased().hasPrefix($0.from.lowercased()) && $0.to.dropFirst($0.from.count).first?.isLetter == true) }
       .map { ("\($0.from.lowercased()) → \($0.to.lowercased())", 1) }, uniquingKeysWith: +)
     return count.filter { $0.value > 1 }.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.prefix(8).map(\.key)
   }
@@ -1491,7 +1641,8 @@ final class Writing {
   /// of typing) and hand its text to `Hints`, which says what to show and what to ask the model.
   func tick() {
     // not while ⌥⌘E is reading the field: a hint opened in that gap was taken for its result
-    guard whileTyping, job == nil, panel == nil || auto, AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
+    let mode = mode, quiet = mode == .quiet
+    guard mode != .off, job == nil, panel == nil || auto, AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
           let b = app.bundleIdentifier, b != Bundle.main.bundleIdentifier,   // never Stash itself: asking our own web view by Accessibility on our own main thread stalls every keystroke
           !Self.notProse.contains(b), !Clipboard.shy.contains(b) else { return forget() }
     let ax = AXUIElementCreateApplication(app.processIdentifier)
@@ -1517,18 +1668,44 @@ final class Writing {
     let key = "\(app.processIdentifier) \(Int(f.minX)) \(Int(f.width))"
     // a field just clicked into: what is already in it is not checked, only what is typed
     guard var h = hints, field == key else {
-      dropAuto(); hints = Hints(text, now: now); hints?.asked = pasted; field = key; Self.warm(); return
+      learn(sent: false)
+      dropAuto(); hints = Hints(text, now: now); hints?.asked = pasted; hints?.quiet = quiet; field = key; typist = app; Self.warm(); return
     }
     if h.text != text { Self.warm() }
-    h.model = Self.canCheck()
-    keep(h.read(text, now: now), from: app)
+    if Hints.blank(text), !Hints.blank(h.text) { learn(sent: true) } else if Hints.other(h.text, text) { learn(sent: false) }
+    // quietly only by Claude: the on-device model gives no rule to learn
+    h.model = quiet ? Claude.up : Self.canCheck()
+    keep(h.read(text, now: now).filter { !quiet || !$0.typo }, from: app)
     let due = h.due(now: now)
     hints = h; frame = f
     let ns = text as NSString
-    lines = h.marks().compactMap { m in
+    lines = quiet ? [] : h.marks().compactMap { m in
       let rects = Self.bounds(el, m.range, ns)
       return rects.isEmpty ? nil : (m.fix, m.range, rects)
     }
+    if !quiet { point(el) }
+    guard !due.isEmpty else { return }
+    let id = h.id, known = habits
+    Task {
+      for s in due {
+        // the field was left meanwhile: none of this is the next one's, but a sentence sent is still learned from
+        guard hints?.id == id || awaited[s] != nil else { continue }
+        do {
+          let fix = try await Self.hint(s, before: h.before(s), habits: known)
+          if let a = awaited.removeValue(forKey: s) { if let fix { keep(Hints.lesson(fix, cut: a.cut), from: a.app) } }
+          if hints?.id == id { hints?.got(fix, for: s) }   // drawn by the next look, which also finds where it stands
+        } catch {
+          for s in due { awaited[s] = nil }
+          if hints?.id == id { hints?.failed(due, now: Date()) }
+          return
+        }
+      }
+      if hints?.id == id { hints?.done(now: Date()) }
+    }
+  }
+
+  /// Which underline is pointed at, by the mouse or the caret, and what shows for it.
+  func point(_ el: AXUIElement) {
     // five looks a second are quick enough for pointing at a word, and need no watch on the mouse
     let mouse = NSEvent.mouseLocation
     var caret = CFRange(location: -1, length: 0)
@@ -1539,21 +1716,6 @@ final class Writing {
       ?? lines.first { caret.length == 0 && caret.location >= $0.range.location && caret.location <= NSMaxRange($0.range) }
     over = pointed.map { ($0.fix, $0.rects[0]) }
     render()
-    guard !due.isEmpty else { return }
-    let id = h.id, known = habits
-    Task {
-      for s in due {
-        do {
-          let fix = try await Self.hint(s, before: h.before(s), habits: known)
-          guard hints?.id == id else { return }   // the field was left meanwhile: none of this is the next one's
-          hints?.got(fix)   // drawn by the next look, which also finds where it stands
-        } catch {
-          if hints?.id == id { hints?.failed(due, now: Date()) }
-          return
-        }
-      }
-      if hints?.id == id { hints?.done(now: Date()) }
-    }
   }
 
   /// What `Hints` says, shown: the underlines, and in the popover that opens by itself "Checking…",
@@ -1594,7 +1756,10 @@ final class Writing {
     if !w.isVisible { w.orderFrontRegardless() }
   }
 
-  func forget() { hints = nil; lines = []; over = nil; underline(); dropAuto(); Claude.rest() }
+  func forget() {
+    if job == nil, panel == nil || auto { learn(sent: false) }   // not while ⌥⌘E looks at the same text
+    hints = nil; lines = []; over = nil; underline(); dropAuto(); Claude.rest()
+  }
   func dropAuto() { if auto { close() } }
 
   /// The ×, or Dismiss on what ⌥⌘E opened.
@@ -2075,7 +2240,7 @@ struct WritingView: View {
               Text(sentence(f, old: false)).font(.system(size: 14.5)).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
             }
             if model.seen > 0 {
-              Text("A habit: you fixed this \(model.seen == 1 ? "once" : "\(model.seen) times") before.").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Self.warn)
+              Text("A habit: you made this mistake \(model.seen == 1 ? "once" : "\(model.seen) times") before.").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Self.warn)
             }
             // why: the rule behind each change, the part worth keeping
             ForEach(Array((f.parts.isEmpty ? [f] : f.parts).filter { !$0.reason.isEmpty }.enumerated()), id: \.offset) { _, p in

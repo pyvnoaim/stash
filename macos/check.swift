@@ -7,6 +7,19 @@ let t0 = Date(timeIntervalSince1970: 0)
 func at(_ s: Double) -> Date { t0.addingTimeInterval(s) }
 func expect(_ ok: Bool, _ what: String, line: Int = #line) { if !ok { print("FAILED line \(line): \(what)"); exit(1) } }
 
+// the clipboard: what is let go of, and what is a picture
+func clip(_ id: String, _ kind: String, _ date: Double = 0, pinned: Bool? = nil, secret: Bool? = nil) -> Clip {
+  Clip(id: id, kind: kind, text: "", app: nil, bundle: nil, date: date, pinned: pinned, secret: secret)
+}
+let shots = (0..<203).map { clip("p\($0)", "image", pinned: $0 == 202 ? true : nil) }
+expect(ClipRules.gone(shots + [clip("t", "text")], now: 0).map(\.id) == ["p200", "p201"], "pictures push out pictures, never a text or a pinned one")
+expect(ClipRules.gone((0..<1001).map { clip("t\($0)", $0 % 2 == 0 ? "text" : "link") }, now: 0).map(\.id) == ["t1000"], "a thousand texts and links")
+let keys = [clip("new", "text", 3_600_000, secret: true), clip("old", "text", secret: true), clip("kept", "text", pinned: true, secret: true), clip("plain", "text")]
+expect(ClipRules.gone(keys, now: 3_600_001).map(\.id) == ["old"], "a key goes after an hour, unless pinned")
+expect(ClipRules.isPicture(text: "", png: false) && ClipRules.isPicture(text: "https://a.b/c.png", png: true), "a picture alone, or with its address")
+expect(!ClipRules.isPicture(text: "a\tb\n1\t2", png: true) && !ClipRules.isPicture(text: "https://a.b", png: false), "cells are text")
+expect(ClipRules.name(["/x/a.png"]) == "a.png" && ClipRules.name(["/x/a.png", "/x/b", "/x/c"]) == "a.png and 2 more", "files by name")
+
 // the difference between a sentence and its correction
 let c = Hints.correction("i just i wanted to see your day was", "I just wanted to see how your day was.")!
 expect(c.to == "i just wanted to see how your day was", "the sentence reads as typed where it was right: \(c.to)")
@@ -23,6 +36,27 @@ expect(Hints.sentences("i am agree with you. it depends\nok? yes") == ["i am agr
 var h = Hints("it depends of the weather.", now: t0)
 _ = h.read("it depends of the weather.", now: at(5))
 expect(h.due(now: at(5)).isEmpty && h.show(now: at(5)) == .nothing, "old text is not checked")
+
+// sent before any answer: what is still to be learned from it
+h = Hints("", now: t0)
+h.quiet = true
+_ = h.read("i am agree with you. it depends of the", now: at(1))
+expect(h.due(now: at(5)) == ["i am agree with you."], "quietly, a pause asks nothing, a finished sentence does")
+_ = h.read("i am agree with you. it depends of the weather", now: at(6))
+var gone = h.leave(sent: true, now: at(6.2))
+expect(gone.wait == ["i am agree with you."] && gone.ask.map(\.0) == ["it depends of the weather"] && gone.cut == "it depends of the weather", "sent: one on its way, one to ask")
+expect(h.leave(sent: false, now: at(6.2)).ask.isEmpty, "only left: a half typed sentence is not asked about")
+let agree = Hints.fix("i am agree with you.", [("am agree", "agree", "Agree is a verb.", "")])!
+h.got(agree, for: "i am agree with you.")
+gone = h.leave(sent: true, now: at(9))
+expect(gone.made == [agree] && gone.wait.isEmpty && gone.cut == nil, "found and sent all the same: \(gone)")
+expect(Hints.lesson(agree, cut: false).map(\.fixed) == ["i agree with you."], "kept with its sentence")
+_ = h.read("i am agree with you. it depends of the weathe", now: at(10))
+expect(h.leave(sent: true, now: at(10.2)).ask.isEmpty, "a last word half read is not taken for a mistake")
+let two = Hints.fix("we meet us since three year", [("meet us", "meet", "No us.", ""), ("three year", "three years", "Plural.", "")])!
+expect(Hints.lesson(two, cut: true).map(\.from) == ["meet us"] && Hints.lesson(two, cut: false).count == 2, "nor is a change to it")
+expect(Hints.lesson(Hints.correction("it depends of the weather", "it depends on the weather")!, cut: false).isEmpty, "no rule, no lesson")
+expect(Hints.blank("\u{FEFF}\n") && !Hints.other("hello there", "\n"), "an empty editor is empty")
 
 // a sentence is asked about once it is done, not at every pause
 h = Hints("", now: t0)

@@ -6,7 +6,7 @@
  * A write names the sequence number it was based on. If the record has moved on since (another
  * device wrote it in between), a note's text is merged line by line against that base, so edits
  * in different places both survive; where both touched the same lines the newer write wins. Either
- * way the version it replaced is kept in `revs`, thirty deep per record, so nothing is lost.
+ * way the version it replaced is kept in `revs` (see `pruneRevs`), and a note's History brings it back.
  *
  * Everything here is synchronous node:sqlite with no await between a read and its write, so two
  * pushes can never interleave inside one record.
@@ -34,7 +34,9 @@ export type Kind = (typeof KINDS)[number]
 export interface Rec { kind: Kind, id: string, seq: number, data: Record<string, unknown> | null }
 export interface Push { kind: Kind, id: string, base: number | null, data: Record<string, unknown> | null }
 
-const REVS_KEPT = 30
+/* Every pause in typing is a version, so a small number of them is minutes: a device that was away for
+   longer has no base left to merge from. */
+const REVS_KEPT = 200
 const MAX_REC = 1_000_000
 
 export { merge3 } from '../src/lib/merge.ts'
@@ -43,6 +45,8 @@ export { merge3 } from '../src/lib/merge.ts'
 
 export function sync8(db: DatabaseSync) {
   db.exec(SCHEMA8)
+  // a version another device's write won over: History always lists it
+  try { db.exec('alter table revs add column lost integer') } catch { /* already there */ }
   const q = {
     seq: db.prepare('select coalesce(max(seq), 0) as s from recs where user = ?'),
     get: db.prepare('select seq, json from recs where user = ? and kind = ? and id = ?'),
@@ -51,8 +55,19 @@ export function sync8(db: DatabaseSync) {
     any: db.prepare('select 1 from recs where user = ? limit 1'),
     rev: db.prepare('select json from revs where user = ? and kind = ? and id = ? and seq = ?'),
     addRev: db.prepare('insert into revs (user, kind, id, seq, ts, json) values (?, ?, ?, ?, ?, ?)'),
-    pruneRevs: db.prepare(`delete from revs where user = ? and kind = ? and id = ? and seq not in
-      (select seq from revs where user = ? and kind = ? and id = ? order by seq desc limit ${REVS_KEPT})`),
+    // the newest ones, then the last of each hour for a week and of each day for ninety
+    pruneRevs: db.prepare(`delete from revs where user = :u and kind = :k and id = :i
+      and seq not in (select seq from revs where user = :u and kind = :k and id = :i order by seq desc limit ${REVS_KEPT})
+      and (ts < :now - 90 * 86400000 or seq not in (select max(seq) from revs where user = :u and kind = :k and id = :i
+        group by case when ts > :now - 7 * 86400000 then ts / 3600000 else -(ts / 86400000) end))`),
+    // newest first: the last version of every ten minutes of work, and any that lost a clash or a good piece of its text next
+    history: db.prepare(`select seq, ts from (select seq, ts, json, lost, length(json) - lead(length(json)) over (order by seq) as cut,
+        row_number() over (partition by ts / 600000 order by seq desc) as nth from revs where user = ? and kind = 'note' and id = ?)
+      where json is not null and (nth = 1 or lost or cut > 80) order by seq desc`),
+    lost: db.prepare('update revs set lost = 1 where user = ? and kind = ? and id = ? and seq = ?'),
+    // the version a record began as, while none has been pruned
+    first: db.prepare(`select json from revs where user = :u and kind = :k and id = :i
+      and (select count(*) from revs where user = :u and kind = :k and id = :i) < ${REVS_KEPT} order by seq limit 1`),
     latestDoc: db.prepare('select json from docs where user = ? order by v desc limit 1'),
   }
   const next = (user: number) => (q.seq.get(user) as { s: number }).s + 1
@@ -122,13 +137,14 @@ export function sync8(db: DatabaseSync) {
         let data = p.data
         if (cur && cur.seq !== p.base) {
           // written elsewhere since this device last saw it: merge against what both started from
-          const baseJson = p.base === null ? null : (q.rev.get(user, p.kind, p.id, p.base) as { json: string | null } | undefined)?.json ?? null
+          // no base from a device whose first write arrived but whose answer was lost: it began from that first write
+          const baseJson = p.base === null ? (q.first.get({ u: user, k: p.kind, i: p.id }) as { json: string | null } | undefined)?.json ?? null : (q.rev.get(user, p.kind, p.id, p.base) as { json: string | null } | undefined)?.json ?? null
           if (data && cur.json) {
             const mine = JSON.parse(cur.json) as Record<string, unknown>
             const m = mergeFields(baseJson ? JSON.parse(baseJson) : null, mine, data)
-            if (m.clash) clashes.push(p.id)
+            if (m.clash) { clashes.push(p.id); q.lost.run(user, p.kind, p.id, cur.seq) }
             data = p.kind === 'note' ? { ...m.data, edited: Math.max(Number(data.edited ?? 0), Number(mine.edited ?? 0)) } : m.data
-          } else if (cur.json !== baseJson) clashes.push(p.id) // a delete racing an edit, or an edit racing a delete: the newer write stands
+          } else if (cur.json !== baseJson) { clashes.push(p.id); q.lost.run(user, p.kind, p.id, cur.seq) } // a delete racing an edit, or an edit racing a delete: the newer write stands
         }
         const json = data ? JSON.stringify(data) : null
         if (cur && cur.json === json) { written.push(row({ kind: p.kind, id: p.id, seq: cur.seq, json })); continue }
@@ -136,7 +152,7 @@ export function sync8(db: DatabaseSync) {
         q.put.run(user, p.kind, p.id, seq, json)
         // every version is kept as the revision for its seq, so the next writer has a base to merge from
         q.addRev.run(user, p.kind, p.id, seq, Date.now(), json)
-        q.pruneRevs.run(user, p.kind, p.id, user, p.kind, p.id)
+        q.pruneRevs.run({ u: user, k: p.kind, i: p.id, now: Date.now() })
         written.push({ kind: p.kind, id: p.id, seq, data })
       }
       db.exec('commit')
@@ -147,5 +163,11 @@ export function sync8(db: DatabaseSync) {
   /** Whether this account has moved to Stash 8 (its old document is read-only from then on). */
   const live = (user: number) => !!q.any.get(user)
 
-  return { pull, push, live }
+  const history = (user: number, id: string) => q.history.all(user, id) as { seq: number, ts: number }[]
+  const version = (user: number, id: string, seq: number): string | null => {
+    const r = q.rev.get(user, 'note', id, seq) as { json: string | null } | undefined
+    return r?.json ? (JSON.parse(r.json) as { body: string }).body : null
+  }
+
+  return { pull, push, live, history, version }
 }

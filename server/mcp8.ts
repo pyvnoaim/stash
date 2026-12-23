@@ -5,7 +5,7 @@
  * edit racing a device is merged by the server like any other.
  */
 import { randomUUID } from 'node:crypto'
-import { focusOf, resolveDay, tagsOf, titleOf, type Folder, type Note } from '../src/lib/notes.ts'
+import { addLines, focusOf, hits, resolveDay, tagsOf, titleOf, type Folder, type Note } from '../src/lib/notes.ts'
 
 type Api = (path: string, init?: RequestInit) => Promise<Response>
 interface Rec { kind: 'note' | 'folder' | 'sub', id: string, seq: number, data: any }
@@ -63,15 +63,20 @@ export function tools8(api: Api) {
     if (!f) throw new Error(`no folder "${name}". Folders: ${d.folders.map((x) => pathOf(d, x.id)).join(', ') || 'none'}`)
     return f.id
   }
-  /** By id, then exact title, then a title that contains it, if only one does. */
+  /** By id, then exact title, then folder and title, then a title that contains it; only if one note does. */
   const findNote = (d: Pulled, ref: unknown) => {
     const want = String(ref ?? '').trim().toLowerCase()
     const live = d.notes.filter((x) => !x.data.deletedAt)
-    const hit = d.notes.find((x) => x.id === ref) ?? live.find((x) => titleOf(x.data).toLowerCase() === want)
-    if (hit) return hit
-    const near = live.filter((x) => titleOf(x.data).toLowerCase().includes(want))
+    const byId = d.notes.find((x) => x.id === ref)
+    if (byId) return byId
+    // every project has its own "ideas": a title alone may name several, "kova / ideas" names one
+    const full = (x: NoteRec) => [pathOf(d, x.data.folder), titleOf(x.data)].filter(Boolean).join(' / ')
+    const path = ' / ' + want.replace(/\s*\/\s*/g, ' / ')
+    let near = live.filter((x) => titleOf(x.data).toLowerCase() === want)
+    if (!near.length) near = live.filter((x) => (' / ' + full(x)).toLowerCase().endsWith(path))
+    if (!near.length) near = live.filter((x) => titleOf(x.data).toLowerCase().includes(want))
     if (near.length === 1) return near[0]
-    if (near.length > 1) throw new Error(`"${ref}" matches ${near.length} notes: ${near.slice(0, 6).map((x) => `"${titleOf(x.data)}" (${x.id})`).join(', ')}. Use the id or the full title.`)
+    if (near.length > 1) throw new Error(`"${ref}" matches ${near.length} notes: ${near.slice(0, 6).map((x) => `"${full(x)}" (${x.id})`).join(', ')}. Use the id, or folder / title.`)
     throw new Error(`no note "${ref}". Search with stash_read { query } to find it.`)
   }
   const brief = (d: Pulled) => (n: NoteRec) => ({
@@ -80,12 +85,17 @@ export function tools8(api: Api) {
     ...(tagsOf(n.data.body).length && { tags: tagsOf(n.data.body) }),
   })
   /** The lines of a note that contain the query, numbered, trimmed to something worth reading. */
-  const snippets = (body: string, q: string) => body.split('\n').flatMap((l, i) => {
-    if (i === 0 || !l.toLowerCase().includes(q)) return []
-    const at = l.toLowerCase().indexOf(q)
+  const snippets = (body: string, q: string) => {
+    const words = q.split(/\s+/), lines = body.toLowerCase().split('\n').slice(1)
+    const all = lines.some((l) => words.every((w) => l.includes(w)))   // lines with every word, else with any
+    return body.split('\n').flatMap((l, i) => {
+    const low = l.toLowerCase()
+    if (i === 0 || !(all ? words.every((w) => low.includes(w)) : words.some((w) => low.includes(w)))) return []
+    const at = Math.min(...words.map((w) => low.indexOf(w)).filter((x) => x >= 0))
     const s = l.length <= 160 ? l : (at > 60 ? '…' : '') + l.slice(Math.max(0, at - 60), at + 100) + (at + 100 < l.length ? '…' : '')
     return [{ line: i + 1, text: s.trim() }]
-  }).slice(0, 3)
+    }).slice(0, 3)
+  }
   const date = (v: unknown) => {
     if (v === null || v === '') return null
     const d = resolveDay(String(v))
@@ -95,13 +105,13 @@ export function tools8(api: Api) {
   /** `@friday` written in a line becomes `@2026-12-04`, the form the app reads. */
   const datesIn = (s: string) => s.replace(/(?<!\S)@([a-zA-Z]+|\d{4}-\d{2}-\d{2}|\d{1,3}[dw]|\d{1,2}\.\d{1,2}(?:\.\d{4})?)(?!\w|\.\d)/g, (m, w) => { const d = resolveDay(w); return d ? '@' + d : m })
 
-  /** Every open checkbox, and every note with a date or a star. */
+  /** Every open checkbox, every bullet with a date, and every note with a date or a star. */
   function tasks(d: Pulled) {
     const rows = d.notes.filter((n) => !n.data.deletedAt && !n.data.done && !n.data.waiting).flatMap((n) => {
       const out = n.data.body.split('\n').flatMap((l: string, i: number) => {
-        const m = l.match(/^\s*- \[ \] (.*)$/)
-        if (!m) return []
-        const due = m[1].match(DATE_RE)?.[1] ?? null
+        const m = l.match(/^\s*- (?!\[[xX]\] )(?:(\[ \]) )?(.*)$/)?.slice(1)
+        const due = m?.[1].match(DATE_RE)?.[1] ?? null
+        if (!m || !(m[0] || due)) return []
         return [{ text: m[1].replace(DATE_RE, '').trim(), due, note: titleOf(n.data), noteId: n.id, line: i + 1 }]
       })
       if (n.data.due || n.data.star) out.push({ text: titleOf(n.data) + ' (the note itself)', due: n.data.due, note: titleOf(n.data), noteId: n.id, line: 1, ...(n.data.star && { star: true }) })
@@ -114,11 +124,11 @@ export function tools8(api: Api) {
     stash_read: {
       annotations: { ...READS, title: 'Read notes' },
       description: 'Find and read notes. Pick ONE mode:\n'
-        + '- `note`: one note in full (id, or its title; a unique part of the title works too). Returns its markdown `body`, first line `# Title`.\n'
-        + '- `query`: search titles and text, newest edit first. Each hit carries up to 3 matching `lines` with line numbers, so you often need not open the note. `#tag` as the query lists notes with that tag.\n'
+        + '- `note`: one note in full (id, title, or `folder / title` where several share a title; a unique part of the title works too). Returns its markdown `body`, first line `# Title`.\n'
+        + '- `query`: search titles, folders and text for every word, in any order; notes named by the search first, then newest edit. Each hit carries up to 3 matching `lines` with line numbers, so you often need not open the note. `#tag` as the query lists notes with that tag.\n'
         + '- `trash: true`: what is in the trash, with the days left before each is gone for good. `stash_edit { note, trash: false }` brings one back.\n'
-        + '- `focus: true`: what is in Focus, a list only these tools show. `late` (date passed), `now` (starred, or due today), `upcoming` (due within 7 days). A note is the task; a dated checkbox counts too.\n'
-        + '- `tasks`: every open checkbox, and every note with a date or star. `all`, or `undated` for those with no date.\n'
+        + '- `focus: true`: what is in Focus, a list only these tools show. `late` (date passed), `now` (starred, or due today), `upcoming` (due within 7 days). A note is the task; a dated bullet or checkbox counts too.\n'
+        + '- `tasks`: every open checkbox, every dated bullet, and every note with a date or star. `all`, or `undated` for those with no date.\n'
         + '- `inbox: true`: notes with no folder yet, not done, waiting ones too, as in the app. `waiting: true`: notes waiting on someone.\n'
         + '- nothing: the newest notes and the folder list.\n'
         + '`folder` narrows `query` or the list to a folder and its sub-folders.',
@@ -164,8 +174,9 @@ export function tools8(api: Api) {
           list = list.filter((n) => kids.has(n.data.folder))
         }
         const q = String(a.query ?? '').trim().toLowerCase()
-        if (q) list = q.startsWith('#') ? list.filter((n) => tagsOf(n.data.body).includes(q.slice(1))) : list.filter((n) => n.data.body.toLowerCase().includes(q))
-        list.sort((x, y) => y.data.edited - x.data.edited)
+        if (q) list = q.startsWith('#') ? list.filter((n) => tagsOf(n.data.body).includes(q.slice(1))) : list.filter((n) => hits(q, n.data.body, pathOf(d, n.data.folder) ?? ''))
+        const rank = (n: NoteRec) => (q && !q.startsWith('#') ? hits(q, n.data.body, pathOf(d, n.data.folder) ?? '') : 0)
+        list.sort((x, y) => rank(y) - rank(x) || y.data.edited - x.data.edited)
         const shown = list.slice(0, Number(a.limit ?? 50))
         return {
           count: list.length,
@@ -176,16 +187,16 @@ export function tools8(api: Api) {
     },
 
     stash_capture: {
-      annotations: { title: 'Write a note or add tasks' },
+      annotations: { title: 'Write a note or add lines' },
       description: 'Write something down.\n'
         + '- Without `into`: a NEW note. First line of `text` is the title, the rest is its markdown body. `folder` files it.\n'
-        + '- With `into` (id or title of an existing note): every line of `text` is appended to it as a checkbox `- [ ] …`.\n'
+        + '- With `into` (id or title of an existing note): every line of `text` is added as a bullet to the list at the top of it (as a checkbox where that list is one; write `- [ ] …` for a checkbox of your own). Each project folder has a `todo` and an `ideas` note: name the folder, as in `kova / ideas`, and add to those rather than making a new note.\n'
         + 'In both, `@friday`, `@tomorrow` or `@2026-12-24` after a line gives it a date (it then shows in Focus once due within a week), and `#tag` tags it. `focus: true` stars a new note: it shows in Focus now.',
       schema: {
         type: 'object',
         properties: {
-          text: { type: 'string', description: 'the title and body, or the task lines to add' },
-          into: { type: 'string', description: 'existing note to add task lines to' },
+          text: { type: 'string', description: 'the title and body, or the lines to add' },
+          into: { type: 'string', description: 'existing note to add the lines to: id, title, or folder / title' },
           folder: { type: 'string', description: 'folder for a new note' },
           focus: { type: 'boolean', description: 'star the new note, putting it in Focus' },
         },
@@ -197,10 +208,9 @@ export function tools8(api: Api) {
         const d = await pull()
         if (a.into) {
           const n = findNote(d, a.into)
-          const lines = text.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => '- [ ] ' + datesIn(l.replace(/^- \[[ x]\] |^[-*] /, '')))
-          const body = n.data.body.replace(/\s*$/, '') + '\n' + lines.join('\n') + '\n'
+          const body = addLines(n.data.body, datesIn(text))
           await push([{ kind: 'note', id: n.id, base: n.seq, data: { ...n.data, body, edited: Date.now() } }])
-          return { added: lines, to: titleOf(n.data), id: n.id }
+          return { added: text.split('\n').filter((l) => l.trim()).length, to: [pathOf(d, n.data.folder), titleOf(n.data)].filter(Boolean).join(' / '), id: n.id }
         }
         const [title, ...rest] = text.split('\n')
         const note: Note = {

@@ -14,6 +14,9 @@ const p = patterns([k('until friday', 'by Friday'), k('made', 'make'), k('until 
 assert.deepEqual(p.map((x) => [x.rule, x.count]), [['until → by', 2], ['Capital letters', 2]], 'only habits seen twice, most first')
 assert.equal(p[0].reason, 'r until friday', 'the first reason seen stands for the habit')
 
+assert.deepEqual(patterns([1, 2].map((date) => ({ ...k('ithe', 'the'), date, reason: '' }))), [], 'a typo is no habit')
+assert.deepEqual(patterns([1, 2].map((date) => ({ ...k('recieve', 'receive'), date, typo: true }))), [])
+
 // Practice: a sentence once, with the rules of all its fixes; those of a habit first; old fixes have none
 const s = (from: string, to: string, sentence: string, fixed: string, date = 0): Kept => ({ ...k(from, to), date, sentence, fixed })
 const d = drills([

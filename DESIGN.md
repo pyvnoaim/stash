@@ -29,52 +29,60 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 
 - **Top bar** (52px, drags the window in the Mac app): traffic lights, `stash`, the sidebar button,
   then the search field across the rest. `⌘F` (also `⌘/`) jumps to it from anywhere.
-- **Search or create**: typing filters titles and text; ↑↓ moves; Enter opens the selected note, or
-  makes a note with that title when nothing matches.
+- **Search**: only searches, and always every note. Every word typed has to be in the title, the folder or
+  the text, in any order; notes named by it come first. ↑↓ moves, Enter opens. The last row makes a note of the words.
+- **New** (first in the sidebar; a phone has it over its list): one box, a thought and where it goes. "Add to a note" puts each line as a
+  bullet in that note's own list, above its first heading (`addLines`); "New note" makes one. Where it goes is
+  always shown, starts at the `ideas` or `todo` of the project you are in, and a click changes it. A folder's +
+  opens it for a note in that folder. Everything is done by clicking: no shortcut is needed for any of it.
 - **Sidebar**: a tree with branch lines (├─ for middle children, a rounded ╰─ for the last), drawn as
   one SVG path so no stroke is drawn twice. Folders, then Inbox (notes without a folder), with the
   notes as the tree's leaves: a folder's sub-folders, then its notes by title; finished notes leave
   it. A click on a folder folds it, a double-click renames it, a click on a note opens it. Drag a note
   onto a folder to move it, a folder to reorder it. At the foot: Clipboard and Writing (Mac app), Bots
   (the owner), Subscriptions, Trash, Settings.
-- **Rail**: closing the sidebar (`⌘\`) lets the page slide over it and leaves 60px of icons: Inbox,
-  Folders and Tags (each opens a popover) on top, Bots, Subscriptions, Trash and Settings at the foot.
+- **Rail**: closing the sidebar (`⌘\`) lets the page slide over it and leaves 60px of icons: New,
+  Inbox, Folders and Tags on top (the last three open a menu beside their icon; Folders lists the notes too), and at
+  the foot the same pages as the sidebar's, the last one exactly where the sidebar has it.
 - **Note list**: only while searching, for a tag, and as a phone's one column. One flat list, last
   edited first, never grouped. A row: the title (two lines at most, never cut short at one), two
   lines of its text when it has any, then a quiet line with when it was edited, its folder (icon in
-  its colour, then the path; inside a folder only a sub-folder's name, none for its own notes), and a
+  its colour, then the path; in a folder's own list only a sub-folder's name, none for its own notes), and a
   small bar of ticked checkboxes ("2/6") when it has any.
 - **Note**: the title is a field of its own; under it one quiet row of properties (Done,
   Folder, Date, tags, "+ Tag"), always visible so nothing shifts on hover. The text is
   markdown in CodeMirror, styled as you type: markers show only on the line you are on, checkboxes
   are boxes, `---` is a line, `@2026-12-04` is a date chip, pictures show as pictures. At the end: "Linked from",
   "Mentioned in" (notes that name this one without a link, each with Link to make it one), then one
-  info line.
+  info line, whose History opens the note's older versions to read or restore.
 - **Menus**: a right-click on a note gives Copy link, Duplicate, Move to and Delete note. Dates and
   folders are picked in Stash's own popovers, never the system's: type a day (`fri`, `3 jan`, `2w`) or
   click the month; type a folder's name or pick it from the tree.
-- **Keys**: `⌘F` search, `⌘N` new note, `⌘D` today's note, `⌘\` sidebar, `⌘⌫` delete the open note
+- **Keys**: `⌘F` search, `⌘N` the New box, `⌘D` today's note, `⌘\` sidebar, `⌘⌫` delete the open note
   while not typing, Esc from a note back to search.
 - **Pages**: a note's text is a 66ch column on the left of its sheet, where a page of writing starts,
   lined up with the info line under it. Trash, Subscriptions, Settings and Writing are one centred
   720px column, so a wide window keeps their content in the middle. The sheet's padding and the note
   list's width grow with the window.
 - **Clipboard** (Mac app only): a list beside a sheet, like search. Newest first, by day, with filter
-  chips; the search field filters it. ↑↓ move, Enter copies, P pins, ⌫ removes. What looks like a code
-  or a key stays hidden until asked for.
+  chips; the search field filters it. `⌥⌘V` opens it from any app but the Finder (where that moves
+  files), and pressed again goes back. ↑↓ move and Enter copies, while searching too; P pins, ⌫ removes.
+  1000 texts and 200 pictures are kept. What looks like a code or a key stays hidden until asked for,
+  and goes after an hour unless pinned.
 - **Writing** (Mac app only, under Clipboard): the fixes kept from checking English (⌥⌘E, or the
-  underlines in a field as you type: orange under a misspelled word, citron under words to change;
+  underlines in a field as you type, unless set to Quiet: orange under a misspelled word, citron under words to change;
   the first fix opens under its words by itself, with the rule behind it and how often the same
-  one was fixed before; pointing at another underline shows that one; fixed by hand, and kept once it is). "Practice" on top gives back one sentence that was wrong, to type again right (Enter checks, capitals and
+  one was fixed before; pointing at another underline shows that one; fixed by hand, and kept once it is), and the mistakes still in a text when it was sent. Set to Off, the page says so and offers Quiet. "Practice" on top gives back one sentence that was wrong, to type again right (Enter checks, capitals and
   punctuation aside), then shows the rule; habits made most come first. "Your patterns" groups fixes by
-  what changed ("until → by"), shown once a habit is seen twice; then each fix with its app
+  what changed ("until → by"), shown once a habit is seen twice, never a typo; then each fix with its app
   and time. The check's popover is native (Stash.swift), drawn as a Float.
 - **Bots** (`bots.tsx`, only for the owner's account, which `/api/bots` answers; every device): the paper trading bots
   from `~/dev/hyperevo`, read over the Docker network. The sheet's full width, not the 720px column, so a wide window
-  shows more cards in a row. On top the total, the two teams and a race chart (every bot's money a line in its strategy's colour, the
+  shows more cards in a row. On top the total, the two teams, a table of each strategy's average per finished trade against the random bots
+  (`src/lib/bots.ts` holds the bots' rules; under 30 trades it says too early) and a race chart (every living bot's money a line in its strategy's colour, the
   three leaders named, hover lights one). Random (control), the coin-flip traders the strategies have to beat, is grey. Then the filters (Alive, Trading, Dead, Closed; team; strategy; sort) and the
   bots as character cards: a mono face for the mood, an HP bar for the money (dead under $50), a terminal strip with
-  the open trade or what the bot waits for, and its stats. Closed lists finished trades with their exact times. The
+  the open trade or what the bot waits for, and its stats, trades counted toward the 50 real money needs. Closed lists the newest finished trades with their exact times. Prices older than ten minutes are called out in red. The
   live log sits beside them. Strategy colours are marks only, like folder colours; profit green, loss `--red`.
 - **Trash**: each note with when it was deleted and the days it has left; Restore and Delete now
   show on hover.

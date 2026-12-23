@@ -776,6 +776,16 @@ export function start({
       return send(res, 405, { error: 'method not allowed' })
     }
 
+    /* A note's older versions: when each was, or with `seq` the text of one. */
+    if (path === '/api/history' && req.method === 'GET') {
+      const user = auth(req)
+      if (!user) return send(res, 401, { error: 'unauthorized' })
+      const p = new URL(req.url ?? '/', 'http://x').searchParams, id = p.get('note') ?? ''
+      if (!p.has('seq')) return send(res, 200, { versions: s8.history(user.id, id) })
+      const body = s8.version(user.id, id, Number(p.get('seq')) || 0)
+      return body === null ? send(res, 404, { error: 'not found' }) : send(res, 200, { body })
+    }
+
     /* The account's Claude key: when it was made and last used (GET), a new one shown once and
        replacing the old (POST), or none at all (DELETE). */
     if (path === '/api/claude-key') {

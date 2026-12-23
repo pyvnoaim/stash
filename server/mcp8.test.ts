@@ -32,7 +32,10 @@ const made = await call('stash_capture', { text: 'Plan\nthe first draft\nthe fir
 assert.equal(made.created.folder, 'Work')
 await call('stash_capture', { into: 'Plan', text: 'call the bank @today\nold bill @2020-01-01' })
 let note = await call('stash_read', { note: 'plan' }) // a part of the title is enough when only one note has it
-assert.match(note.body, /- \[ \] call the bank @\d{4}-\d{2}-\d{2}\n- \[ \] old bill @2020-01-01\n$/)
+assert.match(note.body, /\n\n- call the bank @\d{4}-\d{2}-\d{2}\n- old bill @2020-01-01\n$/)
+assert.ok((await call('stash_read', { tasks: 'all' })).tasks.some((t: { text: string, due: string }) => t.text === 'old bill' && t.due === '2020-01-01'), 'a dated bullet is a task')
+await call('stash_edit', { note: 'Plan', replace: { find: '- call', with: '- [ ] call' } })
+await call('stash_edit', { note: 'Plan', replace: { find: '- old', with: '- [ ] old' } })
 
 // search hands back the lines it matched
 const found = await call('stash_read', { query: 'first draft' })
@@ -105,6 +108,14 @@ assert.equal((await viaKey('stk_' + '0'.repeat(64))).status, 401)
 // once Stash 8 holds the account, an old Stash 7 client is told to reload instead of saving where nobody reads
 const old = await fetch(`${url}/state`, { method: 'PUT', headers: { cookie, origin: url, 'if-match': '0' }, body: JSON.stringify({ state: { v: 1 } }) })
 assert.equal(old.status, 410)
+
+// two projects with an "ideas" each: the title alone is not enough, folder / title is
+await call('stash_folders', { create: 'Kova', parent: 'Work' })
+await call('stash_capture', { text: 'ideas', folder: 'Work' })
+await call('stash_capture', { text: 'ideas', folder: 'Kova' })
+assert.match(await refuse('stash_capture', { into: 'ideas', text: 'x' }), /matches 2 notes.*Work \/ Kova \/ ideas/)
+assert.equal((await call('stash_capture', { into: 'kova/ideas', text: 'x' })).to, 'Work / Kova / ideas')
+assert.equal((await call('stash_read', { query: 'ideas kova' })).notes[0].folder, 'Work / Kova')
 
 // signing out everywhere takes the Claude key with it
 const k2 = (await (await fetch(`${url}/api/claude-key`, { method: 'POST', headers: { cookie, origin: url } })).json() as { token: string }).token

@@ -12,7 +12,7 @@
  * - The document is on disk before the bookmark that assumes it is (`flushDoc` before `saveMeta`).
  */
 import { merge3 } from '../lib/merge.ts'
-import { flushDoc, getState, patchState, sweepTrash, toast, watchDoc, type Doc } from './store.ts'
+import { flushDoc, getState, patchState, sweepTrash, titleOf, toast, watchDoc, type Doc } from './store.ts'
 
 type Kind = 'note' | 'folder' | 'sub'
 interface Rec { kind: Kind, id: string, seq: number, data: Record<string, unknown> | null }
@@ -161,7 +161,7 @@ async function push() {
   patchState({ sync: 'saving' })
   try {
     const out = await call('/api/sync', { method: 'POST', body: JSON.stringify({ device: meta.device, records: sent.map((s) => s.rec) }) }) as
-      { records: Rec[], rejected?: { kind: Kind, id: string, error: string }[] }
+      { records: Rec[], clashes?: string[], rejected?: { kind: Kind, id: string, error: string }[] }
     const byKeyRef = new Map(sent.map((s) => [s.k, s.ref ?? null]))
     for (const x of out.rejected ?? []) {
       const k = key(x.kind, x.id)
@@ -169,6 +169,10 @@ async function push() {
       refused.set(k, was)
       const title = String((was as { body?: string } | null)?.body ?? '').split('\n', 1)[0].replace(/^#\s*/, '')
       toast(`Not synced: “${title || x.id}” (${x.error}). It stays on this device.`)
+    }
+    for (const id of out.clashes ?? []) {
+      const n = getState().doc.notes.find((x) => x.id === id)
+      if (n) toast(`“${titleOf(n) || 'Untitled'}” was changed on two devices at once. Check it: older versions are in its History.`)
     }
     const byKey = new Map(sent.map((s) => [s.k, s]))
     apply(out.records, (r, cur) => {
