@@ -29,7 +29,8 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 - **Top bar** (52px, drags the window in the Mac app): traffic lights, `stash`, the sidebar button,
   then the search field across the rest. `⌘F` (also `⌘/`) jumps to it from anywhere.
 - **Search**: only searches, and always every note. Every word typed has to be in the title, the folder or
-  the text, in any order; notes named by it come first. ↑↓ moves, Enter opens. The last row makes a note of the words.
+  the text, in any order; notes named by it come first. ↑↓ moves, Enter opens, at the
+  line that was found, its words marked until you type. The last row makes a note of the words.
 - **New** (first in the sidebar, "New in kova"; a phone has it over its list too): makes an empty note at once, in
   the folder open in the sidebar, with the cursor in its title. No box, nothing to choose first: the Folder
   chip under the title moves it. A folder's + makes one in that folder. Left empty, it is gone again.
@@ -43,21 +44,27 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   (the owner), Subscriptions, Trash, Settings.
 - **Rail**: closing the sidebar (`⌘\`) lets the page slide over it and leaves 60px of icons: New,
   Inbox, Folders and Tags on top (the last three open a menu beside their icon; Folders lists the notes too), and at
-  the foot the same pages as the sidebar's, the last one exactly where the sidebar has it.
+  the foot the same pages as the sidebar's, each icon the same size and at the
+  same spot as in the sidebar, so nothing moves or grows when it closes.
 - **Note list**: only while searching, for a tag, and as a phone's one column. One flat list, last
   edited first, never grouped. A row: the title (two lines at most, never cut short at one), two
   lines of its text when it has any, then a quiet line with when it was edited, its folder (icon in
   its colour, then the path; in a folder's own list only a sub-folder's name, none for its own notes), and a
   small bar of ticked checkboxes ("2/6") when it has any.
-- **Note**: the title is a field of its own; under it one quiet row of properties (Done,
-  Folder, Date, tags, "+ Tag"), always visible so nothing shifts on hover. The text is
+- **Note**: the title is a field of its own; under it one quiet row of properties (Folder,
+  Date, tags, Tag to add one; Done only on a note that is done, to put it back; "Clear 3 ticked" only when there are ticked checkboxes, with Undo), always visible so nothing shifts on hover. The text is
   markdown in CodeMirror, styled as you type: markers show only on the line you are on, checkboxes
-  are boxes, `---` is a line, `@2026-12-04` is a date chip, pictures show as pictures. At the end: "Linked from",
+  are boxes, `---` is a line, `@2026-12-04` is a date chip, pictures show as pictures. Tab puts a point under the
+  one above it and Shift+Tab takes it back out, its sub-points with it. Selected text has a small bar over it: Bold,
+  Heading, Bullet, Checkbox, Link and Move to (the lines go into another
+  note's list, code, headings and paragraphs to its end as they stand, with Undo). A link pasted onto
+  words makes them the link. A click on a date chip opens the same picker as Date. At the end: "Linked from",
   "Mentioned in" (notes that name this one without a link, each with Link to make it one), then one
   info line, whose History opens the note's older versions to read or restore.
 - **Menus**: a right-click on a note gives Copy link, Duplicate, Move to and Delete note. Dates and
   folders are picked in Stash's own popovers, never the system's: type a day (`fri`, `3 jan`, `2w`) or
-  click the month; type a folder's name or pick it from the tree.
+  click the month (the typed day is named in the field and marked on the month as you type; passed days are quiet, and the
+  box never changes height); type a folder's name or pick it from the tree.
 - **Keys**: `⌘F` search, `⌘N` a new note, `⌘D` today's note, `⌘\` sidebar, `⌘⌫` delete the open note
   while not typing, Esc from a note back to search.
 - **Pages**: a note's text is a 66ch column on the left of its sheet, where a page of writing starts,
@@ -96,5 +103,5 @@ Sentence case. Plain words for what happens ("Delete note", "Moved to Work"). Un
 
 ## Motion
 
-One curve (`--ease`). Hovers 240ms, the sidebar 300–420ms, toasts rise 300ms. Everything respects
+One curve (`--ease`). Hovers 240ms, a folder opening and the last one shutting 280ms together, the sidebar 300–420ms, toasts rise 300ms. Everything respects
 `prefers-reduced-motion`.

@@ -203,12 +203,13 @@ export function tools8(api: Api) {
         required: ['text'],
       },
       run: async (a: any) => {
-        const text = String(a.text ?? '').trim()
+        // the first line's indent stays: addLines reads the others against it
+        const given = String(a.text ?? '').replace(/^(\s*\n)+|\s+$/g, ''), text = given.trim()
         if (!text) throw new Error('nothing to write')
         const d = await pull()
         if (a.into) {
           const n = findNote(d, a.into)
-          const body = addLines(n.data.body, datesIn(text))
+          const body = addLines(n.data.body, datesIn(given))
           await push([{ kind: 'note', id: n.id, base: n.seq, data: { ...n.data, body, edited: Date.now() } }])
           return { added: text.split('\n').filter((l) => l.trim()).length, to: [pathOf(d, n.data.folder), titleOf(n.data)].filter(Boolean).join(' / '), id: n.id }
         }

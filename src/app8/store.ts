@@ -4,7 +4,7 @@
  * sync to the server comes with the rebuilt server.
  */
 import { useSyncExternalStore } from 'react'
-import { addLines, FOLDER_COLORS, hits, mentionIn, migrate, nearestColor, relink, tagsOf, titleOf, type Doc, type Folder, type Note } from '../lib/notes.ts'
+import { addLines, FOLDER_COLORS, hits, takeLines, mentionIn, migrate, nearestColor, relink, tagsOf, titleOf, type Doc, type Folder, type Note } from '../lib/notes.ts'
 
 export type { Doc, Folder, Note }
 export { FOLDER_COLORS, tagsOf, titleOf }
@@ -238,8 +238,22 @@ export function addTo(id: string, text: string) {
   if (!n) return
   const body = addLines(n.body, text)
   setBody(id, body)
-  toast(`Added to ${n.folder ? folderPath(state.doc, n.folder) + ' / ' : ''}${titleOf(n)}`, undoBodies(new Map([[id, [n.body, body]]])))
+  toast(`Added to ${pathOf(state.doc, n)}`, undoBodies(new Map([[id, [n.body, body]]])))
 }
+/** Lines already cut out of `from` (whose body was `was`) put into `to`. Undo is both notes or neither. */
+export function moveLines(from: string, was: string, to: string, text: string) {
+  const get = (id: string) => state.doc.notes.find((x) => x.id === id)
+  const n = get(to), left = get(from)?.body
+  if (!n || left === undefined) return
+  const before = n.body, body = takeLines(before, text)
+  setBody(to, body)
+  toast(`Moved to ${pathOf(state.doc, n)}`, () => {
+    if (get(from)?.body !== left || get(to)?.body !== body) { toast('Changed since then, so it stays where it is'); return }
+    undoBodies(new Map([[from, [was, left]], [to, [before, body]]]))()
+  })
+}
+/** A note by where it is: "Projects / kova / ideas". */
+export const pathOf = (d: Doc, n: Note) => (n.folder ? folderPath(d, n.folder) + ' / ' : '') + (titleOf(n) || 'Untitled')
 export const setTitle = (id: string, title: string) => withNote(id, (n) => {
   const rest = n.body.includes('\n') ? n.body.slice(n.body.indexOf('\n')) : '\n\n'
   return { ...n, body: '# ' + title + rest, edited: now() }
@@ -303,8 +317,10 @@ export function remove(id: string) {
 }
 /* Put back what an edit to other notes changed, each note only if nobody touched it since. */
 export const undoBodies = (was: Map<string, [before: string, after: string]>) => () => {
-  set({ doc: { ...state.doc, notes: state.doc.notes.map((n) => { const w = was.get(n.id); return w && n.body === w[1] ? { ...n, body: w[0] } : n }) } })
-  closeToast()
+  let n_ = 0
+  set({ doc: { ...state.doc, notes: state.doc.notes.map((n) => { const w = was.get(n.id); return w && n.body === w[1] ? (n_++, { ...n, body: w[0] }) : n }) } })
+  // never a click that looks like it worked and did not
+  if (n_) closeToast(); else toast('Changed since then, so not undone. Older versions are in History.')
 }
 
 /** A note renamed from `from` to `to`: every [[from]] in other notes follows it. Not when another

@@ -63,7 +63,9 @@ const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'frida
  *  date passes through. Anything else, or a day that doesn't exist (`31.02`), is null. */
 export function resolveDay(word: string, today = localToday()): string | null {
   const w = word.toLowerCase()
-  if (/^\d{4}-\d{2}-\d{2}$/.test(w)) return w
+  // Date rolls 31.02 over into March; a day that doesn't exist is no date
+  const real = (x: string) => { const t = new Date(x + 'T12:00:00Z'); return !isNaN(+t) && t.toISOString().slice(0, 10) === x ? x : null }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(w)) return real(w)
   const d = new Date(today + 'T12:00:00')
   const iso = () => d.toISOString().slice(0, 10)
   if (w === 'today') return today
@@ -77,8 +79,7 @@ export function resolveDay(word: string, today = localToday()): string | null {
     const on = (y: string | number) => `${y}-${pad(dm[2])}-${pad(dm[1])}`
     let out = on(dm[3] ?? today.slice(0, 4))
     if (!dm[3] && out < today) out = on(+today.slice(0, 4) + 1)
-    // Date rolls 31.02 over into March; a day that doesn't exist is no date
-    return new Date(out + 'T12:00:00Z').toISOString().slice(0, 10) === out ? out : null
+    return real(out)
   }
   const i = WEEKDAYS.findIndex((x) => w.length >= 3 && x.startsWith(w))
   if (i < 0) return null
@@ -162,9 +163,29 @@ export function addLines(body: string, text: string) {
   while (at > 1 && /^\s*(#[\p{L}\p{N}_-]+\s*)*$/u.test(ls[at - 1])) at--
   const head = ls.slice(0, at), tail = ls.slice(at), last = head[at - 1]
   const box = /^\s*- \[[ xX]\] /.test(last) ? '- [ ] ' : '- '
-  const items = text.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => (/^- \[[ xX]\] /.test(l) ? l : box + l.replace(ITEM, '')))
+  const given = text.replace(/\t/g, '  ').split('\n').filter((l) => l.trim())
+  // sub-points stay under their point: the first line stands at the edge, each other at most one step under the one before
+  const over: number[] = []
+  const items = given.map((l) => {
+    const t = l.trim(), at = l.length - l.trimStart().length
+    while (over.length && over[over.length - 1] >= at) over.pop()
+    over.push(at)
+    return '  '.repeat(over.length - 1) + (/^- \[[ xX]\] /.test(t) ? t : box + t.replace(ITEM, ''))
+  })
   if (!items.length) return body
   return [...head, ...(at > 1 && ITEM.test(last) ? [] : ['']), ...items, ...(tail[0]?.trim() ? [''] : []), ...(tail.length ? tail : [''])].join('\n')
+}
+
+/** Lines moved from one note into another: list items and plain lines join its list; anything with a shape of
+ *  its own (code, a heading, a quote, a picture, paragraphs) goes to its end as it stands. */
+export function takeLines(body: string, text: string) {
+  const own = /^\s*(```|#{1,6} |> |!\[|\||(-{3,}|\*{3,}|_{3,})\s*$)/m.test(text) || /\S[^\n]*\n\s*\n\s*\S/.test(text)
+  if (!own) return addLines(body, text)
+  const ls = body.trimEnd().split('\n')
+  let at = ls.length
+  while (at > 1 && /^\s*(#[\p{L}\p{N}_-]+\s*)*$/u.test(ls[at - 1])) at--
+  const tags = ls.slice(at).join('\n').trim()
+  return [ls.slice(0, at).join('\n'), text.replace(/^(\s*\n)+|\s+$/g, ''), ...(tags ? [tags] : [])].join('\n\n') + '\n'
 }
 
 export const tagsOf = (body: string) =>

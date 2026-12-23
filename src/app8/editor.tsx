@@ -5,13 +5,22 @@
  * `#` your tags and `[[` your notes as you type; a pasted link comes in under its page's title.
  * The note's first line, its title, lives in its own field above this, so the text here is the rest.
  */
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { flushSync } from 'react-dom'
+import { Bold, CornerUpRight, Heading, Link2, List, ListChecks, type LucideIcon } from 'lucide-react'
 import { EditorState, Prec, RangeSetBuilder, StateEffect, StateField, type Range } from '@codemirror/state'
-import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder, showTooltip, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder, showTooltip, type DecorationSet, type Tooltip, type ViewUpdate } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { resolveDay } from '../lib/notes.ts'
+import { boldSpan, changed, found, indent, indentOf, linkSpan, linkTo, markLen, setKind, withChildren, wordsIn, type LineKind } from '../lib/format.ts'
 import { readClips } from './mac.ts'
 import { bucket, dayLabel, factsOf, getState, live, titleOf, toast, uploadPicture } from './store.ts'
+
+/** A date in the text was clicked: where its picker goes, and what to do with the day picked. */
+export interface ChipClick { x: number, y: number, value: string, pick: (d: string | null) => void }
+/** Lines to go to another note: `cut` takes them out, or says no when the text has changed since. */
+export interface LinesMove { x: number, y: number, text: string, cut: () => boolean }
 
 class Check extends WidgetType {
   readonly on: boolean
@@ -47,17 +56,19 @@ class Chip extends WidgetType {
     const s = document.createElement('span')
     s.className = 'chip' + (this.late ? ' late' : '')
     s.textContent = dayLabel(this.iso) + (this.time ? ' ' + this.time : '')
-    const pick = document.createElement('input')
-    pick.type = 'date'
-    pick.value = this.iso
-    pick.tabIndex = -1
-    pick.setAttribute('aria-label', 'Change date')
-    pick.onchange = () => {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(pick.value)) return
-      const at = view.posAtDOM(s) + 1 // past the @
-      if (view.state.sliceDoc(at, at + 10) === this.iso) view.dispatch({ changes: { from: at, to: at + 10, insert: pick.value } })
+    s.title = 'Change date'
+    s.onmousedown = (e) => e.preventDefault()
+    s.onclick = () => {
+      const r = s.getBoundingClientRect(), from = view.posAtDOM(s), was = '@' + this.iso, all = was + (this.time ? ' ' + this.time : '')
+      const pick = (d: string | null) => {
+        if (view.state.sliceDoc(from, from + all.length) !== all) { toast('The text changed, so the date did not'); return }
+        // the space before it goes too, unless it is the bullet's or the checkbox's own
+        const ln = view.state.doc.lineAt(from)
+        const gap = from - ln.from > markLen(ln.text) && ln.text[from - ln.from - 1] === ' ' ? 1 : 0
+        view.dispatch({ changes: d ? { from: from + 1, to: from + was.length, insert: d } : { from: from - gap, to: from + all.length } })
+      }
+      s.dispatchEvent(new CustomEvent<ChipClick>('chip', { bubbles: true, detail: { x: r.left, y: r.bottom + 6, value: this.iso, pick } }))
     }
-    s.append(pick)
     return s
   }
 }
@@ -86,7 +97,9 @@ class Picture extends WidgetType {
 
 const hide = Decoration.replace({})
 const mark = (cls: string, attrs?: Record<string, string>) => Decoration.mark({ class: cls, attributes: attrs })
-const line = (cls: string) => Decoration.line({ class: cls })
+const line = (cls: string, attrs?: Record<string, string>) => Decoration.line({ class: cls, attributes: attrs })
+/** How deep a list line hangs, for its padding; its own spaces are put away. */
+const deep = (text: string) => ({ style: `--d: ${indentOf(text) / 2}` })
 
 function decorate(view: EditorView): DecorationSet {
   const out: Range<Decoration>[] = []
@@ -125,13 +138,15 @@ function decorate(view: EditorView): DecorationSet {
         const at = ln.from + task[1].length
         const done = task[2] !== ' '
         // wrapped lines of a task hang under its text, not under its box
-        out.push(line('cm-task').range(ln.from))
+        out.push(line('cm-task', deep(text)).range(ln.from))
+        if (at > ln.from) out.push(hide.range(ln.from, at))
         out.push(Decoration.replace({ widget: new Check(done, at) }).range(at, at + 6))
         if (done && ln.to > at + 6) out.push(mark('cm-done').range(at + 6, ln.to))
         body = task[0].length
       } else if (li) {
         const at = ln.from + li[1].length
-        out.push(line('cm-li').range(ln.from))
+        out.push(line('cm-li', deep(text)).range(ln.from))
+        if (at > ln.from) out.push(hide.range(ln.from, at))
         out.push(Decoration.replace({ widget: new Dot() }).range(at, at + 2))
         body = li[0].length
       } else if (quote) {
@@ -153,7 +168,7 @@ function decorate(view: EditorView): DecorationSet {
           out.push(mark('cm-link', { 'data-link': m[3] }).range(s + 2, e - 2))
           if (!on) out.push(hide.range(e - 2, e))
         } else if (m[4] !== undefined) out.push(mark('cm-tag', { 'data-tag': m[4].toLowerCase() }).range(s, e))
-        else if (m[5] !== undefined) {
+        else if (m[5] !== undefined && resolveDay(m[5])) {
           if (!cursorIn(s, e)) out.push(Decoration.replace({ widget: new Chip(m[5], m[6], bucket(m[5]) === 'over' && !(task && task[2] !== ' ')) }).range(s, e))
         } else if (m[7] !== undefined) {
           // [title](https://…): the title as a link, its brackets and address out of sight off the line you are on
@@ -199,6 +214,165 @@ const dates = EditorView.inputHandler.of((view, from, to, text) => {
   return true
 })
 
+/** The lines the selection touches, 1-based. A triple click ends at the start of the next line: not that one. */
+function touched(v: EditorView): [number, number] {
+  const { from, to } = v.state.selection.main
+  const a = v.state.doc.lineAt(from), b = v.state.doc.lineAt(to)
+  return [a.number, b.number > a.number && to === b.from ? b.number - 1 : b.number]
+}
+const allLines = (v: EditorView) => v.state.doc.toString().split('\n')
+function swap(v: EditorView, a: number, b: number, lines: string[]) {
+  const from = v.state.doc.line(a).from
+  // line by line, so the cursor keeps its place in its own line
+  const changes = lines.flatMap((l, i) => {
+    const old = v.state.doc.line(a + i)
+    if (old.text === l) return []
+    let end = 0
+    while (end < Math.min(old.text.length, l.length) && old.text[old.text.length - 1 - end] === l[l.length - 1 - end]) end++
+    return [{ from: old.from, to: old.to - end, insert: l.slice(0, l.length - end) }]
+  })
+  const cs = v.state.changes(changes), sel = v.state.selection.main
+  v.dispatch({ changes: cs, selection: sel.empty ? { anchor: cs.mapPos(sel.head, 1) } : { anchor: cs.mapPos(from, -1), head: cs.mapPos(v.state.doc.line(b).to, 1) }, scrollIntoView: true })
+}
+/** Tab and Shift+Tab in a list: a point goes under the one above it, or back out, with its own sub-points.
+ *  Anywhere else Tab still leaves the editor. */
+const step = (dir: 1 | -1) => (v: EditorView) => {
+  const [a, b] = touched(v)
+  const r = indent(allLines(v), a - 1, b - 1, dir)
+  if (!r) return false
+  swap(v, a, a + r.lines.length - 1, r.lines)
+  return true
+}
+
+/* ---------- the bar over selected text ---------- */
+/** The selected words, line by line: no markers, no spaces at the ends. */
+function spans(v: EditorView) {
+  const { from, to } = v.state.selection.main
+  const [a, b] = touched(v)
+  const out: { at: number, text: string, s: number, e: number }[] = []
+  for (let n = a; n <= b; n++) {
+    const ln = v.state.doc.line(n)
+    const w = wordsIn(ln.text, Math.max(0, from - ln.from), Math.min(ln.length, to - ln.from))
+    if (w) out.push({ at: ln.from, text: ln.text, s: w[0], e: w[1] })
+  }
+  return out
+}
+function bold(v: EditorView) {
+  const all = spans(v).flatMap((x) => { const w = boldSpan(x.text, x.s, x.e); return w ? [{ at: x.at, ...w }] : [] })
+  if (!all.length) return false
+  const off = all.every((x) => x.on)
+  const cs = v.state.changes(all.map((x) => ({ from: x.at + x.from, to: x.at + x.to, insert: off ? x.plain : `**${x.plain}**` })))
+  const last = all[all.length - 1]
+  v.dispatch({ changes: cs, selection: { anchor: cs.mapPos(all[0].at + all[0].from, -1), head: cs.mapPos(last.at + last.to, 1) } })
+  return true
+}
+const kind = (v: EditorView, k: LineKind) => { const [a, b] = touched(v); swap(v, a, b, setKind(allLines(v).slice(a - 1, b), k)) }
+/** The selected words become a link to `url`: words on one line only. */
+function linkWords(v: EditorView, url: string) {
+  const all = spans(v), w = all[0]
+  const c = all.length === 1 ? linkSpan(w.text, w.s, w.e, url) : null
+  if (!c) return false
+  v.dispatch({ changes: { from: w.at + c.from, to: w.at + c.to, insert: c.insert }, selection: { anchor: w.at + c.from + c.insert.length } })
+  return true
+}
+/* The words of the search a note was opened by, marked until something is typed. */
+const findFx = StateEffect.define<[number, number][]>()
+const foundMark = Decoration.mark({ class: 'cm-found' })
+const foundMarks = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(v, tr) {
+    for (const e of tr.effects) if (e.is(findFx)) return Decoration.set(e.value.map(([a, b]) => foundMark.range(a, b)), true)
+    return tr.docChanged ? Decoration.none : v
+  },
+  provide: (f) => EditorView.decorations.from(f),
+})
+const barOff = StateEffect.define<null>()
+
+function Bar({ view, onMove }: { view: EditorView, onMove: (m: LinesMove) => void }) {
+  const [url, setUrl] = useState<string | null>(null)
+  const b = (label: string, I: LucideIcon, act: (e: React.MouseEvent) => void, text?: string) => (
+    <button type="button" aria-label={label} onClick={act}><I size={16} strokeWidth={1.75} aria-hidden="true" />{text}</button>
+  )
+  const move = (e: React.MouseEvent) => {
+    const [a, b0] = touched(view)
+    const doc = view.state.doc, from = doc.line(a).from, to = doc.line(withChildren(allLines(view), a - 1, b0 - 1) + 1).to
+    const text = doc.sliceString(from, to)
+    const r = e.currentTarget.getBoundingClientRect()
+    onMove({ x: r.left, y: r.bottom + 6, text, cut: () => {
+      if (view.state.sliceDoc(from, to) !== text) return false
+      const end = view.state.doc.length
+      view.dispatch({ changes: to < end ? { from, to: to + 1 } : { from: Math.max(0, from - 1), to }, selection: { anchor: to < end ? from : Math.max(0, from - 1) } })
+      return true
+    } })
+    view.dispatch({ effects: barOff.of(null) })
+  }
+  if (url !== null) return (
+    <input autoFocus aria-label="Link to" placeholder="Paste a link, then Enter" value={url} onChange={(e) => setUrl(e.target.value)}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        const to = linkTo(url)
+        if (e.key === 'Enter' && to) { e.preventDefault(); linkWords(view, to); view.focus() }
+        else if (e.key === 'Escape') { e.preventDefault(); view.focus(); view.dispatch({ effects: barOff.of(null) }) }
+      }} />
+  )
+  return (
+    // the mousedown would take the selection away before the click lands
+    <div role="toolbar" aria-label="Format" onMouseDown={(e) => e.preventDefault()}>
+      {b('Bold', Bold, () => bold(view))}
+      {b('Heading', Heading, () => kind(view, 'heading'))}
+      {b('Bullet', List, () => kind(view, 'bullet'))}
+      {b('Checkbox', ListChecks, () => kind(view, 'task'))}
+      {b('Link', Link2, () => {
+        const s = spans(view)
+        if (s.length !== 1 || !linkSpan(s[0].text, s[0].s, s[0].e, '')) toast(s.length > 1 ? 'A link has to be on one line' : 'That is a link already')
+        else setUrl('')
+      })}
+      <i />
+      {b('Move to another note', CornerUpRight, move, 'Move to')}
+    </div>
+  )
+}
+
+function selectionBar(onMove: (m: LinesMove) => void) {
+  const create = (view: EditorView) => {
+    const dom = document.createElement('div')
+    dom.className = 'fmt'
+    const root = createRoot(dom)
+    // drawn at once: the bar is placed by its size
+    flushSync(() => root.render(<Bar view={view} onMove={onMove} />))
+    return { dom, offset: { x: 0, y: 6 }, destroy: () => { setTimeout(() => root.unmount()) } }
+  }
+  // one for each side: CodeMirror keeps a bar with the same `create` on the side it first stood
+  const over = (view: EditorView) => create(view), under = (view: EditorView) => create(view)
+  const phone = matchMedia('(hover: none)').matches
+  const field = StateField.define<Tooltip | null>({
+    create: () => null,
+    update(v, tr) {
+      if (tr.effects.some((e) => e.is(barOff))) return null
+      if (!tr.selection && !(v && tr.docChanged)) return v
+      const { from, to } = tr.state.selection.main
+      if (!tr.state.sliceDoc(from, to).trim()) return null
+      /* over the text; under its last line on a phone, whose own copy and paste bar comes above, and from
+         the first line, where it would lie on the note's folder, date and tags */
+      const above = !phone && tr.state.doc.lineAt(from).number > 1
+      const last = tr.state.doc.lineAt(to), end = to === last.from && to > from ? tr.state.doc.lineAt(to - 1) : last
+      const pos = above ? from : Math.max(from, end.from)
+      return v?.pos === pos && v.above === above ? v : { pos, above, create: above ? over : under }
+    },
+    provide: (f) => showTooltip.from(f),
+  })
+  return [field, Prec.high(EditorView.domEventHandlers({
+    keydown: (e, view) => {
+      if (e.key !== 'Escape' || !view.state.field(field)) return false
+      e.preventDefault(); e.stopPropagation()
+      view.dispatch({ effects: barOff.of(null) })
+      return true
+    },
+    // gone with the focus, unless that went into the bar's own link field
+    blur: (_, view) => { setTimeout(() => { if (view.dom.isConnected && !view.dom.contains(document.activeElement) && view.state.field(field)) view.dispatch({ effects: barOff.of(null) }) }) },
+  }))]
+}
+
 /* Enter in a list carries it on: the next line starts with the same bullet, number (one up) or an
    empty checkbox; Enter on an empty item ends the list instead. Written out here rather than taken
    from @codemirror/lang-markdown, whose parser this editor never reads (the styling above is its own)
@@ -210,6 +384,8 @@ function continueList(v: EditorView) {
   const m = ln.text.match(/^(\s*)([-*+]|\d+[.)])( \[[ xX]\])? /)
   if (!m || sel.head < ln.from + m[0].length) return false
   if (ln.text.length === m[0].length) {
+    // an empty sub-point goes one step out first
+    if (m[1] && step(-1)(v)) return true
     // an empty item: the list is over, and the line goes back to plain text
     v.dispatch({ changes: { from: ln.from, to: ln.to, insert: '' }, selection: { anchor: ln.from } })
     return true
@@ -345,6 +521,8 @@ function pasteLink(e: ClipboardEvent, v: EditorView) {
   const url = e.clipboardData?.getData('text/plain').trim() ?? ''
   if (!/^https?:\/\/\S+$/.test(url) || e.clipboardData?.files.length) return false
   e.preventDefault()
+  // onto selected words: they become the link
+  if (!v.state.selection.main.empty && linkWords(v, linkTo(url)!)) return true
   const { from, to } = v.state.selection.main
   v.dispatch({ changes: { from, to, insert: url }, selection: { anchor: from + url.length } })
   void readClips().then((clips) => {
@@ -356,18 +534,26 @@ function pasteLink(e: ClipboardEvent, v: EditorView) {
   return true
 }
 
-export function Editor({ id, text, onChange, onLink, onTag, focusRef }: {
+export function Editor({ id, text, find, onChange, onLink, onTag, onDate, onMove, focusRef }: {
   id: string
   text: string
+  /** the search it is shown for: its words are marked, and the best line scrolled to. A new object asks again. */
+  find: { q: string } | null
   onChange: (text: string) => void
   onLink: (title: string) => void
   onTag: (tag: string) => void
+  onDate: (c: ChipClick) => void
+  onMove: (m: LinesMove) => void
   focusRef?: React.MutableRefObject<((end?: boolean) => void) | null>
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
-  const cb = useRef({ onChange, onLink, onTag })
-  cb.current = { onChange, onLink, onTag }
+  // a change that came from the note is not written back to it
+  const outside = useRef(false)
+  const findRef = useRef(find)
+  findRef.current = find
+  const cb = useRef({ onChange, onLink, onTag, onDate, onMove })
+  cb.current = { onChange, onLink, onTag, onDate, onMove }
 
   // one editor per note: its own undo history, never a neighbour's
   useEffect(() => {
@@ -378,17 +564,19 @@ export function Editor({ id, text, onChange, onLink, onTag, focusRef }: {
         extensions: [
           history(),
           keymap.of([...defaultKeymap, ...historyKeymap]),
-          Prec.high(keymap.of([{ key: 'Enter', run: continueList }])),
+          Prec.high(keymap.of([{ key: 'Enter', run: continueList }, { key: 'Tab', run: step(1), shift: step(-1) }, { key: 'Mod-b', run: bold }])),
           EditorView.lineWrapping,
           placeholder('Write…'),
           styling,
+          foundMarks,
           dates,
+          selectionBar((m) => cb.current.onMove(m)),
           dateList,
           tagList(() => [...new Set(live(getState().doc).flatMap((n) => factsOf(n).tags))]),
           linkList(() => [...new Map(live(getState().doc).filter((n) => n.id !== id).map(titleOf)
             .filter((t) => t && !t.includes(']')).map((t) => [t.toLowerCase(), t])).values()]),
           EditorView.contentAttributes.of({ 'aria-label': 'Note', spellcheck: 'true' }),
-          EditorView.updateListener.of((u) => { if (u.docChanged) cb.current.onChange(u.state.doc.toString()) }),
+          EditorView.updateListener.of((u) => { if (u.docChanged && !outside.current) cb.current.onChange(u.state.doc.toString()) }),
           EditorView.domEventHandlers({
             // a picture pasted or dropped goes up to the server and lands as its own line
             paste: (e, v) => insertPictures(v, [...(e.clipboardData?.files ?? [])], e) || pasteLink(e, v),
@@ -408,16 +596,37 @@ export function Editor({ id, text, onChange, onLink, onTag, focusRef }: {
       }),
     })
     view.current = v
-    if (focusRef) focusRef.current = (end?: boolean) => { v.focus(); v.dispatch({ selection: { anchor: end ? v.state.doc.length : 0 } }) }
-    return () => { v.destroy(); view.current = null }
+    const el = host.current!
+    const chip = (e: Event) => cb.current.onDate((e as CustomEvent<ChipClick>).detail)
+    // while the mouse still selects, the bar would jump along with it
+    const down = () => el.classList.add('selecting'), up = () => el.classList.remove('selecting')
+    el.addEventListener('chip', chip); v.contentDOM.addEventListener('mousedown', down); addEventListener('mouseup', up)
+    if (focusRef) focusRef.current = (end?: boolean) => {
+      v.focus()
+      // opened by a search: the cursor goes to what was found
+      const hit = findRef.current ? found(v.state.doc.toString(), findRef.current.q).first : -1
+      v.dispatch({ selection: { anchor: end ? v.state.doc.length : Math.max(0, hit) } })
+    }
+    return () => { el.removeEventListener('chip', chip); removeEventListener('mouseup', up); up(); v.destroy(); view.current = null }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
 
   // an edit from elsewhere (a box ticked in Tasks, a tag added above) reaches the open editor
   useEffect(() => {
     const v = view.current
-    if (v && v.state.doc.toString() !== text) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text } })
+    if (!v) return
+    const was = v.state.doc.toString(), now = text.replace(/\r\n?/g, '\n')   // the editor's own line ends
+    if (was === now) return
+    outside.current = true
+    try { v.dispatch({ changes: changed(was, now) }) } finally { outside.current = false }
   }, [text])
+
+  useEffect(() => {
+    const v = view.current
+    if (!v) return
+    const f = find ? found(v.state.doc.toString(), find.q) : { at: [], first: -1 }
+    v.dispatch({ effects: [findFx.of(f.at), ...(f.first >= 0 ? [EditorView.scrollIntoView(f.first, { y: 'nearest', yMargin: 160 })] : [])] })
+  }, [id, find])
 
   // the whole empty space under the text is the editor: a click there lands at the end
   return (

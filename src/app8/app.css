@@ -76,10 +76,20 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 
 /* body: the page slides over a sidebar that stays still */
 .body { position: relative; flex: 1; min-height: 0; display: flex; padding: 0 8px 8px; }
-.side { position: absolute; left: 8px; top: 0; bottom: 8px; width: 212px; display: flex; flex-direction: column; padding: 6px 6px 6px 0; overflow: auto; transition: opacity 300ms var(--ease); }
-.side.off { opacity: 0; pointer-events: none; }
-.rail { position: absolute; z-index: 2; left: 8px; top: 0; bottom: 8px; width: 60px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px 0; transition: opacity 300ms var(--ease); }
-.rail.off { opacity: 0; pointer-events: none; }
+.side { position: absolute; left: 8px; top: 0; bottom: 8px; width: 212px; display: flex; flex-direction: column; padding: 6px 6px 6px 0; overflow: auto; }
+/* Closing it: an icon the rail has too (.both) stands at the same spot in both, so the two swap at
+   once. Faded over each other they were drawn double for a moment, and brighter. The rest fades. */
+.side.off, .rail.off { pointer-events: none; }
+.side > :not(.both), .both .one { transition: opacity 240ms var(--ease); }
+.app:not(.small) .side.off > :not(.both), .app:not(.small) .side.off .both :is(.one, svg), .rail.off > .icon { opacity: 0; }
+.app:not(.small) .side.off .both .nav { background: transparent; }
+.rail { position: absolute; z-index: 2; left: 8px; top: 0; bottom: 8px; width: 60px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 0; }
+/* the sidebar's own rows: 28px and a 2px gap, a 16px icon as strong as there */
+.rail > .icon { flex: none; width: 36px; height: 28px; }
+.rail > .icon svg { opacity: 0.85; }
+/* these have no twin in the sidebar: they come in once its rows are mostly gone */
+.rail:not(.off) > .icon:not(.both) { transition: opacity 200ms var(--ease) 120ms, background-color 240ms var(--ease), color 240ms var(--ease); }
+.rail.off > .icon:not(.both) { transition: opacity 240ms var(--ease), background-color 240ms var(--ease), color 240ms var(--ease); }
 .page { position: relative; z-index: 1; flex: 1; min-width: 0; display: flex; gap: 8px; margin-left: 220px; transition: margin-left 420ms var(--ease); }
 .page.narrow { margin-left: 68px; }
 
@@ -111,6 +121,11 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .rename { flex: 1; min-width: 0; height: 26px; margin: 2px 30px 2px 4px; padding: 0 6px; border: 0; border-radius: 6px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--acc); color: var(--fg); font-size: 14px; outline: none; }
 .side .row { height: 30px; }
 .side .row { display: flex; align-items: center; }  /* centres the button; a flex box also keeps margins from collapsing */
+.side > * { flex-shrink: 0; }
+/* a folder's notes slide open and shut: 0fr to 1fr is their own height, whatever it is */
+.kids { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 280ms var(--ease), opacity 200ms var(--ease); }
+.kids.open { grid-template-rows: 1fr; opacity: 1; }
+.kids > div { min-height: 0; overflow: hidden; }
 .row.todo { gap: 10px; border-radius: 9px; color: var(--muted); cursor: text; }
 .row.todo svg { flex: none; opacity: 0.85; }
 .row.todo input { flex: 1; min-width: 0; height: 28px; margin-right: 8px; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; font-size: 14px; outline: none; }
@@ -154,7 +169,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 /* the sheet: editor, tasks, settings */
 .sheet { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--card); border-radius: 16px; box-shadow: var(--edge); }
 /* padding grows with the window, so a wide one isn't a narrow page in a sea of space, nor a small one all margin */
-.sheet-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; padding: clamp(24px, 4vw, 56px) clamp(20px, 5vw, 72px) 28px; }
+.sheet-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; padding: clamp(24px, 3.5vw, 44px) clamp(20px, 5vw, 72px) 28px; }
 /* a note fills the sheet: the editor takes the space, the info line sits at the bottom */
 /* a note is a 66ch column on the left, lined up with its info line; the other pages a centred 720px */
 .measure { flex: 1 0 auto; display: flex; flex-direction: column; width: 100%; max-width: 66ch; margin-inline: 0 auto; }
@@ -164,7 +179,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .title { display: block; width: 100%; margin: 0 0 6px; padding: 0; border: 0; background: transparent; outline: none; resize: none; overflow: hidden; field-sizing: content; color: inherit; font: 600 30px/1.25 var(--display); font-stretch: 114%; letter-spacing: -0.02em; }
 .title::placeholder { color: var(--muted); }
 
-.props { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 2px -8px 20px; font-size: 13px; line-height: 1; }
+.props { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 2px -8px 24px; font-size: 13px; line-height: 1; }
 .pc { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: 7px; color: var(--muted); cursor: pointer; transition: color 240ms var(--ease), background-color 240ms var(--ease); }
 .pc svg { flex: none; }
 .pc select, .pc input[type='date'] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
@@ -179,9 +194,9 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .tagx .name { padding: 0 4px 0 8px; font-size: 13px; }
 .tagx .del { display: grid; place-items: center; width: 20px; padding: 0; }
 @media (hover: hover) { .tagx .del:hover, .pcx:hover { color: var(--fg); } }
-.tagin { width: 52px; height: 24px; margin-left: 2px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; outline: none; font-size: 13px; }
-.tagin::placeholder { color: var(--muted); }
-.tagin:focus { width: 96px; background: var(--hover); }
+.tagin { width: 96px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--fg); outline: none; font-size: 13px; }
+.nfoot-row .lnk { color: inherit; }
+@media (hover: hover) { .nfoot-row .lnk:hover { color: var(--fg); } }
 
 .nfoot { display: flex; flex-direction: column; gap: 6px; width: 100%; margin-top: 48px; color: color-mix(in oklab, var(--muted) 75%, transparent); font-size: 12px; font-variant-numeric: tabular-nums; }
 /* links stay in the text's column; the info row spans the sheet, one half in each corner */
@@ -201,6 +216,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .cm-h1 { font: 600 24px/1.35 var(--display); font-stretch: 114%; letter-spacing: -0.015em; padding-top: 10px; }
 .cm-h2 { font: 600 19px/1.4 var(--display); font-stretch: 114%; letter-spacing: -0.01em; padding-top: 8px; }
 .cm-h3 { font-weight: 600; }
+.cm-found { border-radius: 3px; background: color-mix(in oklab, var(--acc) 28%, transparent); }
 .cm-mark { color: var(--muted); opacity: 0.6; }
 .cm-strong { font-weight: 600; }
 .cm-em { font-style: italic; }
@@ -208,12 +224,12 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .cm-tag { color: var(--muted); }
 .cm-link { cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; text-decoration-color: color-mix(in oklab, var(--fg) 30%, transparent); }
 .cm-done { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--muted) 60%, transparent); }
-.cm-task { padding-left: 28px !important; }
+.cm-task { padding-left: calc(var(--d, 0) * 24px + 28px) !important; }
 .cm-pic { display: inline-block; vertical-align: top; max-width: 100%; max-height: 480px; margin: 6px 0; border-radius: 9px; box-shadow: var(--edge); transition: box-shadow 240ms var(--ease); }
 .cm-pic.on { box-shadow: 0 0 0 2px var(--acc); }
 .cm-task .chk { margin-left: -28px; }  /* two classes: .chk below sets its own margin */
 .cm-hr { background: linear-gradient(color-mix(in oklab, var(--fg) 16%, transparent) 0 0) center / 100% 1px no-repeat; }
-.cm-li { padding-left: 18px !important; }
+.cm-li { padding-left: calc(var(--d, 0) * 24px + 18px) !important; }
 .cm-dot { display: inline-block; width: 18px; margin-left: -18px; color: var(--muted); }
 .cm-quote { color: var(--muted); border-left: 2px solid var(--line); padding-left: 12px !important; }
 .chk { display: inline-grid; place-items: center; width: 18px; height: 18px; margin: 0 10px 0 0; padding: 0; vertical-align: -3px; border-radius: 4px; border: 1.5px solid color-mix(in oklab, var(--fg) 28%, transparent); background: transparent; color: var(--ink); cursor: pointer; transition: background-color 360ms var(--ease), border-color 360ms var(--ease); }
@@ -223,8 +239,6 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .chip { display: inline-block; padding: 0 6px; border-radius: 4px; background: var(--sel); color: var(--muted); font-size: 13px; line-height: 20px; vertical-align: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* a date chip in a note's text opens the date picker: the input lies over it, unseen */
 .cm-content .chip { position: relative; cursor: pointer; }
-.chip input[type='date'] { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
-.chip input[type='date']::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; opacity: 0; cursor: pointer; }
 .chip.late { color: var(--red); background: color-mix(in oklab, var(--red) 14%, transparent); }
 
 .item.done .nt { color: var(--muted); text-decoration: line-through; }
@@ -389,6 +403,15 @@ button.pc { border: 0; background: transparent; font: inherit; }
 
 /* ---------- linking: the [[ list, and the "Link" beside a mention ---------- */
 .ed .cm-editor .cm-tooltip { border: 0; background: none; }
+/* the bar over selected text */
+.fmt { padding: 4px; background: var(--pop); border-radius: 12px; box-shadow: var(--pop-edge); font: 14px/1 var(--font); }
+.ed .cm-editor .cm-tooltip.fmt { background: var(--pop); }
+.selecting .fmt { visibility: hidden; }
+.fmt > div { display: flex; align-items: center; gap: 2px; }
+.fmt button { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 32px; height: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--fg); font: inherit; white-space: nowrap; cursor: pointer; }
+@media (hover: hover) { .fmt button:hover { background: var(--hover); } }
+.fmt i { width: 1px; height: 18px; margin: 0 2px; background: var(--line); }
+.fmt input { width: 260px; height: 30px; padding: 0 8px; border: 0; background: none; color: var(--fg); font: inherit; outline: none; }
 .cm-links { min-width: 220px; max-width: 360px; padding: 4px; background: var(--pop); border-radius: 12px; box-shadow: var(--pop-edge); font-family: inherit; font-size: 14px; }
 .cm-links-o { height: 32px; padding: 0 8px; border-radius: 8px; line-height: 32px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
 .cm-links-o { display: flex; gap: 12px; }
@@ -424,16 +447,19 @@ button.pc { border: 0; background: transparent; font: inherit; }
 .menu .find { width: 100%; height: 30px; margin: 0 0 4px; padding: 0 8px; border: 0; border-radius: 8px; background: var(--hover); color: inherit; font: inherit; font-size: 14px; outline: none; }
 .dpop { width: 252px; }
 .dpop > button { display: flex; align-items: center; gap: 10px; }
-.dhead { display: flex; align-items: center; gap: 2px; padding: 4px 4px 6px 8px; }
-.dhead b { flex: 1; font-size: 14px; font-weight: 500; }
+.dhead { display: flex; align-items: center; gap: 2px; padding: 4px 4px 6px 0; }
 .dhead .icon { width: 26px; height: 26px; }
 .dgrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; padding: 0 2px 2px; }
 .dgrid span { padding: 2px 0 4px; color: var(--muted); font-size: 11px; text-align: center; }
 .menu .dgrid button { justify-content: center; height: 32px; padding: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
-.menu .dgrid button.out { color: var(--muted); opacity: 0.6; }
+.menu .dgrid button.past { color: var(--muted); }
+.menu .dgrid button.out { color: var(--muted); opacity: 0.4; }
 .menu .dgrid button.now { color: var(--acc); font-weight: 600; }
 .menu .dgrid button.on, .menu .dgrid button.on:hover { background: var(--acc); color: var(--ink, #111); font-weight: 600; }
-.menu .find:focus-visible { box-shadow: 0 0 0 1px var(--acc); }
+/* no ring: the field has the cursor from the moment the menu opens */
+.dtype { position: relative; }
+.dtype > span { position: absolute; right: 8px; top: 0; line-height: 30px; color: var(--muted); font-size: 13px; pointer-events: none; }
+.menu .dmonth { flex: 1; width: auto; font-weight: 600; }
 .menu button[aria-checked="true"] { font-weight: 500; }
 
 /* Bots (bots.tsx): the owner's paper trading bots. Wider than the 720px pages, the cards need room.
