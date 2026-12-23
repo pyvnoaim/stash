@@ -1,7 +1,7 @@
 # Stash design
 
 Stash 8 is a notes app for one person: minimal, fast, worked from the keyboard. One screen does the
-work: a search field across the top, the sidebar with every note in it, and the open note beside it.
+work: a search field across the top, the sidebar with the folders and the open one's notes, and the open note beside it.
 The look follows Aster loosely (`~/dev/aster`): ink ground, one accent, Funnel Sans for text and
 Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/app8/app.css`.
 
@@ -14,7 +14,6 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 | Float | `--pop` + `--pop-edge` | menus and toasts, the only things with a shadow |
 | Panel | `--fg` at 3% + `--edge` | the note list and the Clipboard's: set apart from the sidebar, lighter than a sheet |
 | Hairline | `--line` | see-through, so it blends on any surface |
-| Tree lines | `--tree` | solid, never see-through: overlapping strokes showed as knots |
 
 - The sidebar and the top bar sit on the ground. The note list is a panel: a faint fill and a
   hairline edge, see-through, so it reads apart from the sidebar. Only sheets are solid.
@@ -31,14 +30,15 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   then the search field across the rest. `⌘F` (also `⌘/`) jumps to it from anywhere.
 - **Search**: only searches, and always every note. Every word typed has to be in the title, the folder or
   the text, in any order; notes named by it come first. ↑↓ moves, Enter opens. The last row makes a note of the words.
-- **New** (first in the sidebar; a phone has it over its list): one box, a thought and where it goes. "Add to a note" puts each line as a
-  bullet in that note's own list, above its first heading (`addLines`); "New note" makes one. Where it goes is
-  always shown, starts at the `ideas` or `todo` of the project you are in, and a click changes it. A folder's +
-  opens it for a note in that folder. Everything is done by clicking: no shortcut is needed for any of it.
-- **Sidebar**: a tree with branch lines (├─ for middle children, a rounded ╰─ for the last), drawn as
-  one SVG path so no stroke is drawn twice. Folders, then Inbox (notes without a folder), with the
-  notes as the tree's leaves: a folder's sub-folders, then its notes by title; finished notes leave
-  it. A click on a folder folds it, a double-click renames it, a click on a note opens it. Drag a note
+- **New** (first in the sidebar, "New in kova"; a phone has it over its list too): makes an empty note at once, in
+  the folder open in the sidebar, with the cursor in its title. No box, nothing to choose first: the Folder
+  chip under the title moves it. A folder's + makes one in that folder. Left empty, it is gone again.
+- **Sidebar**: every folder, always, a sub-folder indented under its parent, each with its count, then
+  Inbox (notes without a folder). A click on a folder opens its notes right under it, `todo` and `ideas`
+  first and the rest by title, and closes the one that was open: one at a time, so the list stays short
+  and nothing needs a way back. In a folder with a `todo`, the first line
+  under it, "Add to todo", puts what is typed in as a bullet there. No branch lines. It opens the folder of whatever note is open. Finished
+  notes leave it. A double-click renames a folder, a right-click also colours or deletes it. Drag a note
   onto a folder to move it, a folder to reorder it. At the foot: Clipboard and Writing (Mac app), Bots
   (the owner), Subscriptions, Trash, Settings.
 - **Rail**: closing the sidebar (`⌘\`) lets the page slide over it and leaves 60px of icons: New,
@@ -58,7 +58,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 - **Menus**: a right-click on a note gives Copy link, Duplicate, Move to and Delete note. Dates and
   folders are picked in Stash's own popovers, never the system's: type a day (`fri`, `3 jan`, `2w`) or
   click the month; type a folder's name or pick it from the tree.
-- **Keys**: `⌘F` search, `⌘N` the New box, `⌘D` today's note, `⌘\` sidebar, `⌘⌫` delete the open note
+- **Keys**: `⌘F` search, `⌘N` a new note, `⌘D` today's note, `⌘\` sidebar, `⌘⌫` delete the open note
   while not typing, Esc from a note back to search.
 - **Pages**: a note's text is a 66ch column on the left of its sheet, where a page of writing starts,
   lined up with the info line under it. Trash, Subscriptions, Settings and Writing are one centred

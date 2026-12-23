@@ -15,7 +15,6 @@ export type View = { kind: 'notes', folder: string | null, tag: string | null, /
 export interface Ui {
   theme: 'system' | 'light' | 'dark'
   sidebar: boolean
-  fold: Record<string, boolean>
 }
 
 export interface State {
@@ -62,7 +61,7 @@ const at = startAt(startDoc)
 
 let state: State = {
   doc: startDoc,
-  ui: read<Ui>(UI_KEY, { theme: 'system', sidebar: true, fold: {} }),
+  ui: read<Ui>(UI_KEY, { theme: 'system', sidebar: true }),
   view: at.view,
   sel: at.sel,
   q: '',
@@ -231,16 +230,16 @@ export function create(title: string, folder: string | null = state.view.kind ==
   return n.id
 }
 export const setBody = (id: string, body: string) => withNote(id, (n) => (n.body === body ? n : { ...n, body, edited: now() }))
-/** Adds lines to a note's own list, from the New box. */
+/** The note a folder keeps its tasks in: the one named todo. */
+export const isTodo = (n: Note) => titleOf(n).toLowerCase() === 'todo'
+/** Lines for a note's own list, from the sidebar's "Add to todo". */
 export function addTo(id: string, text: string) {
   const n = state.doc.notes.find((x) => x.id === id)
   if (!n) return
   const body = addLines(n.body, text)
   setBody(id, body)
-  toast(`Added to ${pathOf(state.doc, n)}`, undoBodies(new Map([[id, [n.body, body]]])))
+  toast(`Added to ${n.folder ? folderPath(state.doc, n.folder) + ' / ' : ''}${titleOf(n)}`, undoBodies(new Map([[id, [n.body, body]]])))
 }
-/** A note by where it is: "Projects / kova / ideas". */
-export const pathOf = (d: Doc, n: Note) => (n.folder ? folderPath(d, n.folder) + ' / ' : '') + (titleOf(n) || 'Untitled')
 export const setTitle = (id: string, title: string) => withNote(id, (n) => {
   const rest = n.body.includes('\n') ? n.body.slice(n.body.indexOf('\n')) : '\n\n'
   return { ...n, body: '# ' + title + rest, edited: now() }

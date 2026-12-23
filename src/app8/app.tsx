@@ -1,4 +1,5 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import {
   AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CircleCheck, Inbox, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, Trash2, X, type LucideIcon,
 } from 'lucide-react'
@@ -10,9 +11,9 @@ import { BotsSheet, useHasBots } from './bots.tsx'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingMode, type Clip, type WritingMode } from './mac.ts'
 import { patterns, type Kept, drills, sameSentence } from '../lib/writing.ts'
 import {
-  addFolder, addTo, homeless, undoBodies, pathOf, placeFolder, sortFolders, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move,
+  addFolder, addTo, isTodo, homeless, undoBodies, placeFolder, sortFolders, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move,
   linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
-  useStore, visibleNotes, type Doc, type Note, type State,
+  useStore, visibleNotes, type Note, type State,
 } from './store.ts'
 
 /* ---------- icons: Lucide, one outline set, the stroke matched to the text beside it ---------- */
@@ -60,60 +61,36 @@ const words = (s: string) => s.replace(/[#*[\]@>-]/g, ' ').split(/\s+/).filter(B
 /** the note's text without its title line */
 const textOf = (n: Note) => { const i = n.body.indexOf('\n'); return i < 0 ? '' : n.body.slice(i + 1).replace(/^\n/, '') }
 
-/* ---------- the sidebar: a tree, each child hung off its parent's icon ---------- */
-interface Node { addLabel?: string, note?: string, folder?: string, color?: string, add?: () => void, key: string, label: string, icon: LucideIcon | null, n?: number | string, late?: boolean, on?: boolean, go?: () => void, fold?: string, kids?: Node[], mt?: boolean, more?: boolean, drop?: string | null }
-interface Row extends Node { depth: number, d: string, open: boolean }
-/* The whole tree's lines are one path in one SVG, every point drawn once: drawn row by row, the
-   see-through ends of neighbouring pieces overlapped by a fraction of a pixel and showed as seams. */
-const BX = [30, 52, 74]
-const PAD = [22, 44, 66, 88]
-const ROW = 30, GAP = 10
-/* Lines are collected as geometry, not drawn per row: every vertical stretch at one x is merged into
-   a single stroke, and a branch adds only its curve and stub from where it leaves the trunk. Drawn
-   any other way, a trunk is stroked twice in places and those stretches read as seams. */
-interface Lines { vert: Map<number, [number, number][]>, hooks: string[] }
-function flatten(nodes: Node[], fold: Record<string, boolean>, lines: Lines, depth = 0, cont: boolean[] = [], out: Row[] = [], at = { y: 0 }) {
-  const v = (x: number, a: number, b: number) => { const l = lines.vert.get(x) ?? []; l.push([a, b]); lines.vert.set(x, l) }
-  nodes.forEach((nd, i) => {
-    const last = i === nodes.length - 1
-    const open = nd.fold ? !fold[nd.fold] : true
-    if (nd.mt) at.y += GAP
-    const y = at.y
-    cont.forEach((c, lvl) => { if (c) v(BX[lvl], y, y + ROW) })
-    if (depth > 0) {
-      const x = BX[depth - 1]
-      v(x, y, last ? y + 9 : y + ROW)
-      /* the last child turns the corner on a curve (╰─); the others leave the trunk straight out (├─),
-         starting at its edge: a curve peeling off a trunk that carries on overlaps it at a shallow
-         angle, and that sliver showed as a dot at every branch */
-      lines.hooks.push(last ? `M${x} ${y + 9}A6 6 0 0 0 ${x + 6} ${y + 15}H${x + 10}` : `M${x + 0.75} ${y + 15}H${x + 10}`)
-    }
-    if (nd.kids?.length && open) v(BX[depth], y + 25, y + ROW)
-    at.y += ROW
-    out.push({ ...nd, depth, d: '', open })
-    if (nd.kids?.length && open) flatten(nd.kids, fold, lines, depth + 1, depth > 0 ? [...cont, !last] : [], out, at)
-  })
-  return out
-}
-/** One path for the whole tree: each column's stretches merged where they meet, then the branches. */
-function treePath(lines: Lines) {
-  const d: string[] = []
-  for (const [x, runs] of lines.vert) {
-    runs.sort((a, b) => a[0] - b[0])
-    let [s0, e0] = runs[0]
-    for (const [s1, e1] of runs.slice(1)) {
-      if (s1 <= e0) e0 = Math.max(e0, e1)
-      else { d.push(`M${x} ${s0}V${e0}`); [s0, e0] = [s1, e1] }
-    }
-    d.push(`M${x} ${s0}V${e0}`)
-  }
-  return d.join('') + lines.hooks.join('')
+/* ---------- the sidebar: every folder, with the notes of the open one under it ---------- */
+interface Node { addLabel?: string, note?: string, folder?: string, color?: string, add?: () => void, key: string, label: string, icon: LucideIcon | null, n?: number, on?: boolean, go?: () => void, mt?: boolean, drop?: string | null, head?: boolean, depth?: number, open?: boolean, todo?: string }
+/** A folder's notes in the sidebar's order: its todo and ideas, then the rest by title. */
+const byPlace = (a: Note, b: Note) => {
+  const at = (n: Note) => { const i = ['todo', 'ideas'].indexOf(titleOf(n).trim().toLowerCase()); return i < 0 ? 2 : i }
+  return at(a) - at(b) || titleOf(a).localeCompare(titleOf(b))
 }
 
 // the Bots page, restored for an account without bots, hands back to Notes
 const toNotes = () => setView({ kind: 'notes', folder: null, tag: null, only: 'inbox' })
 
-function Sidebar({ s, off, dragging, act, cur }: { s: State, off: boolean, dragging: string | null, act: RowActions, cur?: string }) {
+/** Under the open folder, if it has a todo: type, Enter, and it is a bullet in it. The field stays for the next one. */
+// what is typed and not yet added, per todo: opening another folder takes the field away
+const drafts = new Map<string, string>()
+function TodoLine({ id, indent }: { id: string, indent: number }) {
+  const [text, setText_] = useState(drafts.get(id) ?? '')
+  const setText = (t: string) => { setText_(t); drafts.set(id, t) }
+  return (
+    <label className="row todo" style={{ paddingLeft: indent }}>
+      <Icon d={Plus} />
+      <input aria-label="Add to todo" placeholder="Add to todo" value={text} onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && text.trim()) { addTo(id, text.trim()); setText('') }
+          else if (e.key === 'Escape') { setText(''); e.currentTarget.blur() }
+        }} />
+    </label>
+  )
+}
+
+function Sidebar({ s, off, dragging, act, cur, place, setPlace, into }: { place: string | null, setPlace: (p: string | null) => void, into: string | null, s: State, off: boolean, dragging: string | null, act: RowActions, cur?: string }) {
   const bots = useHasBots(s.auth)
   const [over, setOver] = useState<string | null>(null)
   // a folder being dragged, and which half of the row under it the drop would land beside
@@ -123,21 +100,40 @@ function Sidebar({ s, off, dragging, act, cur }: { s: State, off: boolean, dragg
   const [editing, setEditing] = useState<string | null>(null)
   const [fmenu, setFmenu] = useState<{ id: string, x: number, y: number } | null>(null)
   const v = s.view
-  /* The notes are the tree's leaves: a folder's sub-folders, then its notes by title. A click on a
-     folder folds it; a click on a note opens it. Finished notes leave the tree. */
-  const notes = useMemo(() => live(s.doc).filter((n) => !n.done).sort((a, b) => titleOf(a).localeCompare(titleOf(b))), [s.doc])
-  const noteNode = (n: Note): Node => ({ key: 'n:' + n.id, note: n.id, label: titleOf(n) || 'Untitled', icon: null, on: v.kind === 'notes' && cur === n.id, go: () => act.go(n.id) })
-  const folderNode = (f: Doc['folders'][number]): Node => {
-    const kids = [...sortFolders(s.doc.folders.filter((k) => k.parent === f.id)).map(folderNode), ...notes.filter((n) => n.folder === f.id).map(noteNode)]
-    return { key: f.id, folder: f.id, color: folderColor(s.doc, f.id), label: f.name, icon: P.folder, drop: f.id, add: () => act.add(f.id), addLabel: `New in ${f.name}`, kids, fold: kids.length ? 'f:' + f.id : undefined }
-  }
-  const inbox = notes.filter(homeless(s.doc)).map(noteNode)
-  const tree: Node[] = [
-    { key: 'new', label: 'New', icon: Plus, go: () => act.add(null) },
-    { key: 'folders', label: 'Folders', icon: P.folder, mt: true, fold: 'folders', add: () => { setUi({ fold: { ...s.ui.fold, folders: false } }); setEditing(addFolder(null)) }, kids: sortFolders(s.doc.folders.filter((f) => !f.parent)).map(folderNode) },
-    { key: 'inbox', label: 'Inbox', icon: Inbox, mt: true, drop: null, kids: inbox, fold: inbox.length ? 'inbox' : undefined },
+  /* Every folder always shows, and one at a time has its notes under it: a click opens it and closes
+     the last. It follows the note that is open, so a search or a link shows where its note lives.
+     Finished notes are left out. */
+  const notes = useMemo(() => live(s.doc).filter((n) => !n.done).sort(byPlace), [s.doc])
+  const isHomeless = homeless(s.doc)
+  const curNote = v.kind === 'notes' ? s.doc.notes.find((n) => n.id === cur) : undefined
+  const home = !curNote ? null : isHomeless(curNote) ? 'inbox' : curNote.folder
+  const searching = !!s.q.trim()
+  // while a search is typed the open note changes with every letter: wait for it to end
+  useEffect(() => { if (home && !searching) setPlace(home) }, [home, cur, searching, setPlace])
+  /* A double-click renames a folder. Its first click closes the folder that was open, which can move
+     another row under the pointer, so it is told by place and time and not by the row it ends on. */
+  const tap = useRef<{ id: string, x: number, y: number, t: number } | null>(null)
+  const toggle = (id: string) => setPlace(place === id ? null : id)
+  const under = (id: string, list: Note[], depth: number): Node[] => (place !== id ? [] : list.map((n) => ({ key: 'n:' + n.id, note: n.id, depth, label: titleOf(n) || 'Untitled', icon: P.notes, on: v.kind === 'notes' && cur === n.id, go: () => act.go(n.id) })))
+  const folders = (parent: string | null, depth = 0): Node[] => sortFolders(s.doc.folders.filter((f) => (f.parent ?? null) === parent)).flatMap((f) => {
+    const own = notes.filter((n) => n.folder === f.id)
+    const open = place === f.id
+    const todo = open && own.find(isTodo)
+    return [
+      { key: f.id, folder: f.id, color: folderColor(s.doc, f.id), label: f.name, icon: P.folder, drop: f.id, add: () => act.add(f.id), addLabel: `New note in ${f.name}`, n: own.length || undefined, open, on: home === f.id && !open, depth, go: () => toggle(f.id) },
+      ...(todo ? [{ key: 't:' + todo.id, label: '', icon: null, todo: todo.id, depth: depth + 1 }] : []),
+      ...under(f.id, own, depth + 1), ...folders(f.id, depth + 1),
+    ]
+  })
+  const inbox = notes.filter(isHomeless)
+  const newFolder = (parent: string | null) => setEditing(addFolder(parent))
+  const rows: Node[] = [
+    { key: 'new', label: into ? `New in ${s.doc.folders.find((f) => f.id === into)?.name}` : 'New note', icon: Plus, go: () => act.add(into) },
+    { key: 'folders', label: 'Folders', icon: null, head: true, mt: true, add: () => newFolder(null) },
+    ...folders(null),
+    { key: 'inbox', label: 'Inbox', icon: Inbox, mt: true, drop: null, n: inbox.length || undefined, open: place === 'inbox', on: home === 'inbox' && place !== 'inbox', go: () => toggle('inbox') },
+    ...under('inbox', inbox, 1),
   ]
-  const toggle = (k: string) => setUi({ fold: { ...s.ui.fold, [k]: !s.ui.fold[k] } })
   const bottom: Node[] = [
     // what was copied on this Mac: only in the Mac app, where there is a clipboard to watch
     ...(mac ? [{ key: 'clips', label: 'Clipboard', icon: ClipboardList, on: v.kind === 'clips', go: () => setView({ kind: 'clips' }) }] : []),
@@ -149,69 +145,63 @@ function Sidebar({ s, off, dragging, act, cur }: { s: State, off: boolean, dragg
     { key: 'trash', label: 'Trash', icon: P.trash, on: v.kind === 'trash', go: () => setView({ kind: 'trash' }) },
     { key: 'settings', label: 'Settings', icon: P.settings, on: v.kind === 'settings', go: () => setView({ kind: 'settings' }) },
   ]
-  const row = (r: Row | (Node & { depth: 0, d: '', open: true })) => {
+  const row = (r: Node) => {
     const droppable = dragging && r.drop !== undefined
     const slot = fdrag && r.folder && r.folder !== fdrag
+    const Tag = (r.head ? 'div' : 'button') as 'button'
+    // a small step in per level: the names need the width more than the tree does
+    const indent = 22 + 16 * (r.depth ?? 0)
+    if (r.todo) return <TodoLine key={r.key} id={r.todo} indent={indent} />
     return (
       <div key={r.key} className={'row' + (r.mt ? ' gap' : '')}>
-        {r.fold && (
-          /* a folder's arrow sits in its count's place, shown on hover and while it is folded */
-          <button type="button" className={'fold' + (r.depth ? ' sub' : '') + (r.open ? ' open' : '')} aria-label={(r.open ? 'Fold ' : 'Unfold ') + r.label} aria-expanded={r.open} onClick={() => toggle(r.fold!)}>
-            <Icon d={P.chev} size={11} w={2.25} />
-          </button>
-        )}
-        {r.add && <button type="button" className={'add' + (r.fold && r.depth ? ' two' : '')} aria-label={r.addLabel ?? 'New folder'} title={r.addLabel ?? 'New folder'} onClick={r.add}><Icon d={Plus} size={14} w={1.75} /></button>}
+        {r.add && <button type="button" className="add" aria-label={r.addLabel ?? 'New folder'} title={r.addLabel ?? 'New folder'} onClick={r.add}><Icon d={Plus} size={14} w={1.75} /></button>}
         {editing === r.key && r.folder ? (
+          <>
+          <Icon d={P.folder} style={{ flex: 'none', marginLeft: indent, color: r.color ?? 'var(--muted)' }} />
           <input
-            className="rename" aria-label="Folder name" autoFocus defaultValue={r.label} style={{ marginLeft: PAD[r.depth] + 26 }}
+            className="rename" aria-label="Folder name" autoFocus defaultValue={r.label}
             onFocus={(e) => e.target.select()}
             onBlur={(e) => { renameFolder(r.folder!, e.target.value); setEditing(null) }}
             onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); else if (e.key === 'Escape') setEditing(null) }}
           />
+          </>
         ) : (
-        <button
-          type="button"
-          onContextMenu={r.folder ? (e) => { e.preventDefault(); setFmenu({ id: r.folder!, x: e.clientX, y: e.clientY }) } : r.note ? (e) => { e.preventDefault(); act.menu(r.note!, e.clientX, e.clientY) } : undefined}
-          onDoubleClick={r.folder ? () => setEditing(r.folder!) : undefined}
-          className={'nav' + (r.on ? ' on' : '') + (r.more ? ' more' : '') + (r.fold && r.depth ? ' kids' + (r.open ? '' : ' shut') : '') + (droppable && over === r.key ? ' drop' : '') + (slot && over === r.key ? (after ? ' put-after' : ' put-before') : '')}
+        <Tag
+          type={r.head ? undefined : 'button'} aria-expanded={r.open}
+          onContextMenu={r.folder ? (e) => { e.preventDefault(); setFmenu({ id: r.folder!, x: e.clientX, y: e.clientY }) } : r.note ? (e) => { e.preventDefault(); act.go(r.note!); act.menu(r.note!, e.clientX, e.clientY) } : undefined}
+          className={'nav' + (r.on ? ' on' : '') + (r.head ? ' head' : '') + (r.open ? ' open' : '') + (droppable && over === r.key ? ' drop' : '') + (slot && over === r.key ? (after ? ' put-after' : ' put-before') : '')}
           draggable={(!!r.folder || !!r.note) && !dragging}
           onDragStart={r.folder ? (e) => { e.dataTransfer.setData('text/stash-folder', r.folder!); e.dataTransfer.effectAllowed = 'move'; setFdrag(r.folder!) }
             : r.note ? (e) => { e.dataTransfer.setData('text/stash-note', r.note!); e.dataTransfer.effectAllowed = 'move'; act.drag(r.note!) } : undefined}
           onDragEnd={r.folder ? () => { setFdrag(null); setOver(null) } : r.note ? () => act.drag(null) : undefined}
-          /* a child's highlight starts where its branch ends, so it never covers the tree lines */
-          style={r.depth ? { marginLeft: BX[r.depth - 1] + 10, width: `calc(100% - ${BX[r.depth - 1] + 10}px)`, paddingLeft: 6 } : { paddingLeft: PAD[0] }}
-          onClick={r.go ?? (r.fold ? () => toggle(r.fold!) : undefined)}
+          style={{ paddingLeft: indent }}
+          onClick={(e) => {
+            const was = tap.current
+            tap.current = r.folder && e.detail ? { id: r.folder, x: e.clientX, y: e.clientY, t: e.timeStamp } : null
+            if (was && e.detail && e.timeStamp - was.t < 400 && Math.hypot(e.clientX - was.x, e.clientY - was.y) < 6) { tap.current = null; setPlace(was.id); setEditing(was.id) }
+            else r.go?.()
+          }}
           onDragOver={droppable || slot ? (e) => {
             e.preventDefault(); setOver(r.key)
             if (slot) { const b = e.currentTarget.getBoundingClientRect(); setAfter(e.clientY > b.top + b.height / 2) }
           } : undefined}
           onDragLeave={droppable || slot ? () => setOver(null) : undefined}
-          onDrop={droppable ? (e) => { e.preventDefault(); setOver(null); move(e.dataTransfer.getData('text/stash-note'), r.drop ?? null) }
+          onDrop={droppable ? (e) => { e.preventDefault(); setOver(null); act.drag(null); move(e.dataTransfer.getData('text/stash-note'), r.drop ?? null) }
             : slot ? (e) => { e.preventDefault(); setOver(null); setFdrag(null); placeFolder(fdrag!, r.folder!, after) } : undefined}
         >
-          {r.icon ? <Icon d={r.icon} style={r.color ? { color: r.color } : undefined} /> : !r.note && <span style={{ width: 16 }} />}
+          {r.icon && <Icon d={r.icon} style={r.color ? { color: r.color } : undefined} />}
           <span className="one">{r.label}</span>
-          {r.n !== undefined && r.n !== '' && <span className={'n' + (r.late ? ' late' : '')}>{r.n}</span>}
-        </button>
+          {r.n !== undefined && <span className="n">{r.n}</span>}
+        </Tag>
         )}
       </div>
     )
   }
   return (
     <nav aria-label="Sidebar" aria-hidden={off} className={'side scroll' + (off ? ' off' : '')}>
-      {(() => {
-        const lines: Lines = { vert: new Map(), hooks: [] }
-        const rows = flatten(tree, s.ui.fold, lines)
-        const h = rows.length * ROW + rows.filter((r) => r.mt).length * GAP
-        return (
-          <div style={{ position: 'relative', flex: 'none' }}>
-            <svg className="tr" width="100" height={h} aria-hidden="true"><path d={treePath(lines)} /></svg>
-            {rows.map(row)}
-          </div>
-        )
-      })()}
+      {rows.map(row)}
       <div style={{ flex: 1, minHeight: 16 }} />
-      {bottom.map((b) => row({ ...b, depth: 0, d: '', open: true }))}
+      {bottom.map(row)}
       {fmenu && (() => {
         const f = s.doc.folders.find((x) => x.id === fmenu.id)
         if (!f) return null
@@ -219,7 +209,7 @@ function Sidebar({ s, off, dragging, act, cur }: { s: State, off: boolean, dragg
         return (
           <Menu at={fmenu} onClose={() => setFmenu(null)}>
             <button type="button" role="menuitem" onClick={() => { setEditing(f.id); setFmenu(null) }}><Icon d={Pencil} size={15} />Rename</button>
-            {!f.parent && <button type="button" role="menuitem" onClick={() => { setUi({ fold: { ...s.ui.fold, folders: false } }); setEditing(addFolder(f.id)); setFmenu(null) }}><Icon d={FolderPlus} size={15} />New folder inside</button>}
+            {!f.parent && <button type="button" role="menuitem" onClick={() => { newFolder(f.id); setFmenu(null) }}><Icon d={FolderPlus} size={15} />New folder inside</button>}
             <hr />
             <div className="lab">Colour</div>
             <div className="swatches">
@@ -237,7 +227,7 @@ function Sidebar({ s, off, dragging, act, cur }: { s: State, off: boolean, dragg
   )
 }
 
-function Rail({ s, off, act }: { s: State, off: boolean, act: RowActions }) {
+function Rail({ s, off, act, into }: { into: string | null, s: State, off: boolean, act: RowActions }) {
   const bots = useHasBots(s.auth)
   const [pop, setPop] = useState<{ kind: 'inbox' | 'folders' | 'tags', x: number, y: number } | null>(null)
   // beside the icon it belongs to; the mousedown stops here, or the menu closes and the click opens it again
@@ -246,9 +236,9 @@ function Rail({ s, off, act }: { s: State, off: boolean, act: RowActions }) {
       onMouseDown={(e) => { if (pop?.kind === kind) e.stopPropagation() }}
       onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPop(pop?.kind === kind ? null : { kind, x: r.right + 8, y: r.top }) }}><Icon d={d} size={18} /></button>
   )
-  const notes = live(s.doc).filter((n) => !n.done).sort((a, b) => titleOf(a).localeCompare(titleOf(b)))
+  const notes = live(s.doc).filter((n) => !n.done).sort(byPlace)
   const rows: { k: string, label: string, d?: LucideIcon, color?: string, depth?: number, go?: () => void }[] = []
-  const put = (list: Note[], depth: number) => list.forEach((n) => rows.push({ k: n.id, label: titleOf(n) || 'Untitled', depth, go: () => act.go(n.id) }))
+  const put = (list: Note[], depth: number) => list.forEach((n) => rows.push({ k: n.id, label: titleOf(n) || 'Untitled', d: P.notes, depth, go: () => act.go(n.id) }))
   if (pop?.kind === 'inbox') put(notes.filter(homeless(s.doc)), 0)
   const walk = (parent: string | null, depth: number) => sortFolders(s.doc.folders.filter((f) => (f.parent ?? null) === parent)).forEach((f) => {
     rows.push({ k: f.id, label: f.name, d: P.folder, color: folderColor(s.doc, f.id), depth }); walk(f.id, depth + 1); put(notes.filter((n) => n.folder === f.id), depth + 1)
@@ -263,7 +253,7 @@ function Rail({ s, off, act }: { s: State, off: boolean, act: RowActions }) {
   if (pop?.kind === 'tags') [...new Set(live(s.doc).flatMap((n) => factsOf(n).tags))].sort().forEach((t) => rows.push({ k: t, label: t, d: P.tag, go: () => setView({ kind: 'notes', folder: null, tag: t }) }))
   return (
     <nav aria-label="Sidebar" aria-hidden={off} className={'rail' + (off ? ' off' : '')}>
-      {btn('New', Plus, false, () => act.add(null))}
+      {btn('New note', Plus, false, () => act.add(into))}
       {opens('inbox', 'Inbox', Inbox, v.kind === 'notes' && v.only === 'inbox')}
       {opens('folders', 'Folders', P.folder, v.kind === 'notes' && !!v.folder)}
       {opens('tags', 'Tags', P.tag, v.kind === 'notes' && !!v.tag)}
@@ -419,8 +409,7 @@ function NoteMenu({ s, at, id, onClose }: { s: State, at: { x: number, y: number
   )
 }
 
-/* ---------- New: one box for a line in a note you keep, or a note of its own ---------- */
-const LAST_KEY = 'stash8-add'
+/* ---------- a box over the page ---------- */
 /** A modal in the browser's own top layer; a click beside it, or Esc, closes it. */
 function Dialog({ label, className, onClose, children }: { label: string, className: string, onClose: () => void, children: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -431,72 +420,6 @@ function Dialog({ label, className, onClose, children }: { label: string, classN
     const r = e.currentTarget.getBoundingClientRect()
     if (e.target === e.currentTarget && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) onClose()
   }}>{children}</dialog>
-}
-// what was being written when the box was closed without adding it
-let draftText = ''
-/** `folder`: opened from a folder's +, for a note in it. Otherwise it starts at the list of the project you are in. */
-function NewBox({ s, folder, from, text: given, onClose, onMade }: { s: State, folder: string | null, from: string | null, text?: string, onClose: () => void, onMade: (id: string, folder: string | null) => void }) {
-  const notes = useMemo(() => live(s.doc).filter((n) => !n.done), [s.doc])
-  const [to, setTo] = useState<string | null>(() => {
-    const last = notes.find((n) => n.id === localStorage.getItem(LAST_KEY))
-    const f = folder ?? from
-    if (!f) return last?.id ?? null
-    const named = (t: string) => notes.find((n) => n.folder === f && titleOf(n).toLowerCase() === t)
-    return (last?.folder === f ? last : named('ideas') ?? named('todo') ?? null)?.id ?? null
-  })
-  const [into, setInto] = useState<string | null>(folder ?? from)
-  const [mode, setMode] = useState<'line' | 'note'>(folder || given || !to ? 'note' : 'line')
-  const [text, setText_] = useState(given ?? draftText)
-  const setText = (t: string) => { setText_(t); draftText = t }
-  const [picking, setPicking] = useState(false)
-  const [q, setQ] = useState('')
-  const field = useRef<HTMLTextAreaElement>(null)
-  const target = notes.find((n) => n.id === to)
-  const ready = !!text.trim() && (mode === 'note' || !!target)
-  const add = () => {
-    if (!ready) return
-    if (mode === 'line') { addTo(target!.id, text); try { localStorage.setItem(LAST_KEY, target!.id) } catch { /* private window */ } }
-    else {
-      const [title, ...rest] = text.trim().split('\n')
-      onMade(create(title, into, rest.join('\n').trim()), into)
-    }
-    draftText = ''
-    onClose()
-  }
-  const options = mode === 'line'
-    ? notes.map((n) => ({ id: n.id as string | null, label: pathOf(s.doc, n), color: folderColor(s.doc, n.folder) }))
-    : [{ id: null as string | null, label: 'Inbox', color: undefined as string | undefined }, ...s.doc.folders.map((f) => ({ id: f.id as string | null, label: folderPath(s.doc, f.id), color: folderColor(s.doc, f.id) }))]
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean)
-  const shown = options.filter((o) => words.every((w) => o.label.toLowerCase().includes(w))).sort((a, b) => Number(!!a.id) - Number(!!b.id) || a.label.localeCompare(b.label))
-  const choose = (id: string | null) => { if (mode === 'line') setTo(id); else setInto(id); setPicking(false); setQ(''); field.current?.focus() }
-  const where = mode === 'line' ? (target ? pathOf(s.doc, target) : 'Choose a note') : into ? folderPath(s.doc, into) : 'Inbox'
-  const turn = (m: 'line' | 'note') => { setMode(m); setPicking(false); setQ(''); field.current?.focus() }
-  return (
-    <Dialog label="New" className="newbox" onClose={onClose}>
-      <div className="seg" role="group" aria-label="What to make">
-        <button type="button" aria-pressed={mode === 'line'} className={mode === 'line' ? 'on' : ''} onClick={() => turn('line')}>Add to a note</button>
-        <button type="button" aria-pressed={mode === 'note'} className={mode === 'note' ? 'on' : ''} onClick={() => turn('note')}>New note</button>
-      </div>
-      <textarea ref={field} autoFocus rows={3} aria-label={mode === 'line' ? 'What to add' : 'Title and text'} placeholder={mode === 'line' ? 'One line, or several' : 'Title'} value={text} onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); add() } }} />
-      <div className="nb-foot">
-        <button type="button" className="nb-to" aria-expanded={picking} onClick={() => setPicking(!picking)}>
-          <Icon d={mode === 'note' && !into ? Inbox : P.folder} size={15} style={{ color: folderColor(s.doc, mode === 'line' ? target?.folder ?? null : into) }} /><span className="one">{where}</span><Icon d={ChevronRight} size={13} style={{ transform: picking ? 'rotate(90deg)' : undefined }} />
-        </button>
-        <button type="button" className="btn primary" disabled={!ready} onClick={add}>{mode === 'line' ? 'Add' : 'Create'}</button>
-      </div>
-      {picking && (
-        <div className="nb-pick">
-          <input className="find" autoFocus placeholder={mode === 'line' ? 'Find a note' : 'Find a folder'} aria-label={mode === 'line' ? 'Find a note' : 'Find a folder'} value={q} onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && shown[0]) { e.preventDefault(); choose(shown[0].id) } }} />
-          <div className="opts">
-            {shown.map((o) => <button key={o.id ?? 'inbox'} type="button" aria-pressed={o.id === (mode === 'line' ? to : into)} onClick={() => choose(o.id)}><Icon d={o.id ? P.folder : Inbox} size={15} style={{ color: o.color }} /><span className="one">{o.label}</span></button>)}
-            {!shown.length && <p className="muted">Nothing by that name</p>}
-          </div>
-        </div>
-      )}
-    </Dialog>
-  )
 }
 
 /* ---------- a note's older versions, from the server ---------- */
@@ -570,7 +493,9 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
           {onBack && <button type="button" className="back" onClick={onBack}><Icon d={ChevronLeft} size={16} w={1.75} />Notes</button>}
           {/* a textarea so a long title wraps instead of being cut; it stays one line of text */}
           <textarea
-            className="title" aria-label="Title" placeholder="Untitled" value={title} rows={1}
+            className="title" aria-label="Title" placeholder="Untitled" rows={1}
+            // the line as typed: the trimmed title would eat the space between two words
+            value={note.body.split('\n', 1)[0].replace(/^#(\s|$)/, '')}
             onChange={(e) => setTitle(note.id, e.target.value.replace(/\s*\n\s*/g, ' '))}
             onFocus={() => { titleWas.current = title }}
             onBlur={relinkNow}
@@ -1217,11 +1142,22 @@ export default function App() {
   useEffect(() => { setDrawer(false); setReading(keepReading.current); keepReading.current = false }, [s.view])
   const openNote = (id: string) => { select(id); setReading(true) }
   const goNote = (id: string, folder: string | null) => { keepReading.current = true; setView(folder ? { kind: 'notes', folder, tag: null } : { kind: 'notes', folder: null, tag: null, only: 'inbox' }); select(id) }
-  const [adding, setAdding] = useState<{ folder: string | null, text?: string } | null>(null)
-  const actRef = useRef({ openNote, goNote, setMenu, setDragging, setAdding })
-  actRef.current = { openNote, goNote, setMenu, setDragging, setAdding }
+  /* New makes the note at once, in the folder open in the sidebar, with the cursor in its title.
+     Drawn before the focus and not after a timeout: a phone opens its keyboard only within the tap. */
+  const fresh = useRef<string | null>(null)
+  const dropBlank = (id: string | null) => {
+    const n = getState().doc.notes.find((x) => x.id === id)
+    if (n && !n.due && !n.done && !n.body.replace(/^#/, '').trim()) purge(n.id)
+  }
+  const newNote = (folder: string | null, title = '') => {
+    const last = fresh.current
+    flushSync(() => { const id = create(title, folder); fresh.current = id; goNote(id, folder); setReading(true); setDrawer(false); dropBlank(last) })
+    if (title) editorFocus.current?.(true); else document.querySelector<HTMLElement>('.title')?.focus()
+  }
+  const actRef = useRef({ openNote, goNote, setMenu, setDragging, newNote })
+  actRef.current = { openNote, goNote, setMenu, setDragging, newNote }
   const rowAct = useMemo<RowActions>(() => ({
-    add: (folder) => { setDrawer(false); actRef.current.setAdding({ folder }) },
+    add: (folder) => actRef.current.newNote(folder),
     open: (id) => actRef.current.openNote(id),
     // from the sidebar: the note's own folder becomes the place, so a title typed next is made there
     go: (id) => { const f = getState().doc.notes.find((n) => n.id === id)?.folder ?? null; actRef.current.goNote(id, f) },
@@ -1240,6 +1176,17 @@ export default function App() {
   const list = useMemo(() => visibleNotes({ ...s, q: dq }), [s.doc, s.view, dq]) // eslint-disable-line react-hooks/exhaustive-deps
   const cur = s.view.kind === 'notes' ? (s.doc.notes.find((n) => n.id === sel && !n.deletedAt) ?? list[0]) : undefined
   const q = s.q.trim()
+  // the folder (or 'inbox') open in the sidebar; with none open, New goes where the open note is
+  const [place, setPlace] = useState<string | null>(null)
+  const intoId = place ?? cur?.folder
+  const into = s.doc.folders.some((f) => f.id === intoId) ? intoId! : null
+  // a new note left with nothing in it was a slip, not a note
+  useEffect(() => {
+    const id = fresh.current
+    if (!id || (id === cur?.id && (!narrow || reading))) return
+    fresh.current = null
+    dropBlank(id)
+  }, [cur?.id, narrow, reading])
 
   // theme
   useEffect(() => {
@@ -1269,7 +1216,7 @@ export default function App() {
          "/" is shifted (⇧7 on a German keyboard, which reaches the page as "7" once ⌘ is held). */
       if (mod && (e.key.toLowerCase() === 'f' || e.key === '/' || (e.shiftKey && e.code === 'Digit7'))) { e.preventDefault(); search.current?.focus(); search.current?.select() }
       else if (mod && e.key === '\\') { e.preventDefault(); setUi({ sidebar: !getState().ui.sidebar }) }
-      else if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); rowAct.add(null) }
+      else if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); rowAct.add(into) }
       else if (mod && e.key.toLowerCase() === 'd' && !e.shiftKey) {
         // today's note: one per day, titled with the date, found again or made
         e.preventDefault()
@@ -1283,7 +1230,7 @@ export default function App() {
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
-  }, [cur])
+  }, [cur, into, rowAct])
 
   const onSearchKey = (e: React.KeyboardEvent) => {
     // on Clipboard the field only filters: Enter does not make a note, the arrows are the list's
@@ -1326,8 +1273,8 @@ export default function App() {
 
       <div className="body">
         {narrow && drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
-        <Sidebar s={s} off={narrow ? !drawer : !s.ui.sidebar} dragging={dragging} act={rowAct} cur={cur?.id} />
-        {!narrow && <Rail s={s} off={s.ui.sidebar} act={rowAct} />}
+        <Sidebar s={s} off={narrow ? !drawer : !s.ui.sidebar} dragging={dragging} act={rowAct} cur={cur?.id} place={place} setPlace={setPlace} into={into} />
+        {!narrow && <Rail s={s} off={s.ui.sidebar} act={rowAct} into={into} />}
         <div className={'page' + (s.ui.sidebar ? '' : ' narrow') + (reading ? ' reading' : '')}>
           {v.kind === 'notes' && (
             <>
@@ -1337,12 +1284,12 @@ export default function App() {
                 <div className="list-body scroll">
                   {list.map((n) => <NoteRow key={n.id} n={n} on={n.id === cur?.id} act={rowAct} folder={!n.folder ? undefined : v.kind === 'notes' && v.folder && !q ? (n.folder === v.folder ? undefined : s.doc.folders.find((x) => x.id === n.folder)?.name) : folderPath(s.doc, n.folder)} color={folderColor(s.doc, n.folder)} />)}
                   {!list.length && <p className="muted" style={{ margin: 0, padding: '8px 12px', fontSize: 14 }}>{q ? 'Nothing matches.' : 'No notes here yet.'}</p>}
-                  {q && !q.startsWith('#') && <button type="button" className="make" onClick={() => setAdding({ folder: null, text: q })}><Icon d={Plus} size={15} /><span className="one">New note “{q}”</span></button>}
+                  {q && !q.startsWith('#') && <button type="button" className="make" onClick={() => newNote(into, q)}><Icon d={Plus} size={15} /><span className="one">New note “{q}”{into && ` in ${folderPath(s.doc, into)}`}</span></button>}
                 </div>
                 <div className={'keys' + (focus ? ' on' : '')}><span><b>⏎</b> open</span><span><b>↑↓</b> move</span><span><b>esc</b> clear</span></div>
               </section>}
               {cur ? <NoteSheet key={cur.id} s={s} note={cur} focusRef={editorFocus} onBack={narrow ? () => setReading(false) : undefined} />
-                : <section className="sheet"><div className="plain"><div><h1>No note open</h1><p><button type="button" className="btn" onClick={() => rowAct.add(null)}>New</button></p></div></div></section>}
+                : <section className="sheet"><div className="plain"><div><h1>No note open</h1><p><button type="button" className="btn" onClick={() => rowAct.add(into)}>New note</button></p></div></div></section>}
             </>
           )}
           {(v.kind === 'trash' || v.kind === 'subs' || v.kind === 'settings') && <OtherSheet s={s} />}
@@ -1352,8 +1299,6 @@ export default function App() {
         </div>
       </div>
 
-      {adding && <NewBox s={s} folder={adding.folder} text={adding.text} from={v.kind === 'notes' ? cur?.folder ?? v.folder : null} onClose={() => setAdding(null)}
-        onMade={(id, folder) => { goNote(id, folder); setTimeout(() => editorFocus.current?.(true)) }} />}
       {menu && <NoteMenu s={s} at={menu} id={menu.id} onClose={() => setMenu(null)} />}
       {s.toast && (
         <div role="status" className="toast">
