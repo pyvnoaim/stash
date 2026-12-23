@@ -117,9 +117,9 @@ export function tools8(api: Api) {
         + '- `note`: one note in full (id, or its title; a unique part of the title works too). Returns its markdown `body`, first line `# Title`.\n'
         + '- `query`: search titles and text, newest edit first. Each hit carries up to 3 matching `lines` with line numbers, so you often need not open the note. `#tag` as the query lists notes with that tag.\n'
         + '- `trash: true`: what is in the trash, with the days left before each is gone for good. `stash_edit { note, trash: false }` brings one back.\n'
-        + '- `focus: true`: what the app shows in Focus. `late` (date passed), `now` (starred, or due today), `upcoming` (due within 7 days). A note is the task; a dated checkbox counts too.\n'
+        + '- `focus: true`: what is in Focus, a list only these tools show. `late` (date passed), `now` (starred, or due today), `upcoming` (due within 7 days). A note is the task; a dated checkbox counts too.\n'
         + '- `tasks`: every open checkbox, and every note with a date or star. `all`, or `undated` for those with no date.\n'
-        + '- `inbox: true`: notes with no folder yet, open and not waiting. `waiting: true`: notes waiting on someone.\n'
+        + '- `inbox: true`: notes with no folder yet, not done, waiting ones too, as in the app. `waiting: true`: notes waiting on someone.\n'
         + '- nothing: the newest notes and the folder list.\n'
         + '`folder` narrows `query` or the list to a folder and its sub-folders.',
       schema: {
@@ -156,7 +156,7 @@ export function tools8(api: Api) {
           return { today: localToday(), count: t.length, tasks: t }
         }
         let list = d.notes.filter((n) => !n.data.deletedAt)
-        if (a.inbox) list = list.filter((n) => !n.data.folder && !n.data.done && !n.data.waiting)
+        if (a.inbox) list = list.filter((n) => !n.data.folder && !n.data.done)
         if (a.waiting) list = list.filter((n) => n.data.waiting && !n.data.done)
         if (a.folder) {
           const id = folderId(d, a.folder)

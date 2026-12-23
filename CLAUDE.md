@@ -44,22 +44,25 @@ Which part to move:
 ### Why it matters
 
 The version is the only way to tell what a deployment is actually running. `vite.config.ts` reads
-it out of `package.json` into `__BUILD__`, and Settings → About shows it. The app reads no commit sha (the image tag has one, the app does
-not), so inside the app `__BUILD__` is the whole story. Leave the version alone and two different
-builds both claim to be the same one, and the only thing separating them is a timestamp.
+it out of `package.json` into `__BUILD__`, which Settings → About shows, and into `/version.json`.
+The app reads no commit sha (only the image tag has one), so leave the version alone and two
+different builds both claim to be the same one.
 
-That also makes it the way to check a deploy landed: if the workflow went green but Settings still
-shows the old version, Dokploy did not pull the new image.
+That also makes it the way to check a deploy landed: `curl -s https://stash.pyvno.xyz/version.json`
+is what the server is serving. If the workflow went green but it still names the old version,
+Dokploy did not pull the new image. Settings → About can lag behind it: it shows the build that tab
+is running until it is reloaded.
 
 ## Don't commit lockfile churn
 
 `npm` rewrites `package-lock.json` when the local npm is a different version from the one that
 generated it — dropping `libc` platform fields and optional native deps. `Dockerfile` runs
 `npm ci` on `node:24-alpine` (musl), which needs exactly that metadata to resolve the right
-binaries. If `package-lock.json` shows up modified and you didn't change a dependency, revert it:
+binaries. If `package-lock.json` shows up modified and you didn't change a dependency, it has to be
+reverted. Claude's permission rules block that command, so ask the user to run it:
 
 ```sh
-git checkout -- package-lock.json
+! git checkout -- package-lock.json
 ```
 
 The version-field change from `npm version` is the one legitimate exception.

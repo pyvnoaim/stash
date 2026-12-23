@@ -73,7 +73,7 @@ const PROTOCOL = '2025-06-18'
 
 const INSTRUCTIONS8 = [
   "Stash is the user's notes. Each note is markdown: its first line is the title (`# Title`), `#tag` anywhere tags it, and `- [ ] task` lines are tasks.",
-  'A date after a task (or a note\'s own `due`) is written `@2026-12-04`; `@friday`, `@tomorrow` and `@today` are turned into dates for you. A note is the task: a star (`focus`) or a date puts it in Focus, which stash_read { focus: true } lists as late, now and upcoming, like the app. stash_edit { done: true } finishes one, { waiting: true } parks it while it waits on someone. A note with no folder is in the Inbox.',
+  'A date after a task (or a note\'s own `due`) is written `@2026-12-04`; `@friday`, `@tomorrow` and `@today` are turned into dates for you. A note is the task: a star (`focus`) or a date puts it in Focus, which stash_read { focus: true } lists as late, now and upcoming; the app itself has no Focus page. stash_edit { done: true } finishes one, { waiting: true } parks it while it waits on someone. A note with no folder is in the Inbox.',
   'Find before you change: stash_read { query } shows the matching lines; stash_read { note } gives the full text.',
   'Change as little as possible: stash_edit { replace: { find, with } } for a phrase, { tick } for a task, { append } to add. Only send `body` to rewrite a whole note.',
   'Deleting moves a note to the trash for 14 days (stash_read { trash: true } lists it, stash_edit { trash: false } restores it).',

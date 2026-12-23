@@ -12,44 +12,55 @@
 
 ---
 
-One screen: a search field across the top, the note list, and the open note beside it. Type to
-find a note, or type a title that does not exist yet and press Enter to make one. Notes are
-markdown, styled as you type. Everything works offline and syncs to your own server.
+One screen: a search field across the top, a sidebar with every note in its folder, and the open
+note beside it. Type to find a note, or type a title that does not exist yet and press Enter to make
+one. Notes are markdown, styled as you type. Everything works offline and syncs to your own server.
 
 - **Search or create**: `⌘F` jumps to the field from anywhere; ↑↓ and Enter open a note
-- **Notes**: markdown with `- [ ]` checkboxes, `#tags`, `[[links]]` and pasted pictures; a row under the title for date, folder and tags
-- **Tasks**: every open checkbox from every note, by day; `@friday` after one dates it
-- **Folders and tags**: a sidebar tree; drag a note onto a folder to move it
+- **Notes**: markdown with `- [ ]` checkboxes, `#tags`, `[[links]]` and pasted pictures; `@friday` after a checkbox dates it
+- **Folders**: the sidebar is a tree with the notes as its leaves; drag a note onto a folder to move it. A note without a folder is in the Inbox
+- **Today's note**: `⌘D` opens the note titled with today's date, or makes it
 - **Subscriptions**: what goes out and comes in each month, edited in place
-- **Clipboard** (Mac app): what you copy on this Mac, kept on this Mac only
-- **From Claude**: an MCP server Claude Code signs into with a revocable key
-- **Mac app**: a native window around the site, with the sidebar material behind it, that updates itself
+- **From Claude**: an MCP server Claude Code signs into with a revocable key; it reads, writes and files notes
+- **Mac app**: a native window around the site, with the sidebar material behind it, that updates itself. It adds:
+  - **Clipboard**: what you copy on this Mac, kept on this Mac only
+  - **Writing**: checks your English as you type in any app, or on `⌥⌘E`, and keeps the fixes to practise
+- **Bots**: the owner's paper trading bots (`~/dev/hyperevo`), shown only to the owner's account
 
 ## Run it
 
 ```sh
 npm install
-npm run server   # the sync server on :8787, database in STASH_DB
-npm run dev      # the app on :5173, /api proxied to the server
+export STASH_DB=stash.db               # git ignores it; without it the server opens /data/stash.db
+npm run server                         # the sync server on :8787; the first start makes the database
+npm run dev                            # in a second terminal: the app on :5173, /api proxied to the server
 ```
 
-An account: `node server/index.ts passwd <name>` (the password on stdin).
+The account, once the server has started, with the same `STASH_DB`:
+`node server/index.ts passwd <name>` (it asks for the password).
 
-`macos/build.sh --install` builds **Stash.app** and copies it to `/Applications`; it needs only the
-Xcode command line tools. It also writes `public/Stash.zip`, which installed apps update from.
+`macos/build.sh --install` builds **Stash.app** and copies it to `/Applications`; it needs the
+Xcode command line tools and the "Stash Local Signing" certificate (see CLAUDE.md; `STASH_ADHOC=1`
+builds without it, for a local try only). It also writes `public/Stash.zip`, its `.sig` and
+`mac.json`, which installed apps update from, so commit those only as a release.
 `defaults write xyz.pyvno.stash url http://localhost:5173` points the app at a dev server.
 
 | | |
 | --- | --- |
 | `npm run dev` | the app, with hot reload |
 | `npm run build` | typecheck and production build to `dist/` |
-| `npm test` | plain `assert` scripts: the Stash 7 → 8 conversion, the line merge and sync store, the server, Claude's tools against a real server, the picture sniffer |
+| `npm run typecheck` | TypeScript alone |
+| `npm test` | plain `assert` scripts: the Stash 7 → 8 conversion, the line merge and sync store, the server, Claude's tools against a real server, what the service worker, the CSP and the Dockerfile let through |
 | `npm run lint` | oxlint |
+| `macos/check.sh` | the Mac app's Writing logic, without the app |
 
 ## How it is put together
 
 - **The app** is `src/app8/`: `app.tsx` (the screen), `editor.tsx` (CodeMirror), `store.ts`
-  (the document on this device), `sync.ts`, `mac.ts` (the Mac app's half). How it looks: `DESIGN.md`.
+  (the document on this device), `sync.ts`, `bots.tsx`, `mac.ts` (the page's half of the Mac app).
+  How it looks: `DESIGN.md`.
+- **The Mac app** is one file, `macos/Stash.swift`: a web view around the live site and what a page
+  cannot do itself.
 - **The document** is notes, folders and subscriptions (`src/lib/notes.ts`). Each is a record
   of its own on the server; a device sends only what changed, and two devices' edits to one note
   are merged field by field, the text line by line (`src/lib/merge.ts`, `server/sync8.ts`). The
@@ -57,7 +68,9 @@ Xcode command line tools. It also writes `public/Stash.zip`, which installed app
 - **From Stash 7**: an account's old document converts itself on its first sign-in to 8, and is
   read-only from then on. `scripts/migrate.ts` runs the same conversion on a backup file.
 - **Claude**: `server/mcp.ts` and `server/mcp8.ts`, hosted at `/mcp`. Make a key in Settings → Claude
-  and run the command it shows.
+  and run the command it shows. Five tools: `stash_read`, `stash_capture`, `stash_edit`,
+  `stash_folders`, `stash_subs`. They can still star a note into Focus or park it as waiting;
+  the app itself no longer shows either.
 
 ## Backups
 
@@ -77,6 +90,16 @@ on a fresh volume or a forgotten password:
 ```sh
 docker exec -it <the stash container> node server/index.ts passwd leon   # a reset signs every device out
 ```
+
+What the server reads from its environment, all optional:
+
+| | |
+| --- | --- |
+| `STASH_DB` | the database file, `/data/stash.db` by default; backups go beside it |
+| `STASH_BACKUP_KEY` | seals the backups, see above |
+| `STASH_ROOT`, `PORT` | the built app to serve (`dist`), and the port (8787) |
+| `STASH_BOTS_URL`, `STASH_BOTS_USER` | where the bots' data is, and the one account that sees it |
+| `TZ` | your clock, for "today" in what Claude writes |
 
 ## License
 

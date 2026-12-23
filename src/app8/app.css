@@ -15,7 +15,6 @@
   --line: oklch(92.5% 0.036 268.3 / 0.08);
   --edge: inset 0 0 0 1px oklch(92.5% 0.036 268.3 / 0.13);
   --red: oklch(66.3% 0.224 28.3);
-  --star: oklch(82% 0.15 85);
   --pop: oklch(21.5% 0.01 264.3);
   --pop-edge: inset 0 0 0 1px oklch(100% 0 0 / 0.08), 0 24px 60px oklch(0% 0 0 / 0.55), 0 4px 12px oklch(0% 0 0 / 0.3);
   --f-l: 75%;
@@ -29,7 +28,6 @@
   --line: oklch(19.4% 0.043 262.9 / 0.09);
   --edge: inset 0 0 0 1px var(--line), 0 1px 2px oklch(0% 0 0 / 0.04);
   --red: oklch(55% 0.2 28.3);
-  --star: oklch(68% 0.15 85);
   --pop: oklch(99.5% 0 0);
   --pop-edge: inset 0 0 0 1px oklch(0% 0 0 / 0.08), 0 24px 60px oklch(0% 0 0 / 0.16), 0 4px 12px oklch(0% 0 0 / 0.06);
   --f-l: 62%;
@@ -122,6 +120,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .fold.open svg { transform: rotate(90deg); }
 .fold.sub { left: auto; right: 8px; opacity: 0; pointer-events: none; transition: opacity 240ms var(--ease); }
 .row:hover .fold.sub, .fold.sub:focus-visible, .fold.sub:not(.open) { opacity: 1; pointer-events: auto; }
+.side .nav.kids { padding-right: 28px; }  /* the fold arrow's room, so a long name ends before it */
 .nav.kids .n { transition: opacity 240ms var(--ease); }
 .row:hover .nav.kids .n, .nav.kids.shut .n { opacity: 0; }
 @media (hover: none) { .fold.sub { opacity: 1; pointer-events: auto; } .nav.kids .n { opacity: 0; } }
@@ -216,9 +215,10 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .cm-link { cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; text-decoration-color: color-mix(in oklab, var(--fg) 30%, transparent); }
 .cm-done { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--muted) 60%, transparent); }
 .cm-task { padding-left: 28px !important; }
-.cm-task .cm-pic { display: block; max-width: 100%; max-height: 480px; margin: 6px 0; border-radius: 9px; box-shadow: var(--edge); transition: box-shadow 240ms var(--ease); }
+.cm-pic { display: inline-block; vertical-align: top; max-width: 100%; max-height: 480px; margin: 6px 0; border-radius: 9px; box-shadow: var(--edge); transition: box-shadow 240ms var(--ease); }
 .cm-pic.on { box-shadow: 0 0 0 2px var(--acc); }
-.chk { margin-left: -28px; }
+.cm-task .chk { margin-left: -28px; }  /* two classes: .chk below sets its own margin */
+.cm-hr { background: linear-gradient(color-mix(in oklab, var(--fg) 16%, transparent) 0 0) center / 100% 1px no-repeat; }
 .cm-li { padding-left: 18px !important; }
 .cm-dot { display: inline-block; width: 18px; margin-left: -18px; color: var(--muted); }
 .cm-quote { color: var(--muted); border-left: 2px solid var(--line); padding-left: 12px !important; }
@@ -233,28 +233,8 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .chip input[type='date']::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; opacity: 0; cursor: pointer; }
 .chip.late { color: var(--red); background: color-mix(in oklab, var(--red) 14%, transparent); }
 
-/* tasks */
-.fgroup { display: flex; flex-direction: column; gap: 2px; margin-bottom: 14px; }
-.fhead { display: flex; justify-content: space-between; padding: 4px 12px 6px; color: var(--muted); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.fhead.late { color: var(--red); }
-.frow { display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px; border-radius: 9px; line-height: 20px; cursor: pointer; transition: background-color 240ms var(--ease); }
-.frow .chk { margin: 2px 0 0; }
-.frow > span:first-child { display: flex; }
-.frow .ft { flex: 1; min-width: 0; font-weight: 500; }
-.frow .fsrc { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
-.frow .stale { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
-.frow .fd { flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
-.frow .fd.late { color: var(--red); }
-.frow.on { background: var(--sel); }
-.lhb { height: 22px; margin: -4px -6px -4px 0; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
-@media (hover: hover) { .lhb:hover { background: var(--hover); color: var(--fg); } }
 .item.done .nt { color: var(--muted); text-decoration: line-through; }
-.frow.done .ft { color: var(--muted); text-decoration: line-through; }
-@media (hover: hover) { .frow:not(.on):hover { background: var(--hover); } }
 button.pc { border: 0; background: transparent; font: inherit; }
-.pc.star, .pc.star:hover { color: var(--star); }
-.pc.star svg { fill: currentColor; }
-.nav svg[style*='--star'] { fill: currentColor; }
 .tasks { display: flex; flex-direction: column; gap: 32px; width: 100%; max-width: 720px; margin: 0 auto; }
 .tasks h1, .plain h1 { margin: 0; font: 600 30px/1.25 var(--display); font-stretch: 114%; letter-spacing: -0.02em; }
 .group-head { display: flex; align-items: baseline; gap: 8px; padding: 0 12px 6px; font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
@@ -437,60 +417,6 @@ button.pc { border: 0; background: transparent; font: inherit; }
 .menu .swatches button.sw.none[aria-checked="true"] { box-shadow: inset 0 0 0 1px var(--line), 0 0 0 2px var(--pop), 0 0 0 3.5px var(--fg); }
 .nf { display: inline-flex; align-items: center; gap: 4px; vertical-align: -2px; }
 
-/* ---------- the Graph page: dots in their folder's colour, links as lines (graph.tsx) ---------- */
-.graph-sheet { overflow: hidden; }
-.graph-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: clamp(20px, 3vw, 32px) clamp(20px, 3vw, 36px) 8px; }
-.graph-title { display: flex; align-items: baseline; gap: 12px; margin-right: auto; }
-.graph-title h1 { margin: 0; font: 600 30px/1.25 var(--display); font-stretch: 114%; letter-spacing: -0.02em; }
-.graph-title .muted { font-size: 13px; font-variant-numeric: tabular-nums; }
-.graph-chips { display: flex; flex-wrap: wrap; gap: 2px; }
-.gchip { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; transition: background-color 240ms var(--ease), color 240ms var(--ease); }
-.gchip i { width: 8px; height: 8px; border-radius: 50%; }
-.gchip[aria-pressed="true"] { background: var(--sel); color: var(--fg); }
-@media (hover: hover) { .gchip:hover { background: var(--hover); color: var(--fg); } }
-.graph-toggle { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; cursor: pointer; }
-.graph-toggle input { margin: 0; accent-color: var(--acc); }
-.graph-wrap { position: relative; flex: 1; min-height: 0; }
-.graph { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
-.graph-empty { padding: 24px 36px; }
-.graph-hint { position: absolute; right: 24px; bottom: 16px; margin: 0; color: var(--muted); font-size: 12px; pointer-events: none; }
-
-/* links: in their folder's colour inside a folder, grey between folders; drawn in once on opening */
-.ge { stroke: var(--muted); stroke-width: 1; opacity: 0.38; transition: opacity 320ms var(--ease), stroke 320ms var(--ease); animation: ge-in 800ms var(--ease) backwards; }
-.ge.cross { opacity: 0.22; }
-.ge.dim { opacity: 0.05; }
-.ge.hot { stroke: var(--fg); opacity: 0.6; }
-@keyframes ge-in { from { opacity: 0; } }
-
-/* notes: a dot (and a wider ring to aim at), its name under it */
-.gn { outline: none; transition: opacity 320ms var(--ease); }
-.gn .hit { fill: transparent; }
-.gn .dot { transform-box: fill-box; transform-origin: center; stroke: transparent; transition: transform 280ms var(--ease), stroke 280ms var(--ease); }
-.gn.hov .dot { transform: scale(1.35); }
-.gn.near .dot { transform: scale(1.1); }
-.gn.dim { opacity: 0.22; }
-.gn.dim .dot { transform: scale(0.85); }
-.gn.sel .dot, .gn:focus-visible .dot { stroke: var(--acc); paint-order: stroke; }
-.gn.gone { opacity: 0; pointer-events: none; }
-.gn.gone .dot { transform: scale(0.2); }
-.gn text { fill: var(--muted); text-anchor: middle; paint-order: stroke; stroke: var(--card); stroke-linejoin: round; opacity: 0; transform: translateY(-3px); pointer-events: none; transition: opacity 240ms var(--ease), transform 240ms var(--ease), fill 240ms var(--ease); }
-.gn.lab text { opacity: 1; transform: none; }
-.gn.dim.lab text { opacity: 0.4; }
-.gn.hov text, .gn.sel text { fill: var(--fg); }
-.graph.opening .gn text { opacity: 0; transition: none; }
-.graph.opening .gn { cursor: default !important; }
-
-/* the card for a clicked note */
-.graph-card { position: absolute; left: 24px; bottom: 24px; width: 290px; max-width: calc(100% - 48px); box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; gap: 12px; background: var(--pop); border-radius: 12px; box-shadow: var(--pop-edge); font-size: 13px; animation: card-in 360ms var(--ease); }
-.graph-card > div:first-child { display: flex; flex-direction: column; gap: 6px; }
-.graph-card b { font: 600 18px/1.3 var(--display); font-stretch: 114%; letter-spacing: -0.01em; }
-.graph-card small { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
-.graph-card small i { width: 6px; height: 6px; border-radius: 50%; flex: none; }
-.graph-refs { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--muted); }
-.graph-refs .lnk { font-size: 13px; }
-.graph-card .btn.primary { align-self: flex-start; height: 32px; margin: 0; font-size: 13px; }
-@keyframes card-in { from { opacity: 0; transform: translateY(10px) scale(0.98); } }
-.small .graph-hint { display: none; }
 /* a long folder list scrolls inside the menu instead of running off the screen */
 .menu .opts { max-height: min(320px, 55vh); overflow-y: auto; }
 .menu .sub { position: relative; }

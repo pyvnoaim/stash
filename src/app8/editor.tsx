@@ -113,6 +113,10 @@ function decorate(view: EditorView): DecorationSet {
         out.push(Decoration.replace({ widget: new Picture(pic[2], pic[1], on) }).range(ln.from, ln.to))
         pos = ln.to + 1
         continue
+      } else if (/^(-{3,}|\*{3,}|_{3,})\s*$/.test(text)) {
+        // a rule: a drawn line, its dashes back on the line you are on
+        if (on) out.push(mark('cm-mark').range(ln.from, ln.to))
+        else out.push(line('cm-hr').range(ln.from), hide.range(ln.from, ln.to))
       } else if (h) {
         out.push(line('cm-h' + h[1].length).range(ln.from))
         out.push((on ? mark('cm-mark') : hide).range(ln.from, ln.from + h[0].length))

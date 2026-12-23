@@ -4,14 +4,13 @@
  * sync to the server comes with the rebuilt server.
  */
 import { useSyncExternalStore } from 'react'
-import { FOLDER_COLORS, focusOf as focusOfDue, mentionIn, migrate, nearestColor, relink, tagsOf, titleOf, type Doc, type Folder, type Note } from '../lib/notes.ts'
+import { FOLDER_COLORS, mentionIn, migrate, nearestColor, relink, tagsOf, titleOf, type Doc, type Folder, type Note } from '../lib/notes.ts'
 
 export type { Doc, Folder, Note }
 export { FOLDER_COLORS, tagsOf, titleOf }
 
-export type View = { kind: 'notes', folder: string | null, tag: string | null, /** Inbox: no folder yet. Waiting: flagged so. */ only?: 'inbox' | 'waiting' }
-  | { kind: 'tasks' }
-  | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' } | { kind: 'clips' } | { kind: 'writing' } | { kind: 'graph' } | { kind: 'bots' }
+export type View = { kind: 'notes', folder: string | null, tag: string | null, /** Inbox: no folder yet. */ only?: 'inbox' }
+  | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' } | { kind: 'clips' } | { kind: 'writing' } | { kind: 'bots' }
 
 export interface Ui {
   theme: 'system' | 'light' | 'dark'
@@ -51,9 +50,10 @@ function startAt(doc: Doc): { view: View, sel: string | null } {
   const at = read<{ view: View, sel: string | null }>(AT_KEY, { view: notesView, sel: null })
   const v = at.view
   const inApp = !!(window as { webkit?: { messageHandlers?: { stash?: unknown } } }).webkit?.messageHandlers?.stash
-  const ok = v && typeof v.kind === 'string'
+  // by name: a page an older version saved (Focus, Waiting, Graph) may be gone
+  const ok = v && ['notes', 'subs', 'trash', 'settings', 'clips', 'writing', 'bots'].includes(v.kind)
+    && (v.kind !== 'notes' || !v.only || v.only === 'inbox')
     && (v.kind !== 'notes' || !v.folder || doc.folders.some((f) => f.id === v.folder))
-    && v.kind !== 'tasks' && v.kind !== 'graph' // no longer in the sidebar
     && ((v.kind !== 'clips' && v.kind !== 'writing') || inApp)
   const sel = doc.notes.some((n) => n.id === at.sel && !n.deletedAt) ? at.sel : null
   return { view: ok ? v : notesView, sel }
@@ -122,15 +122,14 @@ export function visibleNotes(s: State): Note[] {
   let list = live(s.doc)
   if (s.view.kind === 'notes' && s.view.folder) list = list.filter(inFolder(s.doc, s.view.folder))
   // a search looks through every note, whatever list it was typed over
-  if (s.view.kind === 'notes' && s.view.only && !q) list = list.filter(s.view.only === 'inbox' ? isInbox : isWaiting)
+  if (s.view.kind === 'notes' && s.view.only && !q) list = list.filter(isInbox)
   if (s.view.kind === 'notes' && s.view.tag) list = list.filter((n) => factsOf(n).tags.includes(s.view.kind === 'notes' ? s.view.tag! : ''))
   if (q) list = q.startsWith('#') ? list.filter((n) => factsOf(n).tags.includes(q.slice(1)))
     : list.filter((n) => factsOf(n).lower.includes(q))
   return [...list].sort((a, b) => b.edited - a.edited)
 }
 
-export const isInbox = (n: Note) => !n.folder && !n.done && !n.waiting
-export const isWaiting = (n: Note) => !!n.waiting && !n.done
+export const isInbox = (n: Note) => !n.folder && !n.done
 
 export const folderPath = (d: Doc, id: string | null): string => {
   const f = d.folders.find((x) => x.id === id)
@@ -139,8 +138,6 @@ export const folderPath = (d: Doc, id: string | null): string => {
   return p ? p.name + ' / ' + f.name : f.name
 }
 
-/** Every open checkbox and every dated note, by when it is due. */
-export interface TaskRow { note: Note, line: number, text: string, due: string | null, isNote?: boolean }
 const TASK = /^(\s*)- \[ \] (.*)$/
 const DATE = /@(\d{4}-\d{2}-\d{2})/
 /* What a note says about itself (its open tasks, tags, [[links]] and list preview), worked out once
@@ -174,23 +171,12 @@ export function factsOf(n: Note): Facts {
   return f
 }
 
-export function openTasks(d: Doc): TaskRow[] {
-  const rows: TaskRow[] = []
-  for (const n of live(d)) {
-    if (n.done || n.waiting) continue
-    for (const t of factsOf(n).tasks) rows.push({ note: n, ...t })
-    if (n.due || n.star) rows.push({ note: n, line: -1, text: titleOf(n), due: n.due, isNote: true })
-  }
-  return rows
-}
-
 export function bucket(due: string | null, today = TODAY()): 'over' | 'today' | 'week' | 'later' | 'none' {
   if (!due) return 'none'
   if (due < today) return 'over'
   if (due === today) return 'today'
   return due <= weekEnd(today) ? 'week' : 'later'
 }
-export const focusOf = (r: TaskRow, today = TODAY()) => focusOfDue(r.due, !!(r.isNote && r.note.star), today)
 /** The Sunday that ends today's week, worked out once per day rather than once per task. */
 let weekFor = '', weekEndIs = ''
 function weekEnd(today: string) {
@@ -200,13 +186,6 @@ function weekEnd(today: string) {
     weekFor = today; weekEndIs = end.toISOString().slice(0, 10)
   }
   return weekEndIs
-}
-/** What Focus holds, counted in one pass with today asked once. */
-export function focusCounts(rows: TaskRow[]) {
-  const today = TODAY()
-  const n = { late: 0, all: 0 }
-  for (const r of rows) { const f = focusOf(r, today); if (f) n.all++; if (f === 'late') n.late++ }
-  return n
 }
 export const dayLabel = (iso: string, today = TODAY()) => {
   if (iso === today) return 'Today'
@@ -238,7 +217,7 @@ export const select = (id: string | null) => {
 }
 
 export function create(title: string, folder: string | null = state.view.kind === 'notes' ? state.view.folder : null) {
-  const n: Note = { id: uid(), body: `# ${title.trim()}\n\n`, folder, due: null, ...(state.view.kind === 'notes' && state.view.only === 'waiting' && { waiting: true as const }), created: now(), edited: now() }
+  const n: Note = { id: uid(), body: `# ${title.trim()}\n\n`, folder, due: null, created: now(), edited: now() }
   set({ doc: { ...state.doc, notes: [n, ...state.doc.notes] }, sel: n.id, q: '', view: state.view.kind === 'notes' ? state.view : notesView })
   return n.id
 }
@@ -249,8 +228,6 @@ export const setTitle = (id: string, title: string) => withNote(id, (n) => {
 })
 export const setDue = (id: string, due: string | null) => withNote(id, (n) => ({ ...n, due, edited: now() }))
 export const setDone = (id: string, on: boolean) => withNote(id, ({ done: _, ...n }) => ({ ...n, ...(on && { done: now() }), edited: now() }))
-export const setStar = (id: string, on: boolean) => withNote(id, ({ star: _, ...n }) => ({ ...n, ...(on && { star: now() }), edited: now() }))
-export const setWaiting = (id: string, on: boolean) => withNote(id, ({ waiting: _, ...n }) => ({ ...n, ...(on && { waiting: true as const }), edited: now() }))
 
 export function toast(text: string, undo?: () => void, opts: { label?: string, stay?: boolean } = {}) {
   const id = now()
@@ -341,16 +318,6 @@ export function linkMention(id: string, title: string) {
   toast(`Linked in “${titleOf(n) || 'Untitled'}”`, undoBodies(new Map([[id, [n.body, body]]])))
 }
 export const restore = (id: string) => withNote(id, (x) => { const { deletedAt: _, ...rest } = x; return rest })
-
-/** Tick or untick the checkbox on `line` of a note. */
-export const toggleLine = (id: string, line: number) => withNote(id, (n) => {
-  const lines = n.body.split('\n')
-  const l = lines[line]
-  if (!l) return n
-  lines[line] = l.includes('- [ ] ') ? l.replace('- [ ] ', '- [x] ') : l.replace(/- \[[xX]\] /, '- [ ] ')
-  return { ...n, body: lines.join('\n'), edited: now() }
-})
-
 
 export function addTag(id: string, raw: string) {
   const tag = raw.trim().replace(/^#/, '').toLowerCase().replace(/[^\p{L}\p{N}_-]/gu, '')

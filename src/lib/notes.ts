@@ -3,7 +3,7 @@
  *
  * A note is markdown. Its first line is its title (`# Title`), `#tags` live in the text, and a
  * checkbox can carry a date (`- [ ] call the bank @2026-12-04`). The note itself can also have a
- * date and a star, which put it in Focus beside the dated checkboxes. Subscriptions ride along
+ * date and a star, which put it in Focus (a list only Claude's tools show). Subscriptions ride along
  * unchanged.
  *
  * `migrate` turns a Stash 7 document into this one without dropping anything: every item becomes a
@@ -20,7 +20,6 @@ export interface Note {
   folder: string | null
   /** 'YYYY-MM-DD' or null. */
   due: string | null
-  /** In Focus: being worked on now, with or without a date. */
   /** In Focus since then (`true` from before the time was kept). */
   star?: true | number
   /** Waiting on someone or something: out of Focus until it is not. */

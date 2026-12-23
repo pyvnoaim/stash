@@ -84,6 +84,12 @@ const cookie = (await fetch(`${url}/api/login`, { method: 'POST', body: JSON.str
 const pulled = await (await fetch(`${url}/api/sync?since=0`, { headers: { cookie } })).json() as { records: { kind: string }[] }
 assert.deepEqual(pulled.records.map((r) => r.kind).sort(), ['folder', 'note', 'sub'])
 
+// a waiting note without a folder is still in the Inbox, as the app's sidebar has it
+await call('stash_capture', { text: 'Parked' })
+await call('stash_edit', { note: 'Parked', waiting: true })
+assert.ok((await call('stash_read', { inbox: true })).notes.some((n: { title: string }) => n.title === 'Parked'))
+await call('stash_edit', { note: 'Parked', trash: true })
+
 // a Claude key: made in Settings, works on /mcp with no password, and stops the moment it is revoked
 const made8 = await (await fetch(`${url}/api/claude-key`, { method: 'POST', headers: { cookie, origin: url } })).json() as { token: string }
 assert.match(made8.token, /^stk_[0-9a-f]{64}$/)

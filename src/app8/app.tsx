@@ -1,9 +1,8 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CircleCheck, Clock, Hourglass, Inbox, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, Star, Trash2, Waypoints, X, type LucideIcon,
+  AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CircleCheck, Inbox, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, Trash2, X, type LucideIcon,
 } from 'lucide-react'
 import { Editor } from './editor.tsx'
-import { GraphSheet } from './graph.tsx'
 import * as core from '../lib/core.ts'
 import { mentionIn, resolveDay } from '../lib/notes.ts'
 import { signIn } from './sync.ts'
@@ -11,25 +10,19 @@ import { BotsSheet, useHasBots } from './bots.tsx'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingAuto, type Clip } from './mac.ts'
 import { patterns, type Kept, drills, sameSentence } from '../lib/writing.ts'
 import {
-  addFolder, placeFolder, sortFolders, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, focusOf, setDone, setStar, duplicate, factsOf, setWaiting, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move, openTasks,
+  addFolder, placeFolder, sortFolders, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move,
   linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
-  toggleLine, useStore, visibleNotes, type Doc, type Note, type State, type TaskRow,
+  useStore, visibleNotes, type Doc, type Note, type State,
 } from './store.ts'
 
 /* ---------- icons: Lucide, one outline set, the stroke matched to the text beside it ---------- */
 const P = {
-  notes: FileText, star: Star, week: CalendarDays, folder: Folder, tag: Hash,
-  graph: Waypoints, subs: CreditCard, trash: Trash2, settings: Settings2, search: Search, side: PanelLeft, x: X, chev: ChevronRight,
+  notes: FileText, week: CalendarDays, folder: Folder, tag: Hash,
+  subs: CreditCard, trash: Trash2, settings: Settings2, search: Search, side: PanelLeft, x: X, chev: ChevronRight,
 } satisfies Record<string, LucideIcon>
 const Icon = ({ d: I, size = 16, w = 1.5, style }: { d: LucideIcon, size?: number, w?: number, style?: React.CSSProperties }) => (
   <I size={size} strokeWidth={w} aria-hidden="true" style={style} />
 )
-const Check = ({ on, onClick }: { on: boolean, onClick: () => void }) => (
-  <button type="button" className={'chk' + (on ? ' on' : '')} role="checkbox" aria-checked={on} aria-label="Done" onClick={onClick}>
-    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3 4.7-5" /></svg>
-  </button>
-)
-
 const ago = (t: number) => {
   const m = Math.round((Date.now() - t) / 60_000)
   if (m < 1) return 'Just now'
@@ -455,14 +448,6 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
               <Icon d={CircleCheck} size={14} />
               <span>Done</span>
             </button>
-            <button type="button" className={'pc' + (note.star ? ' star' : '')} aria-pressed={!!note.star} onClick={() => setStar(note.id, !note.star)}>
-              <Icon d={P.star} size={14} />
-              <span>Focus</span>
-            </button>
-            <button type="button" className={'pc' + (note.waiting ? ' has' : '')} aria-pressed={!!note.waiting} onClick={() => setWaiting(note.id, !note.waiting)}>
-              <Icon d={Hourglass} size={14} />
-              <span>Waiting</span>
-            </button>
             <button type="button" className={'pc' + (note.folder ? ' has' : '')} aria-haspopup="menu" onClick={(e) => openPop('folder', e)}>
               <Icon d={P.folder} size={14} style={{ color: folderColor(s.doc, note.folder) }} />
               <span>{folderPath(s.doc, note.folder)}</span>
@@ -524,94 +509,6 @@ function NoteSheet({ s, note, focusRef, onBack }: { s: State, note: Note, focusR
         </footer>
       </div>
     </article>
-  )
-}
-
-/** Focus: what is late, what is being worked on (starred or due today), what is due within a week.
- *  One line a task, the note it lives in open beside the list. */
-function FocusView({ s, focusRef, onOpen, onBack, reading }: { s: State, focusRef: React.RefObject<(() => void) | null>, onOpen: () => void, onBack?: () => void, reading: boolean }) {
-  const rows = useMemo(() => openTasks(s.doc), [s.doc])
-  // ticked here, kept on screen until you leave, so a slip of the finger can be taken back
-  const [ticked, setTicked] = useState<{ r: TaskRow, g: 'late' | 'now' | 'soon' }[]>([])
-  // a row is known by its note and line, which a new date leaves alone, so the selection follows it
-  const keyOf = (r: TaskRow) => r.note.id + ':' + r.line
-  const now = TODAY()
-  const groups = ([['late', 'Late'], ['now', 'Now'], ['soon', 'Upcoming · 7 days']] as const)
-    .map(([g, label]) => ({ g, label, rows: [...rows.filter((r) => focusOf(r, now) === g), ...ticked.filter((x) => x.g === g && !rows.some((r) => keyOf(r) === keyOf(x.r))).map((x) => x.r)].sort((a, b) => (a.due ?? '').localeCompare(b.due ?? '')) }))
-    .filter((x) => x.rows.length)
-  const [showDone, setShowDone] = useState(false)
-  // the last 30 finished, newest first, ticked; unticking one puts it back where it was
-  const done = useMemo(() => !showDone ? [] : live(s.doc).filter((n) => n.done && !ticked.some((x) => x.r.note.id === n.id && x.r.isNote))
-    .sort((a, b) => b.done! - a.done!).slice(0, 30).map((n): TaskRow => ({ note: n, line: -1, text: titleOf(n), due: n.due, isNote: true })), [s.doc, showDone, ticked])
-  const all = [...groups, ...(done.length ? [{ g: 'done' as const, label: 'Done', rows: done }] : [])]
-  const isTicked = (r: TaskRow) => ticked.some((x) => x.r === r) || (!!r.isNote && !!r.note.done)
-  const tick = (r: TaskRow) => {
-    if (r.isNote && r.note.done && !ticked.some((x) => x.r === r)) { setDone(r.note.id, false); return }
-    if (isTicked(r)) {
-      setTicked(ticked.filter((x) => x.r !== r))
-      if (r.isNote) setDone(r.note.id, false); else toggleLine(r.note.id, r.line)
-      return
-    }
-    const g = focusOf(r, now)
-    if (!g) return
-    if (r.isNote) setDone(r.note.id, true); else toggleLine(r.note.id, r.line)
-    setTicked([...ticked, { r, g }])
-  }
-  const order = all.flatMap((g) => g.rows)
-  const [sel, setSel] = useState<string | null>(null)
-  // a row that leaves the list hands the highlight to the one after it
-  const at = useRef(0)
-  const cur = order.find((r) => keyOf(r) === sel) ?? order[Math.min(at.current, order.length - 1)]
-  if (cur) at.current = order.indexOf(cur)
-  const curKey = cur && keyOf(cur)
-  const note = cur && s.doc.notes.find((n) => n.id === cur.note.id && !n.deletedAt)
-  // the keyboard, while nothing is being typed: ↑↓ move, Space ticks, S stars, Enter writes
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement
-      if (el.closest('input, textarea, select, .cm-editor, a, [role="button"], .sheet') || (el.closest('button') && !el.closest('.frow')) || e.metaKey || e.ctrlKey || e.altKey || !cur) return
-      const i = order.indexOf(cur), k = e.key.toLowerCase()
-      const go = (r: TaskRow) => { e.preventDefault(); (document.activeElement as HTMLElement | null)?.blur(); setSel(keyOf(r)) }
-      if (k === 'arrowdown' && order[i + 1]) go(order[i + 1])
-      else if (k === 'arrowup' && i > 0) go(order[i - 1])
-      else if (e.repeat) return
-      else if ((k === ' ' || k === 'enter') && el.closest('button')) return
-      else if (k === ' ') { e.preventDefault(); tick(cur) }
-      else if (k === 'enter') { e.preventDefault(); onOpen(); setTimeout(() => focusRef.current?.()) }
-      else if (k === 's' && !isTicked(cur)) { e.preventDefault(); setStar(cur.note.id, !cur.note.star) }
-    }
-    addEventListener('keydown', onKey)
-    return () => removeEventListener('keydown', onKey)
-  })
-  useEffect(() => { document.querySelector('.frow.on')?.scrollIntoView({ block: 'nearest' }) }, [curKey])
-  return (
-    <>
-      <section className="list" aria-label="Focus">
-        <div className="list-head"><b>Focus</b><button type="button" className="lhb" aria-pressed={showDone} onClick={() => setShowDone(!showDone)}>{showDone ? 'Hide done' : 'Show done'}</button></div>
-        <div className="list-body scroll">
-          {!all.length && <p className="muted" style={{ padding: '8px 12px', fontSize: 14 }}>Nothing in Focus. Star a note to work on it now, or give it a date.</p>}
-          {all.map((gr) => (
-            <div key={gr.g} className="fgroup">
-              <div className={'fhead' + (gr.g === 'late' ? ' late' : '')}><span>{gr.label}</span><span>{gr.g === 'done' ? '' : gr.rows.filter((r) => !isTicked(r)).length}</span></div>
-              {gr.rows.map((r) => (
-                <div key={keyOf(r)} className={'frow' + (r === cur ? ' on' : '') + (isTicked(r) ? ' done' : '')} onClick={() => { setSel(keyOf(r)); onOpen(); (document.activeElement as HTMLElement | null)?.blur() }}>
-                  <span onClick={(e) => e.stopPropagation()}><Check on={isTicked(r)} onClick={() => tick(r)} /></span>
-                  <Icon d={P.folder} size={14} style={{ color: folderColor(s.doc, r.note.folder), marginTop: 3 }} />
-                  <span className="ft">{r.text || 'Untitled'}{!r.isNote && <span className="fsrc">{titleOf(r.note)}</span>}
-                    {gr.g === 'now' && r.isNote && typeof r.note.star === 'number' && Date.now() - r.note.star >= 7 * 864e5 && !isTicked(r) && (
-                      <span className="fsrc stale"><Icon d={Clock} size={13} />{Math.floor((Date.now() - r.note.star) / 864e5)} days · still Focus?</span>
-                    )}
-                  </span>
-                  {r.due && <span className={'fd' + (r.due < now ? ' late' : '')}>{r.due === now ? 'Today' : new Date(r.due + 'T12:00:00').toLocaleDateString(undefined, r.due < now ? { day: 'numeric', month: 'short' } : { weekday: 'short' })}</span>}
-                </div>
-              ))}
-            </div>
-          ))}
-        </div>
-      </section>
-      {note ? <NoteSheet key={note.id} s={s} note={note} focusRef={focusRef} onBack={onBack} />
-        : <section className="sheet"><div className="plain"><div><h1>{reading ? '' : 'All clear'}</h1><p>Star a note to bring it here.</p></div></div></section>}
-    </>
   )
 }
 
@@ -1161,7 +1058,7 @@ export default function App() {
     return () => m.removeEventListener('change', on)
   }, [])
   // going somewhere else in the sidebar closes the drawer and puts the note away
-  // a new view starts at its list, unless a note was opened from another page (the Graph) to be read
+  // a new view starts at its list, unless a note was opened from the sidebar to be read
   const keepReading = useRef(false)
   useEffect(() => { setDrawer(false); setReading(keepReading.current); keepReading.current = false }, [s.view])
   const openNote = (id: string) => { select(id); setReading(true) }
@@ -1253,7 +1150,7 @@ export default function App() {
   }
 
   const v = s.view
-  const listTitle = v.kind === 'notes' ? (q && v.only ? 'Results' : v.only === 'inbox' ? 'Inbox' : v.only === 'waiting' ? 'Waiting' : v.folder ? folderPath(s.doc, v.folder) : v.tag ? '#' + v.tag : q ? 'Results' : 'Notes') : ''
+  const listTitle = v.kind === 'notes' ? (q && v.only ? 'Results' : v.only === 'inbox' ? 'Inbox' : v.folder ? folderPath(s.doc, v.folder) : v.tag ? '#' + v.tag : q ? 'Results' : 'Notes') : ''
 
   // the whole window, no bar above it: the form sits in the true middle (the Mac app's own strip still drags it)
   if (s.auth === false) return <div className="app"><SignIn /></div>
@@ -1300,8 +1197,6 @@ export default function App() {
                 : <section className="sheet"><div className="plain"><div><h1>No note open</h1><p>Search for one, or type a title and press Enter.</p></div></div></section>}
             </>
           )}
-          {v.kind === 'tasks' && <FocusView s={s} focusRef={editorFocus} reading={reading} onOpen={() => setReading(true)} onBack={narrow ? () => setReading(false) : undefined} />}
-          {v.kind === 'graph' && <GraphSheet s={s} onOpen={(id) => { keepReading.current = true; openNote(id) }} />}
           {(v.kind === 'trash' || v.kind === 'subs' || v.kind === 'settings') && <OtherSheet s={s} />}
           {v.kind === 'clips' && <ClipsView q={s.q} />}
           {v.kind === 'writing' && <WritingSheet />}
