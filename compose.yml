@@ -17,9 +17,10 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
-    # nginx proxy manager terminates TLS: join its docker network and point a proxy host at
-    # stash:8787. No published ports — the proxy is the only way in. `docker network ls` says
-    # what your proxy network is called; set PROXY_NET if it is not npm_default.
+    # The live site runs from the Raw compose in Dokploy, not from this file. Here too the proxy
+    # terminates TLS (Traefik on the server): join its docker network and route to stash:8787. No
+    # published ports, so the proxy is the only way in. Set PROXY_NET to the network's name
+    # (`docker network ls`).
     networks: [proxy]
 networks:
   proxy:

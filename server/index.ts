@@ -127,7 +127,7 @@ const wire = (res: ServerResponse, event: string, data: unknown) => {
   } catch { /* gone; the close handler clears it up and has already been scheduled */ }
 }
 
-/* A stream left open through nginx proxy manager is closed at its sixty-second read timeout, and
+/* A proxy in front (Cloudflare, then Traefik) may close a stream that stays quiet too long, and
    a comment line is the cheapest thing that resets it. It is also the only way this side learns a
    socket has quietly died — a write to it fails, and the close handler runs. */
 const PING = 25_000
@@ -319,7 +319,7 @@ export function start({
   /* Who is asking, for the limiter. Behind the proxy every socket is the proxy's, so keying on it
      made the limit per-name for the whole internet: ten wrong guesses at your name from anywhere
      and you could not sign in — nor could Claude, whose /mcp logins come from 127.0.0.1.
-     X-Real-IP is the one nginx proxy manager writes itself (`$remote_addr`) and overwrites — but only
+     X-Real-IP is the header the proxy in front (Traefik) is expected to write itself, but it is only
      believed from a private address, which is where a proxy on the same docker network, or this
      process calling itself for /mcp, connects from. Reached straight from the internet, a header the
      client wrote would be a key it could rotate on every guess. Never the front of X-Forwarded-For:
@@ -714,10 +714,9 @@ export function start({
      * on the phone lands on the laptop when it is made rather than at the next sync, and it costs
      * one idle connection instead of a request every few seconds forever.
      *
-     * `x-accel-buffering` is not decoration: nginx proxy manager terminates TLS in front of this,
-     * and nginx buffers a proxied response by default — every event would sit in that buffer until
-     * enough of them piled up to flush. The header turns it off for this response alone, which
-     * beats asking whoever deploys this to go and edit an nginx config.
+     * `x-accel-buffering` asks a proxy in front not to buffer this response. Traefik does not
+     * by default, but one that does (nginx, for one) would hold every event until enough of them
+     * piled up to flush.
      */
     if (path === '/api/live' && req.method === 'GET') {
       const user = auth(req)

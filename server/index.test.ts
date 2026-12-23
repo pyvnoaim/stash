@@ -206,7 +206,7 @@ async function listen(cookie: string, device = '') {
   const ac = new AbortController()
   const r = await fetch(`${url}/api/live?device=${device}`, { headers: { cookie }, signal: ac.signal })
   assert.equal(r.headers.get('content-type'), 'text/event-stream')
-  assert.equal(r.headers.get('x-accel-buffering'), 'no')   // or nginx holds every event in a buffer
+  assert.equal(r.headers.get('x-accel-buffering'), 'no')   // or a proxy that buffers holds every event
   const reader = r.body!.getReader()
   let buf = ''
   const queue: { event: string, data: any }[] = []

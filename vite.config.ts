@@ -4,8 +4,8 @@ import { VitePWA } from 'vite-plugin-pwa'
 import pkg from './package.json' with { type: 'json' }
 
 /* Which build this is — package.json's version, which every build context has. A git sha would
-   read finer, but Portainer strips .git from its clone before building, so the sha only exists
-   where this app is not built. Bump with `npm version patch` when a release should say so;
+   read finer, but the Docker build has no .git to read it from (only the image tag carries one).
+   Bump with `npm version patch` when a release should say so;
    __BUILT_AT__ below tells any two builds of one version apart. */
 
 export default defineConfig({
