@@ -10,6 +10,16 @@ assert.deepEqual(merge3('a\nb', 'a\nb\nmine', 'a\nb'), { text: 'a\nb\nmine', cla
 assert.deepEqual(merge3('a\nb', 'top\na\nb', 'a\nb\nend'), { text: 'top\na\nb\nend', clash: false })
 assert.deepEqual(merge3('a\nb\nc', 'a\nc', 'a\nb\nc\nd'), { text: 'a\nc\nd', clash: false })
 assert.equal(merge3('x', 'same', 'same').clash, false)
+// both added to one list: every line stays; one that was only typed on is not doubled
+assert.deepEqual(merge3('- a\n', '- a\n- claude\n', '- a\n- mine\n'), { text: '- a\n- claude\n- mine\n', clash: false })
+assert.deepEqual(merge3('- a\n- b\n', '- a\n- new\n- b\n', '- a\n- b!\n'), { text: '- a\n- new\n- b!\n', clash: false })
+assert.deepEqual(merge3('- a\n', '- a\n- buy\n', '- a\n- buy milk\n'), { text: '- a\n- buy milk\n', clash: true })
+assert.deepEqual(merge3('- a\n', '- a\n- b\n', '- a\n- b\n- c\n'), { text: '- a\n- b\n- c\n', clash: false })
+
+// a block's sub-points stay under it, and a line both have stands once though the next one was edited too
+assert.deepEqual(merge3('- z', '- z\n- shop\n  - milk', '- z\n- shop\n  - eggs'), { text: '- z\n- shop\n  - milk\n  - eggs', clash: false })
+assert.deepEqual(merge3('- a\n- b', '- a\n- new\n- b', '- a\n- new\n- b!'), { text: '- a\n- new\n- b!', clash: false })
+assert.deepEqual(merge3('- a\n- b', '- a\n- new\n- b!', '- a\n- new\n- b'), { text: '- a\n- new\n- b!', clash: false })
 
 // the store, on an in-memory database with the one table it leans on
 const db = new DatabaseSync(':memory:')
@@ -85,6 +95,16 @@ for (const saves of [40, 260]) {
   s.push(1, [{ kind: 'note', id: 'd', base: null, data: { id: 'd', body: '# d\n\ncall the bank' } }])
   const again = s.push(1, [{ kind: 'note', id: 'd', base: null, data: { id: 'd', body: '# d\n\ncall the bank tomorrow' } }])
   assert.deepEqual([again.records[0].data!.body, again.clashes], ['# d\n\ncall the bank tomorrow', []])
+  // a save resent because its answer was lost does not undo what came after it
+  {
+    const mac = { kind: 'note', id: 're', base: null as number | null, data: { id: 're', body: '- call', edited: 1 } }
+    const base = s.push(1, [mac]).records[0].seq
+    const sent = { ...mac, base, data: { id: 're', body: '- call bank', edited: 2 } }
+    const got = s.push(1, [sent]).records[0].seq
+    s.push(1, [{ ...mac, base: got, data: { id: 're', body: '- call bank tuesday', edited: 3 } }])
+    const again = s.push(1, [sent])
+    assert.deepEqual([again.records[0].data!.body, again.clashes], ['- call bank tuesday', []])
+  }
   // older ones thin out to hours, then days, then go
   const add = db.prepare("insert into revs (user, kind, id, seq, ts, json) values (1, 'note', 'old', ?, ?, '{\"body\":\"x\"}')")
   const day = 864e5, noon = Math.floor(Date.now() / day) * day - 20 * day

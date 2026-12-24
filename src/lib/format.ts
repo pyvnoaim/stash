@@ -99,14 +99,33 @@ export function changed(a: string, b: string): { from: number, to: number, inser
   return { from, to: a.length - end, insert: b.slice(from, b.length - end) }
 }
 
+/** For comparing: lower case and without accents, so "muller" is Müller. Letter for letter, so places stay true. */
+export const fold = (s: string) => s.toLowerCase().replace(/[\u00e0-\u024f]/g, (c) => c.normalize('NFD')[0])
+
+/** A line of a note as plain words, for a list: no bullet, checkbox, heading or emphasis marks, a link by its title. */
+export const plain = (line: string) => line.replace(/^\s*(- \[.\] |[-*+] |\d+[.)] |> |#{1,6} )/, '')
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*|\[\[|\]\]|@\d{4}-\d{2}-\d{2}/g, '').trim()
+
+/** The line of a text a search is about, short enough that the word found is in sight; '' when the text has none. */
+export function snippet(text: string, query: string): string {
+  const { first } = found(text, query)
+  if (first < 0) return ''
+  const start = text.lastIndexOf('\n', first - 1) + 1, end = text.indexOf('\n', first), raw = text.slice(start, end < 0 ? undefined : end)
+  // a word found only in what `plain` leaves out (an address) shows the line as it is written
+  const line = found(plain(raw), query).first < 0 ? raw.trim() : plain(raw), at = found(line, query).first
+  if (at <= 40) return line
+  const word = line.indexOf(' ', at - 30) + 1
+  return '…' + line.slice(word && word < at ? word : at)
+}
+
 /** Where a search's words stand in a text, and `first`: the place to open it at, on the line that has the most of them. */
 export function found(text: string, query: string): { at: [number, number][], first: number } {
-  const q = query.trim().toLowerCase()
+  const q = fold(query.trim())
   const words = q.startsWith('#') ? [q] : [...new Set(q.split(/\s+/).filter(Boolean))]
   const at: [number, number][] = []
   let first = -1, best = 0, start = 0
   for (const line of text.split('\n')) {
-    const low = line.toLowerCase(), hits: [number, number][] = []
+    const low = fold(line), hits: [number, number][] = []
     let kinds = 0
     // a letter that changes length in lower case would shift every place after it
     if (low.length === line.length) for (const w of words) {

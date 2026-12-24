@@ -9,6 +9,7 @@
  * `migrate` turns a Stash 7 document into this one without dropping anything: every item becomes a
  * note or a checkbox in one, the trash stays the trash, projects become folders under the same ids.
  */
+import { fold } from './format.ts'
 import * as core from './core.ts'
 import { repeatLabel } from './parse.ts'
 
@@ -147,8 +148,8 @@ export function mentionIn(body: string, title: string): { at: number, len: numbe
 /** Whether a note answers a search: every word typed is in its text or its folder's path, in any order.
  *  2 when title and path hold them all (the note is named by the search), 1 for the text, 0 for no. */
 export function hits(q: string, body: string, path: string): 0 | 1 | 2 {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean)
-  const text = body.toLowerCase(), name = path.toLowerCase() + ' ' + text.split('\n', 1)[0]
+  const words = fold(q).split(/\s+/).filter(Boolean)
+  const text = fold(body), name = fold(path) + ' ' + text.split('\n', 1)[0]
   return words.every((w) => name.includes(w)) ? 2 : words.every((w) => name.includes(w) || text.includes(w)) ? 1 : 0
 }
 

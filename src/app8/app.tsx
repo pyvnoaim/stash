@@ -1,18 +1,18 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import {
-  AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CircleCheck, Inbox, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, ListX, Lock, Palette, Phone, Pin, PinOff, CreditCard, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, Trash2, X, type LucideIcon,
+  AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CircleCheck, Inbox, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, ListX, Lock, Palette, Phone, Pin, PinOff, CreditCard, Ellipsis, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, Trash2, X, type LucideIcon,
 } from 'lucide-react'
 import { Editor, type ChipClick, type LinesMove } from './editor.tsx'
 import * as core from '../lib/core.ts'
 import { mentionIn, resolveDay } from '../lib/notes.ts'
-import { clearTicked } from '../lib/format.ts'
+import { clearTicked, found, snippet } from '../lib/format.ts'
 import { signIn } from './sync.ts'
 import { BotsSheet, useHasBots } from './bots.tsx'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingMode, type Clip, type WritingMode } from './mac.ts'
 import { patterns, type Kept, drills, sameSentence } from '../lib/writing.ts'
 import {
-  addFolder, addTo, isTodo, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move,
+  addFolder, addTo, isTodo, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, flushDoc, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move,
   linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
   useStore, visibleNotes, type Note, type State,
 } from './store.ts'
@@ -38,8 +38,15 @@ const ago = (t: number) => {
 }
 /** One row of the note list. Memoised on the note itself: typing in one note redraws its row and
  *  no other, instead of every row in the list on every keystroke. */
-const NoteRow = memo(function NoteRow({ n, on, act, folder, color }: { n: Note, on: boolean, act: RowActions, folder?: string, color?: string }) {
+/** A text with the words of the search marked in it. */
+const Marked = ({ text, q }: { text: string, q: string }) => {
+  let to = 0
+  return <>{found(text, q).at.map(([a, b]) => { if (a < to) return null; const pre = text.slice(to, a); to = b; return <span key={a}>{pre}<mark>{text.slice(a, b)}</mark></span> })}{text.slice(to)}</>
+}
+const NoteRow = memo(function NoteRow({ n, on, act, folder, color, q = '' }: { n: Note, on: boolean, act: RowActions, folder?: string, color?: string, q?: string }) {
   const f = factsOf(n)
+  // for a search, the line it was found on rather than the note's first
+  const line = (q && snippet(textOf(n), q)) || f.preview
   const all = f.tasks.length + f.done
   return (
     <button type="button" draggable className={'item' + (on ? ' on' : '') + (n.done ? ' done' : '')}
@@ -48,11 +55,12 @@ const NoteRow = memo(function NoteRow({ n, on, act, folder, color }: { n: Note, 
       onDragStart={(e) => { e.dataTransfer.setData('text/stash-note', n.id); e.dataTransfer.effectAllowed = 'move'; act.drag(n.id) }}
       onDragEnd={() => act.drag(null)}
     >
-      <b className="nt">{titleOf(n) || 'Untitled'}</b>
-      {f.preview && <span className="np">{f.preview}</span>}
+      <b className="nt"><Marked text={titleOf(n) || 'Untitled'} q={q} /></b>
+      {line && <span className="np"><Marked text={line} q={q} /></span>}
       <span className="nm">
-        <span>{ago(n.edited)}{folder && <> · <span className="nf"><Icon d={P.folder} size={13} style={{ color }} />{folder}</span></>}</span>
-        {all > 0 && <span className="nbar" title={`${f.done} of ${all} done`}><span className="track"><i style={{ width: `${Math.round(f.done / all * 100)}%` }} /></span>{f.done}/{all}</span>}
+        {/* searching: the folder first and whole, it tells one todo from the next */}
+        <span>{q && folder ? <><span className="nf"><Icon d={P.folder} size={13} style={{ color }} />{folder}</span> · {ago(n.edited)}</> : <>{ago(n.edited)}{folder && <> · <span className="nf"><Icon d={P.folder} size={13} style={{ color }} />{folder}</span></>}</>}</span>
+        {all > 0 && !q && <span className="nbar" title={`${f.done} of ${all} done`}><span className="track"><i style={{ width: `${Math.round(f.done / all * 100)}%` }} /></span>{f.done}/{all}</span>}
       </span>
     </button>
   )
@@ -115,6 +123,8 @@ function Sidebar({ s, off, dragging, act, cur, place, setPlace, into }: { place:
   // what is under a folder is always drawn, shut or open, so one can slide shut while the other opens
   const under = (id: string, list: Note[], depth: number, todo?: Note): Node => ({ key: 'g:' + id, label: '', icon: null, open: place === id, kids: [
     ...(todo ? [{ key: 't:' + todo.id, label: '', icon: null, todo: todo.id, depth }] : []),
+    // an empty one still answers the click that opened it
+    ...(list.length ? [] : [{ key: 'e:' + id, label: 'New note', icon: Plus, depth, go: () => act.add(id === 'inbox' ? null : id) }]),
     ...list.map((n) => ({ key: 'n:' + n.id, note: n.id, depth, label: titleOf(n) || 'Untitled', icon: P.notes, on: v.kind === 'notes' && cur === n.id, go: () => act.go(n.id) })),
   ] })
   const folders = (parent: string | null, depth = 0): Node[] => sortFolders(s.doc.folders.filter((f) => (f.parent ?? null) === parent)).flatMap((f) => {
@@ -154,8 +164,11 @@ function Sidebar({ s, off, dragging, act, cur, place, setPlace, into }: { place:
     const indent = 22 + 16 * (r.depth ?? 0)
     if (r.todo) return <TodoLine key={r.key} id={r.todo} indent={indent} />
     return (
-      <div key={r.key} className={'row' + (r.mt ? ' gap' : '') + (r.both ? ' both' : '')}>
+      <div key={r.key} className={'row' + (r.head ? ' label' : '') + (r.open ? ' opened' : '') + (r.mt ? ' gap' : '') + (r.both ? ' both' : '')}>
         {r.add && <button type="button" className="add" aria-label={r.addLabel ?? 'New folder'} title={r.addLabel ?? 'New folder'} onClick={r.add}><Icon d={Plus} size={14} w={1.75} /></button>}
+        {r.folder && <button type="button" className={'add more' + (fmenu?.id === r.folder ? ' on' : '')} aria-label={`Rename, colour or delete ${r.label}`} title="Rename, colour, delete" aria-haspopup="menu"
+          onMouseDown={(e) => { if (fmenu?.id === r.folder) e.stopPropagation() }}
+          onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); setFmenu(fmenu?.id === r.folder ? null : { id: r.folder!, x: b.left, y: b.bottom + 4 }) }}><Icon d={Ellipsis} size={14} w={1.75} /></button>}
         {editing === r.key && r.folder ? (
           <>
           <Icon d={P.folder} style={{ flex: 'none', marginLeft: indent, color: r.color ?? 'var(--muted)' }} />
@@ -207,7 +220,8 @@ function Sidebar({ s, off, dragging, act, cur, place, setPlace, into }: { place:
         const f = s.doc.folders.find((x) => x.id === fmenu.id)
         if (!f) return null
         const shown = folderColorKey(s.doc, f.id)
-        return (
+        // out of the sidebar: a phone's drawer would cut it off at its edge
+        return createPortal(
           <Menu at={fmenu} onClose={() => setFmenu(null)}>
             <button type="button" role="menuitem" onClick={() => { setEditing(f.id); setFmenu(null) }}><Icon d={Pencil} size={15} />Rename</button>
             {!f.parent && <button type="button" role="menuitem" onClick={() => { newFolder(f.id); setFmenu(null) }}><Icon d={FolderPlus} size={15} />New folder inside</button>}
@@ -221,8 +235,7 @@ function Sidebar({ s, off, dragging, act, cur, place, setPlace, into }: { place:
             </div>
             <hr />
             <button type="button" role="menuitem" className="del" onClick={() => { removeFolder(f.id); setFmenu(null) }}><Icon d={P.trash} size={15} />Delete folder</button>
-          </Menu>
-        )
+          </Menu>, document.body)
       })()}
     </nav>
   )
@@ -1135,8 +1148,10 @@ function Account() {
           <div className="srow">
             <div className="lbl">Signed in as {user}<small>Signing out here keeps your notes on the server; this device forgets them until you sign in again.</small></div>
             <button type="button" className="btn" onClick={async () => {
+              if (getState().sync !== 'idle') { toast('Some changes here have not reached the server yet. Sign out once they have.'); return }
               await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {})
               // this device's copy goes too: a signed-out Mac should not keep showing the notes
+              flushDoc()   // nothing left to write on the way out, which would bring it back
               for (const k of ['stash8', 'stash8-sync']) localStorage.removeItem(k)
               location.reload()
             }}>Sign out</button>
@@ -1329,11 +1344,12 @@ export default function App() {
         </div>
         <label className="search">
           <Icon d={P.search} />
-          <input ref={search} type="text" aria-label="Search notes" placeholder="Search" value={s.q}
+          <input ref={search} type="text" aria-label={v.kind === 'clips' ? 'Search clipboard' : 'Search notes'} placeholder={v.kind === 'clips' ? 'Search clipboard' : 'Search notes'} value={s.q}
             onChange={(e) => { setQuery(e.target.value); setReading(false) /* a phone: the results, not the note over them */ }} onKeyDown={onSearchKey} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} />
-          <span className="hint">{q ? (v.kind === 'clips' ? '' : `${list.length} ${list.length === 1 ? 'note' : 'notes'}`) : !focus && <kbd className="cap">⌘F</kbd>}</span>
+          <span className="hint">{!s.q && !focus && <kbd className="cap">⌘F</kbd>}</span>
+          {s.q && <button type="button" className="icon" aria-label="Clear the search" onMouseDown={(e) => e.preventDefault()} onClick={() => { setQuery(''); search.current?.focus() }}><Icon d={X} size={14} /></button>}
         </label>
-        {s.sync === 'offline' && <span className="muted" style={{ flex: 'none', fontSize: 12, padding: '0 6px' }} title="Changes are kept on this device and go up when the server answers again">Offline</span>}
+        {s.sync === 'offline' && <span className="muted" style={{ flex: 'none', fontSize: 12, padding: '0 6px', justifySelf: 'end' }} title="Changes are kept on this device and go up when the server answers again">Offline</span>}
       </header>
 
       <div className="body">
@@ -1347,7 +1363,7 @@ export default function App() {
               {(narrow || q || (v.kind === 'notes' && v.tag)) && <section className="list" aria-label="Notes">
                 <div className="list-head"><b className="one">{listTitle}</b><span className="muted" style={{ fontSize: 13 }}>{list.length}</span>{narrow && <button type="button" className="btn" onClick={() => rowAct.add(v.folder)}>New</button>}</div>
                 <div className="list-body scroll">
-                  {list.map((n) => <NoteRow key={n.id} n={n} on={n.id === cur?.id} act={rowAct} folder={!n.folder ? undefined : v.kind === 'notes' && v.folder && !q ? (n.folder === v.folder ? undefined : s.doc.folders.find((x) => x.id === n.folder)?.name) : folderPath(s.doc, n.folder)} color={folderColor(s.doc, n.folder)} />)}
+                  {list.map((n) => <NoteRow key={n.id} n={n} q={dq.trim()} on={n.id === cur?.id} act={rowAct} folder={!n.folder ? undefined : v.kind === 'notes' && v.folder && !q ? (n.folder === v.folder ? undefined : s.doc.folders.find((x) => x.id === n.folder)?.name) : folderPath(s.doc, n.folder)} color={folderColor(s.doc, n.folder)} />)}
                   {!list.length && <p className="muted" style={{ margin: 0, padding: '8px 12px', fontSize: 14 }}>{q ? 'Nothing matches.' : 'No notes here yet.'}</p>}
                   {q && !q.startsWith('#') && <button type="button" className="make" onClick={() => newNote(into, q)}><Icon d={Plus} size={15} /><span className="one">New note “{q}”{into && ` in ${folderPath(s.doc, into)}`}</span></button>}
                 </div>

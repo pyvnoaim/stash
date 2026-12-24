@@ -58,13 +58,16 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--acc); outl
 .muted { color: var(--muted); }
 
 /* top bar: the strip that drags the window in the Mac app */
-.top { display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 8px; flex-shrink: 0; -webkit-app-region: drag; user-select: none; }
-.top .brand { flex: 0 0 212px; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 12px; }
-html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
+/* the search field in the window's middle, whatever stands on either side of it */
+.top { display: grid; grid-template-columns: minmax(212px, 1fr) minmax(0, 520px) minmax(max-content, 1fr); align-items: center; gap: 8px; height: 52px; padding: 0 8px; flex-shrink: 0; -webkit-app-region: drag; user-select: none; }
+.top .brand { width: 212px; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 12px; }
+html.mac .top .brand { padding-left: 84px; }
+html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the sidebar's icons */
 .wordmark { margin-right: auto; font: 600 15px/1 var(--display); font-stretch: 114%; letter-spacing: -0.01em; }
 .search { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; -webkit-app-region: no-drag; }
-.search svg { position: absolute; left: 13px; color: var(--muted); }
+.search > svg { position: absolute; left: 13px; color: var(--muted); }
 .search input { width: 100%; height: 32px; padding: 0 64px 0 40px; border: 0; border-radius: 9px; background: color-mix(in oklab, var(--fg) 6%, transparent); outline: none; font-size: 15px; box-shadow: var(--edge); transition: box-shadow 240ms var(--ease); }
+.search .icon { position: absolute; right: 4px; width: 24px; height: 24px; }
 .search input::placeholder { color: var(--muted); }
 .search input:focus { box-shadow: inset 0 0 0 1px var(--acc); }
 .search .hint { position: absolute; right: 8px; pointer-events: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -101,7 +104,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .nav .n { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; opacity: 0.8; }
 @media (hover: hover) { .nav:hover { background: var(--hover); color: var(--fg); } }
 .nav.on { background: var(--hover); color: var(--fg); }
-.nav.head { cursor: default; }
+.nav.head { cursor: default; font-size: 12px; }
 .nav.open { color: var(--fg); }
 @media (hover: hover) { .nav.head:hover { background: transparent; } }
 .nav .n { transition: opacity 240ms var(--ease); }
@@ -118,6 +121,12 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .row:hover .add, .add:focus-visible { opacity: 1; }
 @media (hover: hover) { .add:hover { background: var(--hover); color: var(--fg); } }
 @media (hover: none) { .add { opacity: 1; } }
+/* a folder's own menu, beside its +; without a pointer to hover with, on the open folder in the count's place */
+.add.more { right: 28px; }
+.add.more.on, .row.label .add { opacity: 1; }
+.row:hover .more ~ .nav .one, .more.on ~ .nav .one, .more:focus-visible ~ .nav .one { margin-right: 22px; }
+.more.on ~ .nav .n { opacity: 0; }
+@media (hover: none) { .row:not(.opened) .add.more { display: none; } .row.opened .more ~ .nav .n { opacity: 0; } .row.opened .more ~ .nav .one { margin-right: 22px; } }
 .rename { flex: 1; min-width: 0; height: 26px; margin: 2px 30px 2px 4px; padding: 0 6px; border: 0; border-radius: 6px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--acc); color: var(--fg); font-size: 14px; outline: none; }
 .side .row { height: 30px; }
 .side .row { display: flex; align-items: center; }  /* centres the button; a flex box also keeps margins from collapsing */
@@ -216,7 +225,7 @@ html.mac .top .brand { padding-left: 84px; flex-basis: 212px; }
 .cm-h1 { font: 600 24px/1.35 var(--display); font-stretch: 114%; letter-spacing: -0.015em; padding-top: 10px; }
 .cm-h2 { font: 600 19px/1.4 var(--display); font-stretch: 114%; letter-spacing: -0.01em; padding-top: 8px; }
 .cm-h3 { font-weight: 600; }
-.cm-found { border-radius: 3px; background: color-mix(in oklab, var(--acc) 28%, transparent); }
+.cm-found, .item mark { color: inherit; border-radius: 3px; background: color-mix(in oklab, var(--acc) 28%, transparent); }
 .cm-mark { color: var(--muted); opacity: 0.6; }
 .cm-strong { font-weight: 600; }
 .cm-em { font-style: italic; }
@@ -360,8 +369,8 @@ button.pc { border: 0; background: transparent; font: inherit; }
 
 /* ---------- narrow: a phone, or a window dragged small ---------- */
 .back { display: none; }
-.small .top { padding-top: env(safe-area-inset-top); height: calc(52px + env(safe-area-inset-top)); }
-.small .top .brand { flex: none; padding-right: 0; }
+.small .top { display: flex; padding-top: env(safe-area-inset-top); height: calc(52px + env(safe-area-inset-top)); }
+.small .top .brand { flex: none; width: auto; padding-right: 0; }
 .small .body { padding: 0 6px calc(6px + env(safe-area-inset-bottom)); }
 /* under the bar, so the button that opened it is still there to close it */
 .small .side { position: fixed; z-index: 25; left: 0; top: calc(52px + env(safe-area-inset-top)); bottom: 0; width: min(300px, 84vw); padding: 6px 6px calc(12px + env(safe-area-inset-bottom)) 0; border-top-right-radius: 16px; background: var(--bg); box-shadow: var(--pop-edge); opacity: 1; transform: translateX(0); transition: transform 320ms var(--ease); }

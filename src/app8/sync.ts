@@ -11,7 +11,7 @@
  *   merged it with someone else's edit, that merge is folded into the local copy line by line.
  * - The document is on disk before the bookmark that assumes it is (`flushDoc` before `saveMeta`).
  */
-import { merge3 } from '../lib/merge.ts'
+import { mergeFields } from '../lib/merge.ts'
 import { flushDoc, getState, patchState, sweepTrash, titleOf, toast, watchDoc, type Doc } from './store.ts'
 
 type Kind = 'note' | 'folder' | 'sub'
@@ -26,6 +26,8 @@ const BATCH_BYTES = 4_000_000
 
 let meta: Meta = (() => {
   try {
+    // a bookmark without its document (signed out, or cleared) would take every note for deleted here
+    if (!localStorage.getItem('stash8')) throw new Error('fresh')
     const m = JSON.parse(localStorage.getItem(META_KEY) ?? '')
     if (m && typeof m.seq === 'number') return { pulled: m.seq > 0, ...m }
   } catch { /* fresh */ }
@@ -38,13 +40,15 @@ const writeMeta = () => {
 }
 /** After a pull or a push moved the bookmark: the document first, so the bookmark never claims
  *  records the stored document does not hold. */
-const saveMeta = () => { flushDoc(); writeMeta() }
+const saveMeta = () => { if (flushDoc()) writeMeta() }
 /* While typing only the dirty marks change, and they need no flush: a mark on a record whose newer
    text has not reached disk yet just sends what is on disk. Written once the keys go quiet, so a
    keystroke never serialises the whole document. */
 let markTimer = 0
-const saveMarks = () => { clearTimeout(markTimer); markTimer = window.setTimeout(writeMeta, 300) }
+const saveMarks = () => { clearTimeout(markTimer); markTimer = window.setTimeout(saveMeta, 300) }
 let applying = false
+// this tab, not this browser: two tabs share `meta.device`, and each has to hear of the other's writes
+const tab = crypto.randomUUID()
 
 /** What each record looks like locally, by key. */
 function records(d: Doc, other?: Doc) {
@@ -86,7 +90,8 @@ function apply(recs: Rec[], pick: (r: Rec, local: Record<string, unknown> | unde
 }
 
 async function call(path: string, init?: RequestInit) {
-  const r = await fetch(path, { ...init, credentials: 'same-origin', headers: { 'content-type': 'application/json' } })
+  // `keepalive` lets a small save finish after the window is gone; browsers refuse it past 64 KB
+  const r = await fetch(path, { ...init, keepalive: typeof init?.body === 'string' && new Blob([init.body]).size < 60_000, credentials: 'same-origin', headers: { 'content-type': 'application/json' } })
   if (r.status === 401) { patchState({ auth: false }); throw new Error('signed out') }
   if (!r.ok) throw new Error(String(r.status))
   patchState({ auth: true })
@@ -101,7 +106,17 @@ export const pull = () => (pulling ??= doPull().finally(() => { pulling = null }
 async function doPull() {
   try {
     const first = !meta.pulled
+    // the newest write this device knows the server took, before asking: an honest answer is never older
+    const known = Math.max(meta.seq, ...Object.values(meta.base))
     const { seq, records: recs } = await call('/api/sync?since=' + meta.seq) as { seq: number, records: Rec[] }
+    /* The server is behind this device: its database was put back from a backup. What this device has
+       from after that backup goes up again, and it looks for changes from there on. */
+    if (seq < known) {
+      for (const [k, b] of Object.entries(meta.base)) if (b > seq) { delete meta.base[k]; dirty.add(k) }
+      meta.seq = 0
+      saveMeta()
+      return await doPull()
+    }
     if (first && recs.length) {
       /* This device's first look at an account that already has notes: the server's copy is the
          truth, and whatever was here (an import, a test) gives way, except anything typed here that
@@ -118,6 +133,10 @@ async function doPull() {
       const k = key(r.kind, r.id)
       // typed into since: skip it and keep the old base, so the push that follows is merged, not a blind overwrite
       if (dirty.has(k) && local) return 'keep'
+      // deleted here and not sent yet: it stays deleted, unless it is a note someone still uses elsewhere
+      if (dirty.has(k)) { if (r.kind !== 'note' || !r.data || r.data.deletedAt) return 'keep'; dirty.delete(k) }
+      // read before a push of ours that has been answered since: older than what is here
+      if (meta.base[k] > r.seq) return 'keep'
       meta.base[k] = r.seq
       return r.data
     })
@@ -160,7 +179,7 @@ async function push() {
   pushing = true
   patchState({ sync: 'saving' })
   try {
-    const out = await call('/api/sync', { method: 'POST', body: JSON.stringify({ device: meta.device, records: sent.map((s) => s.rec) }) }) as
+    const out = await call('/api/sync', { method: 'POST', body: JSON.stringify({ device: tab, records: sent.map((s) => s.rec) }) }) as
       { records: Rec[], clashes?: string[], rejected?: { kind: Kind, id: string, error: string }[] }
     const byKeyRef = new Map(sent.map((s) => [s.k, s.ref ?? null]))
     for (const x of out.rejected ?? []) {
@@ -183,12 +202,9 @@ async function push() {
       if (!s) return r.data
       const changedSince = cur !== s.ref
       if (!changedSince) { dirty.delete(k); return r.data }
-      // typed into again while it was in flight: keep typing's copy, and fold in what the server merged into it
-      const sentBody = s.rec.data?.body, merged = r.data?.body, now = cur?.body
-      if (typeof sentBody === 'string' && typeof merged === 'string' && typeof now === 'string' && merged !== sentBody) {
-        return { ...cur, body: merge3(sentBody, merged, now).text }
-      }
-      return 'keep'
+      // changed again while it was in flight: keep that copy, and fold in what the server merged into it, text, date, folder and all
+      if (!s.rec.data || !r.data || !cur || JSON.stringify(s.rec.data) === JSON.stringify(r.data)) return 'keep'
+      return mergeFields(s.rec.data, r.data, cur).data
     })
     saveMeta()
     patchState({ sync: 'idle' })
@@ -212,13 +228,36 @@ export async function signIn(user: string, pass: string): Promise<string | null>
 let stream: EventSource | null = null
 function listen() {
   stream?.close()
-  stream = new EventSource('/api/live?device=' + encodeURIComponent(meta.device))
-  stream.addEventListener('sync', () => void pull())
+  stream = new EventSource('/api/live?device=' + encodeURIComponent(tab))
+  // a pull already under way may have read before this change: look again after it
+  stream.addEventListener('sync', () => void (pulling ? pulling.then(pull) : pull()))
+}
+/** Another tab of this browser wrote the bookmark they share. What it has not sent is taken over, so this tab
+ *  writing last does not drop those marks; what it has sent comes from the server like anything else. */
+function fromTab() {
+  try {
+    const m = JSON.parse(localStorage.getItem(META_KEY) ?? '') as Meta
+    const theirs = records(JSON.parse(localStorage.getItem('stash8') ?? '') as Doc), mine = records(getState().doc)
+    const recs = m.dirty.filter((k) => !dirty.has(k) && JSON.stringify(theirs.get(k)?.data) !== JSON.stringify(mine.get(k)?.data))
+      .map((k) => ({ kind: k.slice(0, k.indexOf(':')) as Kind, id: k.slice(k.indexOf(':') + 1), seq: m.base[k], data: theirs.get(k)?.data ?? null }))
+    apply(recs, (r) => {
+      const k = key(r.kind, r.id)
+      if (r.seq !== undefined) meta.base[k] = r.seq
+      dirty.add(k)
+      return r.data
+    })
+    if (recs.length) schedule()
+  } catch { /* signed out there, or half cleared: the next pull says */ }
 }
 export function startSync() {
+  addEventListener('storage', (e) => { if (e.key === META_KEY && e.newValue) fromTab() })
   void pull()
   addEventListener('focus', () => void pull())
   addEventListener('online', () => { void pull(); listen() })
   setInterval(() => void pull(), 60_000)
-  addEventListener('beforeunload', () => { if (dirty.size) void push() })
+  // the marks with the text, or an edit made just before closing is never sent
+  const leave = () => { if (dirty.size) { clearTimeout(markTimer); saveMeta(); void push() } }
+  addEventListener('beforeunload', leave)
+  // ⌘Q in the Mac app and a phone being locked never run beforeunload
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') leave() })
 }

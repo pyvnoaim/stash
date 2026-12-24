@@ -7,7 +7,7 @@ import type { Kept } from '../lib/writing.ts'
 import { getState, setUi, setView, toast } from './store.ts'
 
 export type WritingMode = 'on' | 'quiet' | 'off'
-type Op = { op: 'relaunch' } | { op: 'hide' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number }
+type Op = { op: 'relaunch' } | { op: 'hide' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number, free: number[][] }
   | { op: 'clips' } | { op: 'copyClip', id: string } | { op: 'removeClip', id: string } | { op: 'clearClips' }
   | { op: 'pinClip', id: string, on: boolean } | { op: 'clipImage', id: string } | { op: 'appIcon', bundle: string } | { op: 'writing' }
   | { op: 'writingMode', mode?: WritingMode } | { op: 'writingAuto' }
@@ -87,11 +87,15 @@ export function startMac(focusSearch: () => void) {
     const button = document.querySelector('.top .brand .icon')
     const strip = button ? Math.max(0, Math.floor(button.getBoundingClientRect().left) - 2) : 0
     // under System the window is left to the Mac, so the page keeps hearing it flip
-    const key = s.ui.theme + '|' + strip
+    // and the free stretches on either side of the search field, each as [from, to]
+    const field = document.querySelector('.top .search')
+    const f = field?.getBoundingClientRect()
+    const free = f && button ? [[Math.ceil(button.getBoundingClientRect().right) + 2, Math.floor(f.left) - 4], [Math.ceil(f.right) + 4, innerWidth]] : []
+    const key = s.ui.theme + '|' + strip + '|' + free
     if (key === last) return
     last = key
     native({ op: 'theme', dark: s.ui.theme === 'system' ? null : s.ui.theme === 'dark' })
-    native({ op: 'chrome', sidebar: strip })
+    native({ op: 'chrome', sidebar: strip, free })
   }
   report()
   setInterval(report, 500) // ponytail: polled; a store subscription if this ever reports more than two values

@@ -5,6 +5,7 @@
  * edit racing a device is merged by the server like any other.
  */
 import { randomUUID } from 'node:crypto'
+import { fold } from '../src/lib/format.ts'
 import { addLines, focusOf, hits, resolveDay, tagsOf, titleOf, type Folder, type Note } from '../src/lib/notes.ts'
 
 type Api = (path: string, init?: RequestInit) => Promise<Response>
@@ -86,10 +87,10 @@ export function tools8(api: Api) {
   })
   /** The lines of a note that contain the query, numbered, trimmed to something worth reading. */
   const snippets = (body: string, q: string) => {
-    const words = q.split(/\s+/), lines = body.toLowerCase().split('\n').slice(1)
+    const words = fold(q).split(/\s+/), lines = fold(body).split('\n').slice(1)
     const all = lines.some((l) => words.every((w) => l.includes(w)))   // lines with every word, else with any
     return body.split('\n').flatMap((l, i) => {
-    const low = l.toLowerCase()
+    const low = fold(l)
     if (i === 0 || !(all ? words.every((w) => low.includes(w)) : words.some((w) => low.includes(w)))) return []
     const at = Math.min(...words.map((w) => low.indexOf(w)).filter((x) => x >= 0))
     const s = l.length <= 160 ? l : (at > 60 ? '…' : '') + l.slice(Math.max(0, at - 60), at + 100) + (at + 100 < l.length ? '…' : '')

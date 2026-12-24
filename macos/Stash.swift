@@ -24,6 +24,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   var window: NSWindow!
   var web: WKWebView!
   var side: DragStrip!
+  var free: [DragStrip] = []
   var clipboard: Clipboard!
   var writing: Writing!
 
@@ -87,6 +88,9 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     side = DragStrip(frame: NSRect(x: 0, y: frame.bounds.height - DragStrip.height, width: 0, height: DragStrip.height))
     side.autoresizingMask = [.minYMargin]
     frame.addSubview(side)
+    // the bar on either side of the search field, as the page measures it
+    free = (0..<2).map { _ in DragStrip(frame: NSRect(x: 0, y: side.frame.minY, width: 0, height: DragStrip.height)) }
+    for strip in free { strip.autoresizingMask = [.minYMargin]; frame.addSubview(strip) }
     window.contentView = frame
     // where it was last time, on any screen still there. Not by AppKit's frame autosave: that matches
     // the screen by its exact size when saved, and a tall second display reporting 2880 points instead
@@ -366,6 +370,12 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       // how wide the sidebar is now (0 when it is folded away), for the strip that drags the window
       let w = CGFloat(body["sidebar"] as? Double ?? 0)
       side.frame = NSRect(x: 0, y: side.superview!.bounds.height - DragStrip.height, width: w, height: DragStrip.height)
+      // and the bar on either side of the search field, each as [from, to]
+      let gaps = body["free"] as? [[Double]] ?? []
+      for (i, strip) in free.enumerated() {
+        let g = i < gaps.count && gaps[i].count == 2 ? gaps[i] : [0, 0]
+        strip.frame = NSRect(x: g[0], y: side.frame.minY, width: max(0, g[1] - g[0]), height: DragStrip.height)
+      }
       return (true, nil)
     case "theme":
       // the page's light or dark, for the window's own chrome: title bar, traffic lights, menus

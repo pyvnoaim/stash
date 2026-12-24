@@ -25,7 +25,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt, timi
 import { promisify } from 'node:util'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { existsSync } from 'node:fs'
-import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { sync8 } from './sync8.ts'
@@ -423,9 +423,11 @@ export function start({
       if (!have.includes(name)) {
         const tmp = join(dir, `.backup-${process.pid}.tmp`)
         await rm(tmp, { force: true })
-        db.exec(`vacuum into '${(key ? tmp : join(dir, name)).replaceAll("'", "''")}'`)
+        db.exec(`vacuum into '${tmp.replaceAll("'", "''")}'`)
         // sealed: the plain copy only ever exists for the moment it takes to encrypt it
-        if (key) { await writeFile(join(dir, name), seal(await readFile(tmp), key)); await rm(tmp, { force: true }) }
+        if (key) await writeFile(tmp, seal(await readFile(tmp), key))
+        // named last: a copy cut short by a restart or a full disk never passes for today's backup
+        await rename(tmp, join(dir, name))
         have.push(name)
         console.log(`${new Date().toISOString()} backup ${name}`)
       }

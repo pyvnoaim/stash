@@ -81,6 +81,9 @@ with `STASH_BACKUP_KEY` set (32 bytes, hex or base64) they are sealed with AES-2
 and `node server/index.ts unseal <file>` opens one. Keep the key in your password manager: a sealed
 backup cannot be opened without it.
 
+After putting a backup back, open Stash once on every device before writing anything new: each one then sends
+up what it has from after the backup. A device that only comes back once the server has caught up cannot tell.
+
 ## Hosting it
 
 A push to `main` is a release: GitHub builds the image, pushes it to `ghcr.io/pyvnoaim/stash`, and

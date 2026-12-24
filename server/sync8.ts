@@ -54,6 +54,7 @@ export function sync8(db: DatabaseSync) {
     since: db.prepare('select kind, id, seq, json from recs where user = ? and seq > ? order by seq'),
     any: db.prepare('select 1 from recs where user = ? limit 1'),
     rev: db.prepare('select json from revs where user = ? and kind = ? and id = ? and seq = ?'),
+    had: db.prepare('select 1 from revs where user = ? and kind = ? and id = ? and seq > ? and json is ? limit 1'),
     addRev: db.prepare('insert into revs (user, kind, id, seq, ts, json) values (?, ?, ?, ?, ?, ?)'),
     // the newest ones, then the last of each hour for a week and of each day for ninety
     pruneRevs: db.prepare(`delete from revs where user = :u and kind = :k and id = :i
@@ -135,6 +136,11 @@ export function sync8(db: DatabaseSync) {
       for (const p of pushes) {
         const cur = q.get.get(user, p.kind, p.id) as { seq: number, json: string | null } | undefined
         let data = p.data
+        // sent before, and stored, but the answer never got back (a window closed on it): not a new write over what came after
+        if (cur && cur.seq !== p.base && q.had.get(user, p.kind, p.id, p.base ?? -1, data ? JSON.stringify(data) : null)) {
+          written.push(row({ kind: p.kind, id: p.id, ...cur }))
+          continue
+        }
         if (cur && cur.seq !== p.base) {
           // written elsewhere since this device last saw it: merge against what both started from
           // no base from a device whose first write arrived but whose answer was lost: it began from that first write

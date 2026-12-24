@@ -39,7 +39,7 @@ ENV NODE_ENV=production STASH_DB=/data/stash.db STASH_ROOT=/app/dist PORT=8787
 EXPOSE 8787
 # What the server shares with the app: the document's shape, the Stash 7 conversion and the merge.
 # None of it imports a package, so no node_modules ride into the image.
-COPY src/lib/core.ts src/lib/parse.ts src/lib/ink.ts src/lib/notes.ts src/lib/merge.ts ./src/lib/
+COPY src/lib/core.ts src/lib/parse.ts src/lib/ink.ts src/lib/notes.ts src/lib/format.ts src/lib/merge.ts ./src/lib/
 # The Mac app's release: only a Mac release changes these.
 COPY public/Stash.zip public/Stash.zip.sig public/mac.json ./dist/
 COPY server/index.ts server/blob.ts server/mcp.ts server/mcp8.ts server/sync8.ts ./server/

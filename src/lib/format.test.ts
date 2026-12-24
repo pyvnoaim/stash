@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { boldSpan, changed, clearTicked, found, indent, linkSpan, linkTo, setKind, withChildren, wordsIn } from './format.ts'
+import { boldSpan, changed, clearTicked, fold, found, plain, snippet, indent, linkSpan, linkTo, setKind, withChildren, wordsIn } from './format.ts'
 import { addLines, resolveDay, takeLines } from './notes.ts'
 
 assert.deepEqual(setKind(['a', '', '- b'], 'bullet'), ['- a', '', '- b'])
@@ -68,3 +68,14 @@ assert.equal(resolveDay('2026-13-01'), null)
 assert.equal(resolveDay('1.13'), null)
 assert.equal(resolveDay('2026-02-31'), null)
 assert.equal(resolveDay('2026-02-28'), '2026-02-28')
+
+// search: accents, and the line a result shows
+assert.equal(fold('Straße MÜLLER é'), 'straße muller e')
+assert.deepEqual(found('call Müller', 'muller').at, [[5, 11]])
+assert.equal(plain('  - [ ] call **the** [bank](https://x.y) @2026-12-30'), 'call the bank')
+assert.equal(snippet('- one\n- [ ] call the **bank**', 'bank'), 'call the bank')
+assert.equal(snippet('- one\n- see [docs](https://kova.app)', 'kova'), '- see [docs](https://kova.app)')
+assert.equal(snippet('- one', 'zebra'), '')
+const far = snippet('word '.repeat(30) + 'zebra crossing', 'zebra')
+assert.ok(far.startsWith('…word') && far.indexOf('zebra') < 40, far)
+assert.equal(snippet('x'.repeat(60) + 'zebra end', 'zebra'), '…zebra end')

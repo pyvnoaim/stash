@@ -4,16 +4,30 @@
  */
 
 /** Longest common subsequence of two line arrays, as matched index pairs. */
-function lcs(a: string[], b: string[]): [number, number][] {
+function lcs(a: string[], b: string[], same = (x: string, y: string) => x === y): [number, number][] {
   // ponytail: O(n·m) table; fine for notes of a few thousand lines, Myers if one ever grows past that
   const n = a.length, m = b.length
   const t = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1))
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) t[i][j] = a[i] === b[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1])
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) t[i][j] = same(a[i], b[j]) ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1])
   const out: [number, number][] = []
   for (let i = 0, j = 0; i < n && j < m;) {
-    if (a[i] === b[j]) { out.push([i, j]); i++; j++ } else if (t[i + 1][j] >= t[i][j + 1]) i++; else j++
+    if (same(a[i], b[j])) { out.push([i, j]); i++; j++ } else if (t[i + 1][j] >= t[i][j + 1]) i++; else j++
   }
   return out
+}
+
+/** One line, or the same one typed on since: a save whose answer never came back is not a second line. */
+const grown = (x: string, y: string) => x === y || (x.trim().length > 2 && y.startsWith(x))
+/** Two blocks added at one place, in order: what they share stands once, with what each has under it. */
+function weave(ours: string[], theirs: string[]) {
+  const lines: string[] = []
+  let i = 0, j = 0, clash = false
+  for (const [x, y] of [...lcs(ours, theirs, grown), [ours.length, theirs.length]]) {
+    lines.push(...ours.slice(i, x), ...theirs.slice(j, y + 1))
+    if (x < ours.length && ours[x] !== theirs[y]) clash = true
+    i = x + 1; j = y + 1
+  }
+  return { lines, clash }
 }
 
 /** Hunks that turn `base` into `next`: base lines [from, to) become `lines`. */
@@ -29,7 +43,7 @@ function hunks(base: string[], next: string[]) {
 
 /**
  * Merge two edits of one text made from the same `base`. Changes to different lines both land;
- * where both changed the same lines, `theirs` (the newer write) wins. Returns the merged text and
+ * lines both added at one place are all kept; where both changed the same lines, `theirs` (the newer write) wins. Returns the merged text and
  * whether anything had to be decided.
  */
 export function merge3(base: string, ours: string, theirs: string): { text: string, clash: boolean } {
@@ -51,15 +65,26 @@ export function merge3(base: string, ours: string, theirs: string): { text: stri
   const out: string[] = []
   let at = 0, clash = false
   for (let i = 0; i < all.length;) {
-    // hunks whose stretches of base overlap, or that insert at the same point, are decided together
+    // hunks whose stretches of base overlap are decided together; lines put in at one point by both are all kept
     const start = all[i].from
     let end = all[i].to
     let j = i + 1
-    while (j < all.length && (all[j].from < end || all[j].from === start)) { end = Math.max(end, all[j].to); j++ }
+    while (j < all.length && (all[j].from < end || (all[j].from === start && all[j].to === start && end === start))) { end = Math.max(end, all[j].to); j++ }
     const group = all.slice(i, j)
     const o = group.filter((h) => h.who === 'ours'), t = group.filter((h) => h.who === 'theirs')
     out.push(...b.slice(at, start))
-    if (!o.length || !t.length) out.push(...apply(start, end, group))
+    if (start === end && (!o.length || !t.length)) {
+      // lines put in just before a stretch the other side changed: not again those it has there already
+      const lines = group.flatMap((h) => h.lines), next = all[j]?.from === start ? all[j].lines : []
+      let n = 0
+      while (n < lines.length && n < next.length && grown(lines[n], next[n])) n++
+      out.push(...lines.slice(n))
+    } else if (!o.length || !t.length) out.push(...apply(start, end, group))
+    else if (start === end) {
+      const both = weave(o.flatMap((h) => h.lines), t.flatMap((h) => h.lines))
+      clash ||= both.clash
+      out.push(...both.lines)
+    }
     else {
       const mine = apply(start, end, o), yours = apply(start, end, t)
       if (mine.join('\n') !== yours.join('\n')) clash = true

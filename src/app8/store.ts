@@ -4,6 +4,7 @@
  * sync to the server comes with the rebuilt server.
  */
 import { useSyncExternalStore } from 'react'
+import { fold, plain } from '../lib/format.ts'
 import { addLines, FOLDER_COLORS, hits, takeLines, mentionIn, migrate, nearestColor, relink, tagsOf, titleOf, type Doc, type Folder, type Note } from '../lib/notes.ts'
 
 export type { Doc, Folder, Note }
@@ -87,7 +88,20 @@ function set(next: Partial<State>) {
   listeners.forEach((l) => l())
   if (docChanged) docWatchers.forEach((w) => w(prevDoc, state.doc))
 }
-function save() { clearTimeout(saveTimer); try { localStorage.setItem(DOC_KEY, JSON.stringify(state.doc)) } catch { /* quota: keep in memory */ } }
+/** The document this window last read or wrote: with nothing new, a closing tab must not put its old copy over another tab's. */
+let stored = state.doc
+/** Whether the document on disk is this one. Not when storage is full: it is said once, and lives in memory. */
+function save(): boolean {
+  clearTimeout(saveTimer)
+  if (stored === state.doc) return true
+  const was = stored
+  try { stored = state.doc; localStorage.setItem(DOC_KEY, JSON.stringify(state.doc)); full = false; return true } catch {
+    stored = was
+    if (!full) { full = true; toast('This browser has no room left for your notes. They still sync, but keep Stash open until they have.') }
+    return false
+  }
+}
+let full = false
 /** Write the document now, skipping the debounce: sync calls this before it saves a bookmark that
  *  assumes the document on disk already holds what was pulled. */
 export const flushDoc = save
@@ -134,7 +148,7 @@ export function visibleNotes(s: State): Note[] {
   if (s.view.kind === 'notes' && s.view.folder && !q) list = list.filter(inFolder(s.doc, s.view.folder))
   if (s.view.kind === 'notes' && s.view.only && !q) list = list.filter((n) => !n.done && homeless(s.doc)(n))
   if (s.view.kind === 'notes' && s.view.tag && !q) list = list.filter((n) => factsOf(n).tags.includes(s.view.kind === 'notes' ? s.view.tag! : ''))
-  if (q) list = q.startsWith('#') ? list.filter((n) => factsOf(n).tags.includes(q.slice(1)))
+  if (q) list = q.startsWith('#') ? list.filter((n) => factsOf(n).tags.some((t) => fold(t).startsWith(fold(q.slice(1)))))
     : list.filter((n) => rank(n))
   return [...list].sort((a, b) => rank(b) - rank(a) || b.edited - a.edited)
 }
@@ -173,7 +187,7 @@ export function factsOf(n: Note): Facts {
     tags: tagsOf(n.body),
     links: [...n.body.matchAll(/\[\[([^\]]+)\]\]/g)].map((m) => m[1].toLowerCase()),
     lower: n.body.toLowerCase(),
-    preview: first ? first.replace(/^- \[.\] |^> /, '').replace(/\*\*|\[\[|\]\]|@\d{4}-\d{2}-\d{2}/g, '').trim() : '',
+    preview: first ? plain(first) : '',
   }
   facts.set(n, f)
   return f
