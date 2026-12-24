@@ -3,7 +3,8 @@
    with its open trade or what it is waiting for. Closed lists finished trades, the log every move. */
 import { useEffect, useMemo, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
-import { ENOUGH, LIVE_TRADES, perTrade, verdict, warning } from '../lib/bots'
+import { censusProgress, ENOUGH, LIVE_TRADES, perTrade, shelfProgress, verdict, warning } from '../lib/bots'
+import type { Census, Progress, Shelf } from '../lib/bots'
 
 type Pos = { side: number, entry: string, stop: string, since: number, upnl: number, size: number }
 type Bot = {
@@ -13,7 +14,7 @@ type Bot = {
 }
 type Closed = { bot: number, market: string, side: number, open: number, close: number, entry: number, exit: number, pnl: number, reason: string }
 type Feed = { t: number, kind: 'open' | 'close' | 'birth' | 'death', bot: number, detail: string }
-type Data = { updated: number, prices?: number, bots: Bot[], trades: number, pnl: Record<string, [number, number][]>, feed: Feed[], closed?: Closed[] }
+type Data = { updated: number, prices?: number, bots: Bot[], trades: number, pnl: Record<string, [number, number][]>, feed: Feed[], closed?: Closed[], experiments?: { twinshelf?: Shelf, census?: Census } }
 
 /** Whether this account has bots: the sidebar shows the page only then (the server 404s for everyone else).
     Asked again whenever signing in or out changes `auth`; offline keeps the last answer. */
@@ -93,7 +94,7 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
     return <section className="sheet" aria-label="Bots"><div className="plain"><div><h1>Bots</h1>
       <p>{down ? 'The bots are not answering. Stash keeps trying.' : 'Loading the bots…'}</p></div></div></section>
   }
-  const now = data.updated
+  const now = data.updated, x = data.experiments
   // prices come every 15 seconds: ten minutes without one, and the bots are stuck though their page answers
   const fresh = Math.max(data.prices ?? 0, now), stale = data.at - fresh > 6e5
   const scores = { slow: perTrade(data.bots, 'slow'), fast: perTrade(data.bots, 'fast') }
@@ -119,6 +120,13 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
         </div>
         <span className={'bt-updated ' + (down || stale ? 'down' : 'muted')}>{down || stale ? '' : 'Paper money on real Hyperliquid prices · '}{down ? 'The bots are not answering right now' : stale ? `No new prices since ${day(fresh) === day(data.at) ? '' : day(fresh) + ', '}${clock(fresh)}. The bots may be stuck.` : `prices ${data.prices && data.prices > now ? secs(data.prices) : clock(now)}`}</span>
       </div>
+      {(x?.twinshelf || x?.census) && <div>
+        <h2 className="bt-h">Experiments</h2>
+        <div className="group bt-teams">
+          {x.twinshelf && <Experiment name="Twin Shelf" about="Patient orders on quiet stock markets" p={shelfProgress(x.twinshelf, data.at)} />}
+          {x.census && <Experiment name="The Census" about="Which kind of trader makes money" p={censusProgress(x.census, data.at)} />}
+        </div>
+      </div>}
       <div className="group bt-teams">
         {([['slow', 'Slow team', '1h and 4h candles, up to 5% risk, 3x'], ['fast', 'Fast team', '15m candles, up to 10% risk, 5x']] as const).map(([t, n, what]) => (
           <div key={t} className="srow">
@@ -168,6 +176,17 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
         </aside>
       </div>
     </div></div></section>
+  )
+}
+
+function Experiment({ name, about, p }: { name: string, about: string, p: Progress }) {
+  return (
+    <div className="srow bt-exp">
+      <span className="lbl">{name}<small>{about}</small></span>
+      <span className="bt-exp-v"><b className={p.tone}>{p.value}</b><small className="muted">{p.what}</small></span>
+      <span className="bt-exp-bar" role="progressbar" aria-label={`${name} progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p.done * 100)}><i style={{ width: `${p.done * 100}%` }} /></span>
+      <small className={'bt-exp-f ' + (p.bad ? 'down' : 'muted')}>{p.facts}</small>
+    </div>
   )
 }
 

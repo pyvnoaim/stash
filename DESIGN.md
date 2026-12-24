@@ -93,7 +93,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   and time. The check's popover is native (Stash.swift), drawn as a Float.
 - **Bots** (`bots.tsx`, only for the owner's account, which `/api/bots` answers; every device): the paper trading bots
   from `~/dev/hyperevo`, read over the Docker network. The sheet's full width, not the 720px column, so a wide window
-  shows more cards in a row. On top the total, the two teams, a table of each strategy's average per finished trade against the random bots
+  shows more cards in a row. On top the total, the two experiments (Twin Shelf and The Census: result or step on the right, a bar for the time gone, one line of facts; `shelfProgress` and `censusProgress` hold the words), the two teams, a table of each strategy's average per finished trade against the random bots
   (`src/lib/bots.ts` holds the bots' rules; under 30 trades it says too early) and a race chart (every living bot's money a line in its strategy's colour, the
   three leaders named, hover lights one). Random (control), the coin-flip traders the strategies have to beat, is grey. Then the filters (Alive, Trading, Dead, Closed; team; strategy; sort) and the
   bots as character cards: a mono face for the mood, an HP bar for the money (dead under $50), a terminal strip with

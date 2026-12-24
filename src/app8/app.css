@@ -489,6 +489,13 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 /* side by side, a group's rounded first and last row would round the middle of the box too */
 .group.bt-teams > .srow { border-radius: 0; }
 @media (max-width: 640px) { .bt-teams .srow + .srow { box-shadow: inset 0 1px 0 var(--line); } }
+.bt-h { margin: 0 0 8px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.bt-exp { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 16px; align-items: start; padding: 12px 14px 14px 16px; }
+.bt-exp-v { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; font-variant-numeric: tabular-nums; }
+.bt-exp-v b { font-size: 15px; font-weight: 600; } .bt-exp small { font-size: 13px; }
+.bt-exp-bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; overflow: hidden; background: color-mix(in oklab, var(--fg) 10%, transparent); }
+.bt-exp-bar i { display: block; height: 100%; min-width: 4px; border-radius: 2px; background: color-mix(in oklab, var(--fg) 55%, transparent); }
+.bt-exp-f { grid-column: 1 / -1; font-variant-numeric: tabular-nums; text-wrap: pretty; }
 .bt-tpnl { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .bt-vs { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .bt-vs caption { padding-bottom: 8px; text-align: left; font-size: 12px; font-weight: 500; color: var(--muted); }

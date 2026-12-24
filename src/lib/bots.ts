@@ -43,3 +43,60 @@ export function warning(b: Judged, now: number, bar: number | null) {
         : b.trades >= 22 && avg < 0 ? 'in danger: losing on average, judged at 30 trades'
           : !b.pos && idle >= 10 ? `starving: no trade for ${idle} days, dies at 14` : ''
 }
+
+/** The two experiments beside the teams (twinshelf.py and census.py in ~/dev/hyperevo), as their `page()` sends them. */
+export type Shelf = {
+  start: number, days: number, fills: number, need_fills: number, bps: number, need_bps: number, net: number, cost: number, no_top3?: number,
+  updates: number, open: number, seen: number | null, result: 'passed' | 'failed' | null,
+}
+export type Census = {
+  phase: 'collect' | 'screen' | 'half' | 'full' | 'done', start: number, collect_ms: number, days: number, claims: number, target: number,
+  seen: number, wallets: number, first: number | null, due: number | null, result: 'passed' | 'failed' | null, best: string | null, best_bps: number | null,
+}
+/** `value` on the right, `done` from 0 to 1 for the bar, `facts` under it. `bad` is a problem or a loss. */
+export type Progress = { what: string, value: string, tone: '' | 'up' | 'down', done: number, facts: string, bad?: boolean }
+
+const DAY = 864e5
+const clamp = (v: number) => Math.max(0, Math.min(1, v))
+const count = (n: number) => n.toLocaleString('en-US')
+/** Basis points as a percentage: 15 is +0.15%. */
+export const percent = (bps: number) => {
+  const v = (Math.abs(bps) / 100).toFixed(2)
+  return (v === '0.00' ? '' : bps > 0 ? '+' : '−') + v + '%'
+}
+const dayOf = (start: number, now: number, days: number) => Math.max(1, Math.min(days, Math.floor((now - start) / DAY) + 1))
+
+export function shelfProgress(s: Shelf, now: number): Progress {
+  const over = now >= s.start + s.days * DAY
+  const what = s.result ? `Finished after ${s.days} days` : over ? (s.open ? 'Time is up, closing the last trades' : 'Time is up, adding up the result') : `Day ${dayOf(s.start, now, s.days)} of ${s.days}`
+  const done = clamp((now - s.start) / (s.days * DAY))
+  // it writes prices every minute: ten without one, and it is stuck
+  if (!s.result && !over && now - (s.seen ?? s.start) > 6e5) return { what, value: 'Not recording', tone: 'down', done, facts: 'No new prices for over ten minutes.', bad: true }
+  const need = `Needs ${s.need_fills} fills and ${percent(s.need_bps)} each`
+  if (!s.updates && !s.result && !over) return { what, value: 'Warming up', tone: '', done, facts: `First orders come after an hour of prices. ${need}.` }
+  // the third rule, named when it alone is what failed: luck in a few fills is not an edge
+  const lucky = s.result === 'failed' && s.fills >= s.need_fills && s.bps >= s.need_bps
+  return {
+    what, done,
+    value: s.result ? (s.result === 'passed' ? 'Passed' : 'Failed') : s.fills ? `${percent(s.bps)} per fill` : 'No fills yet',
+    tone: s.result ? (s.result === 'passed' ? 'up' : 'down') : s.fills ? (s.bps > 0 ? 'up' : s.bps < 0 ? 'down' : '') : '',
+    facts: `${s.fills} ${s.fills === 1 ? 'fill' : 'fills'}${s.result && s.fills ? `, ${percent(s.bps)} each` : ''}${s.open ? `, ${s.open} open` : ''}. ${lucky ? 'Without its 3 best fills it made no money' : `${need} after costs`}.`,
+  }
+}
+
+export function censusProgress(c: Census, now: number): Progress {
+  const claims = `${c.claims} bots each bet on one kind of trader`
+  if (c.phase === 'collect') return { what: 'Step 1 of 3, finding wallets', value: `${count(c.seen)} found`, tone: '', done: clamp((now - c.start) / c.collect_ms), facts: `Listens to live trades for a day. ${claims}.` }
+  if (c.phase === 'screen') return { what: 'Step 2 of 3, picking wallets', value: `${count(c.wallets)} of ${count(c.target)}`, tone: '', done: clamp(c.wallets / c.target), facts: `A random pick of ordinary traders. ${claims}.` }
+  if (c.phase === 'done') {
+    return {
+      what: `Finished after ${c.days} days`, value: c.result === 'passed' ? 'Passed' : 'Failed', tone: c.result === 'passed' ? 'up' : 'down', done: 1,
+      facts: c.best ? `Best kind: ${c.best}, ${percent(c.best_bps ?? 0)} of what they traded.` : 'No kind of trader had enough wallets to judge.',
+    }
+  }
+  const due = c.due ? new Date(c.due).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : ''
+  return {
+    what: `Step 3 of 3, day ${dayOf(c.first ?? now, now, c.days)} of ${c.days}`, value: due ? `Verdict ${due}` : 'Watching', tone: '',
+    done: clamp((now - (c.first ?? now)) / (c.days * DAY)), facts: `Watching ${count(c.wallets)} wallets. ${claims}.`,
+  }
+}
