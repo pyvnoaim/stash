@@ -136,3 +136,17 @@ export function mergeFields(base: Record<string, unknown> | null, ours: Record<s
   }
   return { data: out, clash }
 }
+
+type Lists = { notes: { id: string }[], folders: { id: string }[], subs: { id: string }[] }
+/** A document `now` with an import taken back: each record that is still as `imported` left it is again as it `was`. */
+export function unimport<D extends Lists>(was: D, imported: D, now: D): D {
+  const back = (k: keyof Lists) => {
+    const at = (d: D) => new Map(d[k].map((x) => [x.id, x]))
+    const w = at(was), i = at(imported), n = at(now)
+    return [...new Set([...w.keys(), ...n.keys()])].flatMap((id) => {
+      const x = JSON.stringify(n.get(id)) === JSON.stringify(i.get(id)) ? w.get(id) : n.get(id)
+      return x ? [x] : []
+    })
+  }
+  return { ...now, notes: back('notes'), folders: back('folders'), subs: back('subs') }
+}

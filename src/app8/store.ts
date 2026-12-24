@@ -5,6 +5,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import { fold, plain } from '../lib/format.ts'
+import { unimport } from '../lib/merge.ts'
 import { addLines, FOLDER_COLORS, hits, takeLines, mentionIn, migrate, nearestColor, relink, tagsOf, titleOf, type Doc, type Folder, type Note } from '../lib/notes.ts'
 
 export type { Doc, Folder, Note }
@@ -382,12 +383,23 @@ export function removeTag(id: string, tag: string) {
   setBody(id, n.body.replace(re, '').replace(/\n\n\n+/g, '\n\n'))
 }
 
-/** Replace the document with a Stash 8 one, or a Stash 7 backup converted on the way in. */
-export function importDoc(data: unknown) {
-  const d = data as Partial<Doc>
-  const doc: Doc = d && d.v === 2 && Array.isArray(d.notes) ? { ...empty, ...d } as Doc : migrate(data)
-  set({ doc, sel: visibleNotes({ ...state, doc })[0]?.id ?? null })
-  save()
+/** What a backup file holds, a Stash 7 one converted. Null when it is no backup or has no notes: put in
+ *  place of what is here, that would delete every note on every device. */
+export function readBackup(text: string): Doc | null {
+  try {
+    const d = JSON.parse(text) as Partial<Doc>
+    const doc: Doc = d.v === 2 ? { ...empty, ...d } as Doc : migrate(d)
+    return Array.isArray(doc.notes) && live(doc).length && doc.notes.every((n) => typeof n.id === 'string' && typeof n.body === 'string')
+      && Array.isArray(doc.folders) && Array.isArray(doc.subs) ? doc : null
+  } catch { return null }
+}
+/** Put a backup in place of everything here. Returns its undo, which puts back only what the import changed and
+ *  nothing has touched since: a note that came in from elsewhere meanwhile stays as it is. */
+export function importDoc(doc: Doc): () => void {
+  const was = state.doc
+  set({ doc, sel: null })
+  toast(save() ? `Imported ${live(doc).length} notes` : 'Imported, but this browser has no room to keep it. Leave Stash open until it has synced.', undefined, { stay: true })
+  return () => { set({ doc: unimport(was, doc, state.doc) }); save(); toast('Import undone') }
 }
 
 /* ---------- folders ---------- */
@@ -457,10 +469,10 @@ export function removeFolder(id: string) {
 /* ---------- subscriptions ---------- */
 
 export type Sub = Doc['subs'][number]
-export function addSub(kind: Sub['kind']) {
-  const s: Sub = { id: uid(), kind, name: '', cost: 0, cycle: 'monthly', due: null }
+export function addSub(x: Omit<Sub, 'id'>): Sub {
+  const s: Sub = { id: uid(), ...x }
   set({ doc: { ...state.doc, subs: [...state.doc.subs, s] } })
-  return s.id
+  return s
 }
 export const updateSub = (id: string, p: Partial<Sub>) =>
   set({ doc: { ...state.doc, subs: state.doc.subs.map((s) => (s.id === id ? { ...s, ...p, ...(p.cost !== undefined && p.cost !== s.cost && s.cost > 0 ? { was: s.cost } : {}) } : s)) } })

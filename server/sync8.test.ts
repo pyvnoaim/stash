@@ -1,6 +1,7 @@
 // npm test — Stash 8 sync: per-record pushes, pulls since a seq, and the line merge
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
+import { unimport } from '../src/lib/merge.ts'
 import { merge3, sync8 } from './sync8.ts'
 
 // the merge: different lines both land, the same line goes to the newer write
@@ -20,6 +21,14 @@ assert.deepEqual(merge3('- a\n', '- a\n- b\n', '- a\n- b\n- c\n'), { text: '- a\
 assert.deepEqual(merge3('- z', '- z\n- shop\n  - milk', '- z\n- shop\n  - eggs'), { text: '- z\n- shop\n  - milk\n  - eggs', clash: false })
 assert.deepEqual(merge3('- a\n- b', '- a\n- new\n- b', '- a\n- new\n- b!'), { text: '- a\n- new\n- b!', clash: false })
 assert.deepEqual(merge3('- a\n- b', '- a\n- new\n- b!', '- a\n- new\n- b'), { text: '- a\n- new\n- b!', clash: false })
+
+// taking an import back: what it changed, dropped or added, but not what came from elsewhere since
+{
+  const D = (...notes: [string, string][]) => ({ notes: notes.map(([id, body]) => ({ id, body })), folders: [], subs: [] })
+  const was = D(['a', 'old'], ['b', 'gone'], ['c', 'old']), imported = D(['a', 'backup'], ['c', 'backup'], ['x', 'backup only'])
+  assert.deepEqual(unimport(was, imported, D(['a', 'backup'], ['c', 'typed since'], ['x', 'backup only'], ['n', 'from Claude'])),
+    D(['a', 'old'], ['b', 'gone'], ['c', 'typed since'], ['n', 'from Claude']))
+}
 
 // the store, on an in-memory database with the one table it leans on
 const db = new DatabaseSync(':memory:')

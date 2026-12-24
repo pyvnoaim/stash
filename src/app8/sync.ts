@@ -217,6 +217,11 @@ async function push() {
   }
 }
 
+/** What here the server does not have, refused records too: signing out would lose it. */
+export const unsent = () => [...dirty]
+/** Whether a change here is still on its way: until its answer is in, what the server has is not known. */
+export const sending = () => { const now = records(getState().doc); return pushing || [...dirty].some((k) => !isRefused(k, now)) }
+
 export async function signIn(user: string, pass: string): Promise<string | null> {
   const r = await fetch('/api/login', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user, pass }) })
   if (!r.ok) return ((await r.json().catch(() => ({}))) as { error?: string }).error ?? 'Could not sign in'

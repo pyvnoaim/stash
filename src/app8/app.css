@@ -353,10 +353,13 @@ button.pc { border: 0; background: transparent; font: inherit; }
 .subedit { flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 14px 16px; background: var(--hover); }
 .subedit .f { display: flex; flex-direction: column; gap: 6px; flex: 1 1 120px; color: var(--muted); font-size: 12px; font-weight: 500; }
 .subedit .f.wide { flex-basis: 100%; }
-.subedit input, .subedit select { height: 34px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--card); box-shadow: var(--edge); color: var(--fg); font-size: 14px; outline: none; }
-.subedit input:focus, .subedit select:focus { box-shadow: inset 0 0 0 1px var(--acc); }
+.subedit input, .subedit select, .subedit .day { height: 34px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--card); box-shadow: var(--edge); color: var(--fg); font-size: 14px; outline: none; }
+.subedit .day { display: flex; align-items: center; gap: 8px; width: 100%; font-weight: 500; text-align: left; white-space: nowrap; cursor: pointer; }
+.subedit .day svg { flex: none; color: var(--muted); }
+.subedit input:focus, .subedit select:focus, .subedit .day:focus-visible, .subedit .day[aria-expanded=true] { box-shadow: inset 0 0 0 1px var(--acc); }
 .subedit .acts { flex-direction: row; justify-content: flex-end; flex-basis: 100%; }
 .btn.del { color: var(--red); }
+a.btn { display: grid; place-items: center; color: inherit; text-decoration: none; }
 .toast { position: fixed; z-index: 30; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 4px 0 14px; background: var(--pop); border-radius: 12px; box-shadow: var(--pop-edge); font-size: 14px; white-space: nowrap; animation: rise 300ms var(--ease); }
 .toast button { height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
 @media (hover: hover) { .toast button:hover { background: var(--hover); } }
@@ -398,11 +401,12 @@ button.pc { border: 0; background: transparent; font: inherit; }
 .subs-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
 .subs-total { margin: 10px 0 0; color: var(--muted); font-variant-numeric: tabular-nums; }
 .subs-total b { color: var(--fg); font: 600 22px/1 var(--display); letter-spacing: -0.01em; margin-right: 4px; }
+.subs-left { margin: 6px 0 0; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .subs-gh { justify-content: space-between; padding: 0 0 6px; font-variant-numeric: tabular-nums; }
 .group.subs { background: none; box-shadow: none; display: flex; flex-direction: column; gap: 2px; margin: 0 -12px; }
 .subs .srow + .srow { border-top: 0; }
 .subs .srow { min-height: 38px; padding: 6px 12px; border-radius: 9px; font-size: 15px; }
-.subs .subedit { border-radius: 12px; }
+.subs .subedit { border-radius: 12px; outline: none; }
 .sname { flex: 1; }
 .sname .up { margin-left: 8px; color: var(--muted); font-size: 12px; }
 .swhen { flex: none; width: 110px; color: var(--muted); font-size: 13px; text-align: right; }

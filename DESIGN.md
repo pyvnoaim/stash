@@ -74,6 +74,11 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   lined up with the info line under it. Trash, Subscriptions, Settings and Writing are one centred
   720px column, so a wide window keeps their content in the middle. The sheet's padding and the note
   list's width grow with the window.
+- **What cannot be taken back** asks in place: the button's own words change ("Cut Claude off?") and a second
+  click within four seconds does it. An import says how many notes it replaces before it does.
+- **Subscriptions**: what goes out a month and what is left of the income, then each by its next charge (Next 7
+  days, Later this month, Later, No date). A click opens a row in place; it is saved once, on Done, Enter or
+  leaving, and Esc drops the change.
 - **Clipboard** (Mac app only): a list beside a sheet, like search. Newest first, by day, with filter
   chips; the search field filters it. `⌥⌘V` opens it from any app but the Finder (where that moves
   files), and pressed again goes back. ↑↓ move and Enter copies, while searching too; P pins, ⌫ removes.

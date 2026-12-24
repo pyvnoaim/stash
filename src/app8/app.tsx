@@ -5,16 +5,17 @@ import {
 } from 'lucide-react'
 import { Editor, type ChipClick, type LinesMove } from './editor.tsx'
 import * as core from '../lib/core.ts'
+import { addDays } from '../lib/parse.ts'
 import { mentionIn, resolveDay } from '../lib/notes.ts'
 import { clearTicked, found, snippet } from '../lib/format.ts'
-import { signIn } from './sync.ts'
+import { sending, signIn, unsent } from './sync.ts'
 import { BotsSheet, useHasBots } from './bots.tsx'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingMode, type Clip, type WritingMode } from './mac.ts'
 import { patterns, type Kept, drills, sameSentence } from '../lib/writing.ts'
 import {
-  addFolder, addTo, isTodo, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, flushDoc, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, live, move,
+  addFolder, addTo, isTodo, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, flushDoc, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, readBackup, live, move,
   linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
-  useStore, visibleNotes, type Note, type State,
+  useStore, visibleNotes, type Doc, type Note, type State, type Sub,
 } from './store.ts'
 
 /* ---------- icons: Lucide, one outline set, the stroke matched to the text beside it ---------- */
@@ -934,20 +935,73 @@ const money = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'E
 const CYCLES = ['weekly', 'monthly', 'quarterly', 'yearly'] as const
 const PER: Record<(typeof CYCLES)[number], string> = { weekly: '/wk', monthly: '/mo', quarterly: '/qtr', yearly: '/yr' }
 
+/** One subscription being changed, or a new one (`sub` null). It is kept as a draft and saved once, on Done, Enter or
+ *  leaving, so its row does not move to another group mid-word and "up from" names the price it really had. */
+function SubEdit({ sub, kind, onClose }: { sub: Sub | null, kind: Sub['kind'], onClose: () => void }) {
+  const from = useRef(sub)
+  const [d, setD] = useState({ name: sub?.name ?? '', cost: sub?.cost ? String(sub.cost) : '', cycle: sub?.cycle ?? 'monthly' as Sub['cycle'], due: sub?.due ?? null })
+  const [pop, setPop] = useState<{ x: number, y: number } | null>(null)
+  const draft = useRef<typeof d | null>(d)
+  if (draft.current) draft.current = d
+  const save = useRef(() => {
+    const now = draft.current, was = from.current
+    if (!now) return
+    const next = { ...now, name: now.name.trim() || was?.name || '', cost: Math.max(0, Number(now.cost) || 0) }
+    if (!was) { if (next.name) from.current = addSub({ kind, ...next }); return }
+    // only what was changed here: the rest may have moved on another device
+    const p = Object.fromEntries(Object.entries(next).filter(([k, v]) => v !== was[k as keyof Sub])) as Partial<Sub>
+    if (Object.keys(p).length) { updateSub(was.id, p); from.current = { ...was, ...p } }
+  }).current
+  useEffect(() => {
+    const hide = () => save()
+    // before sync's own listener, which sends what is there when the window goes. Not when it is only hidden:
+    // someone looking up the price in another tab is not done
+    addEventListener('beforeunload', hide, true)
+    return () => { removeEventListener('beforeunload', hide, true); save() }
+  }, [save])
+  // Enter and Esc need the focus in here: when a row opens, and when the date picker that had it closes
+  const form = useRef<HTMLFormElement>(null)
+  useEffect(() => { if (!pop && !form.current?.contains(document.activeElement)) form.current?.focus({ preventScroll: true }) }, [pop])
+  const drop = () => { draft.current = null; onClose() }
+  const label = kind === 'expense' ? 'Next charge' : 'Next payday'
+  return (
+    <>
+      <form ref={form} tabIndex={-1} noValidate className="srow subedit" onSubmit={(e) => { e.preventDefault(); onClose() }}
+        onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); drop() } else if (e.key === 'Enter' && e.target === e.currentTarget) onClose() }}>
+        <label className="f wide">Name<input autoFocus={!sub?.name} value={d.name} placeholder={kind === 'expense' ? 'Netflix' : 'Salary'} onChange={(e) => setD({ ...d, name: e.target.value })} /></label>
+        <label className="f">Cost<input type="number" inputMode="decimal" step="0.01" min="0" value={d.cost} placeholder="0.00" onChange={(e) => setD({ ...d, cost: e.target.value })} /></label>
+        <label className="f">Every<select value={d.cycle} onChange={(e) => setD({ ...d, cycle: e.target.value as Sub['cycle'] })}>{CYCLES.map((c) => <option key={c} value={c}>{c === 'weekly' ? 'Week' : c === 'monthly' ? 'Month' : c === 'quarterly' ? 'Quarter' : 'Year'}</option>)}</select></label>
+        <div className="f">{label}<button type="button" className="day" aria-label={label} aria-haspopup="dialog" aria-expanded={!!pop}
+          onMouseDown={(e) => { if (pop) e.stopPropagation() }}
+          onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPop(pop ? null : { x: r.left, y: r.bottom + 6 }) }}><Icon d={P.week} size={14} />{d.due ? new Date(d.due + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : 'No date'}</button></div>
+        <div className="f acts">
+          <button type="submit" className="btn">Done</button>
+          <button type="button" className="btn del" onClick={() => { if (from.current) removeSub(from.current.id); drop() }}>{sub ? 'Delete' : 'Cancel'}</button>
+        </div>
+      </form>
+      {/* outside the form: Enter in it picks a day, and does not close the box */}
+      {pop && <DatePop at={pop} value={d.due} onPick={(due) => setD({ ...d, due })} onClose={() => setPop(null)} />}
+    </>
+  )
+}
+
 /** Subscriptions: what goes out (or comes in) each month, the next charge of each, edited in place. */
 function SubsSheet({ s }: { s: State }) {
   const [kind, setKind] = useState<'expense' | 'income'>('expense')
   const [open, setOpen] = useState<string | null>(null)
+  // the group a row was opened in: it stays there until it is closed, whatever changes meanwhile
+  const [held, setHeld] = useState('')
   const list = s.doc.subs.filter((x) => x.kind === kind)
     .map((x) => ({ x, next: core.nextCharge(x) }))
     .sort((a, b) => (a.next ?? '9999').localeCompare(b.next ?? '9999') || a.x.name.localeCompare(b.x.name))
-  const month = list.reduce((n, { x }) => n + core.monthlyCost(x), 0)
+  const total = (k: Sub['kind']) => s.doc.subs.reduce((n, x) => n + (x.kind === k ? core.monthlyCost(x) : 0), 0)
+  const month = total(kind), income = total('income'), left = Math.round((income - total('expense')) * 100) / 100
   const count = (k: string) => s.doc.subs.filter((x) => x.kind === k).length
-  const today = TODAY(), monthEnd = today.slice(0, 8) + '31'
-  const when = (next: string | null) => !next ? 'none' : bucket(next, today) !== 'later' ? 'week' : next <= monthEnd ? 'month' : 'later'
+  const today = TODAY(), monthEnd = today.slice(0, 8) + '31', week = addDays(today, 7)
+  const when = (next: string | null) => !next ? 'none' : next <= week ? 'week' : next <= monthEnd ? 'month' : 'later'
   const groups = (['week', 'month', 'later', 'none'] as const).map((key) => {
-    const rows = list.filter((r) => when(r.next) === key)
-    return { key, rows, label: { week: 'This week', month: 'Later this month', later: 'Later', none: 'No date' }[key], sum: rows.reduce((n, r) => n + r.x.cost, 0) }
+    const rows = list.filter((r) => (r.x.id === open ? held : when(r.next)) === key)
+    return { key, rows, label: { week: 'Next 7 days', month: 'Later this month', later: 'Later', none: 'No date' }[key], sum: rows.reduce((n, r) => n + r.x.cost, 0) }
   }).filter((g) => g.rows.length)
   return (
     <section className="sheet" aria-label="Subscriptions"><div className="sheet-scroll scroll">
@@ -956,6 +1010,7 @@ function SubsSheet({ s }: { s: State }) {
           <div>
             <h1>Subscriptions</h1>
             <p className="subs-total"><b>{money.format(month)}</b> a month · {money.format(month * 12)} a year</p>
+            {income > 0 && count('expense') > 0 && <p className="subs-left">{left >= 0 ? `${money.format(left)} a month left of your income` : `${money.format(-left)} a month more than comes in`}</p>}
           </div>
           <div className="seg" role="group" aria-label="Which side" style={{ margin: 0 }}>
           {(['expense', 'income'] as const).map((k) => (
@@ -968,18 +1023,9 @@ function SubsSheet({ s }: { s: State }) {
             <div className="group-head subs-gh"><span>{g.label}</span><span>{money.format(g.sum)}</span></div>
             <div className="group subs">
               {g.rows.map(({ x, next }) => open === x.id ? (
-            <div key={x.id} className="srow subedit">
-              <label className="f wide">Name<input autoFocus={!x.name} value={x.name} placeholder="Netflix" onChange={(e) => updateSub(x.id, { name: e.target.value })} /></label>
-              <label className="f">Cost<input type="number" inputMode="decimal" step="0.01" min="0" value={x.cost || ''} placeholder="0.00" onChange={(e) => updateSub(x.id, { cost: Math.max(0, Number(e.target.value) || 0) })} /></label>
-              <label className="f">Every<select value={x.cycle} onChange={(e) => updateSub(x.id, { cycle: e.target.value as typeof x.cycle })}>{CYCLES.map((c) => <option key={c} value={c}>{c === 'weekly' ? 'Week' : c === 'monthly' ? 'Month' : c === 'quarterly' ? 'Quarter' : 'Year'}</option>)}</select></label>
-              <label className="f">Next {kind === 'expense' ? 'charge' : 'payday'}<input type="date" value={x.due ?? ''} onChange={(e) => updateSub(x.id, { due: e.target.value || null })} /></label>
-              <div className="f acts">
-                <button type="button" className="btn" onClick={() => { if (!x.name.trim()) removeSub(x.id); setOpen(null) }}>Done</button>
-                <button type="button" className="btn del" onClick={() => { removeSub(x.id); setOpen(null) }}>Delete</button>
-              </div>
-            </div>
+                <SubEdit key={x.id} sub={x} kind={kind} onClose={() => setOpen(null)} />
               ) : (
-                <button key={x.id} type="button" className="srow subrow" onClick={() => setOpen(x.id)}
+                <button key={x.id} type="button" className="srow subrow" onClick={() => { setOpen(x.id); setHeld(g.key) }}
                   title={x.cycle === 'monthly' ? undefined : `${money.format(core.monthlyCost(x))} a month`}>
                   <span className="one sname">{x.name || 'Untitled'}{x.was !== undefined && x.was < x.cost && <small className="up"> up from {money.format(x.was)}</small>}</span>
                   <span className="swhen">{next ? dayLabel(next) : ''}</span>
@@ -989,15 +1035,28 @@ function SubsSheet({ s }: { s: State }) {
             </div>
           </div>
         ))}
-        {!list.length && <p className="muted">{kind === 'expense' ? 'No subscriptions yet.' : 'No income yet.'}</p>}
-        <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => setOpen(addSub(kind))}>{kind === 'expense' ? 'Add subscription' : 'Add income'}</button>
+        {open === 'new' && <div className="group subs"><SubEdit sub={null} kind={kind} onClose={() => setOpen(null)} /></div>}
+        {!list.length && open !== 'new' && <p className="muted">{kind === 'expense' ? 'No subscriptions yet.' : 'No income yet.'}</p>}
+        {open !== 'new' && <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => setOpen('new')}>{kind === 'expense' ? 'Add subscription' : 'Add income'}</button>}
       </div>
     </div></section>
   )
 }
 
+/** A button for what cannot be taken back: the first click asks, a second within four seconds does it. */
+function Sure({ label, ask, del, act }: { label: string, ask: string, del?: boolean, act: () => void }) {
+  const [on, setOn] = useState(false)
+  useEffect(() => { if (!on) return; const t = setTimeout(() => setOn(false), 4000); return () => clearTimeout(t) }, [on])
+  return <button type="button" className={'btn' + (del || on ? ' del' : '')} onClick={() => { setOn(!on); if (on) act() }}>{on ? ask : label}</button>
+}
+
 function OtherSheet({ s }: { s: State }) {
   const file = useRef<HTMLInputElement>(null)
+  // a backup that was picked, until it is put in place or not
+  const [backup, setBackup] = useState<Doc | null>(null)
+  // the way back from an import, for as long as this page is open: a toast is gone too soon for it
+  const [undo, setUndo] = useState<(() => void) | null>(null)
+  const settled = () => { if (s.sync === 'idle' && !sending()) return true; toast('Still syncing with the server. Try again in a moment.'); return false }
   if (s.view.kind === 'trash') {
     const gone = s.doc.notes.filter((n) => n.deletedAt).sort((a, b) => b.deletedAt! - a.deletedAt!)
     return (
@@ -1026,6 +1085,7 @@ function OtherSheet({ s }: { s: State }) {
     URL.revokeObjectURL(a.href)
   }
   const n = live(s.doc).length
+  const pics = s.doc.notes.some((x) => x.body.includes('](/api/blob/'))
   return (
     <section className="sheet" aria-label="Settings"><div className="sheet-scroll scroll">
       <div className="set">
@@ -1034,7 +1094,7 @@ function OtherSheet({ s }: { s: State }) {
           <h2>Appearance</h2>
           <div className="group">
             <div className="srow">
-              <div className="lbl">Theme<small>System follows your Mac.</small></div>
+              <div className="lbl">Theme<small>System follows this device.</small></div>
               <div className="seg" role="group" aria-label="Theme">
                 {(['system', 'light', 'dark'] as const).map((t) => (
                   <button key={t} type="button" aria-pressed={s.ui.theme === t} className={s.ui.theme === t ? 'on' : ''} onClick={() => setUi({ theme: t })}>{t[0].toUpperCase() + t.slice(1)}</button>
@@ -1047,15 +1107,22 @@ function OtherSheet({ s }: { s: State }) {
           <h2>Data</h2>
           <div className="group">
             <div className="srow">
-              <div className="lbl">Export backup<small>{n} {n === 1 ? 'note' : 'notes'}, {s.doc.folders.length} folders and your subscriptions, as one file.</small></div>
+              <div className="lbl">Export backup<small>{n} {n === 1 ? 'note' : 'notes'}, {s.doc.folders.length} {s.doc.folders.length === 1 ? 'folder' : 'folders'} and your subscriptions, as one file.{pics && ' Pictures stay on the server.'}</small></div>
               <button type="button" className="btn" onClick={exportDoc}>Export</button>
             </div>
             <div className="srow">
-              <div className="lbl">Import backup<small>Replaces what is here. A Stash 7 file is converted, finished tasks left out.</small></div>
-              <button type="button" className="btn" onClick={() => file.current?.click()}>Import…</button>
+              {backup ? <>
+                <div className="lbl">Replace everything here?<small>{n} {n === 1 ? 'note' : 'notes'} here and on your other devices make way for the {live(backup).length} in this file.</small></div>
+                <button type="button" className="btn" onClick={() => setBackup(null)}>Cancel</button>
+                <button type="button" className="btn del" onClick={() => { if (!settled()) return; const back = importDoc(backup); setUndo(() => back); setBackup(null) }}>Replace</button>
+              </> : <>
+                <div className="lbl">Import backup<small>Replaces what is here, after asking. A Stash 7 file is converted, finished tasks left out.</small></div>
+                {undo && <button type="button" className="btn" onClick={() => { if (settled()) { undo(); setUndo(null) } }}>Undo import</button>}
+                <button type="button" className="btn" onClick={() => file.current?.click()}>Import…</button>
+              </>}
               <input ref={file} type="file" accept="application/json" hidden onChange={async (e) => {
                 const f = e.target.files?.[0]
-                if (f) importDoc(JSON.parse(await f.text()))
+                if (f) { const d = readBackup(await f.text()); if (d) setBackup(d); else toast('That is not a Stash backup, or it has no notes. Nothing was changed.') }
                 e.target.value = ''
               }} />
             </div>
@@ -1071,6 +1138,10 @@ function OtherSheet({ s }: { s: State }) {
               <span className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>{__BUILD__}</span>
               {s.update === 'new' && <button type="button" className="btn" onClick={reload}>Reload</button>}
             </div>
+            {!mac && /Macintosh/.test(navigator.userAgent) && !navigator.maxTouchPoints && <div className="srow">
+              <div className="lbl">Stash for Mac<small>Adds the Clipboard, Writing and a menu bar icon. It updates itself.</small></div>
+              <a className="btn" href="/Stash.zip" download>Download</a>
+            </div>}
           </div>
         </section>
       </div>
@@ -1104,9 +1175,11 @@ function WritingSetting() {
 function ClaudeKey() {
   const [key, setKey] = useState<{ created: number, used: number | null } | null | undefined>(undefined)
   const [token, setToken] = useState<string | null>(null)
-  const api = (method: string) => fetch('/api/claude-key', { method, credentials: 'same-origin' }).then((r) => r.json())
-  useEffect(() => { void api('GET').then((j) => setKey(j.key)).catch(() => setKey(null)) }, [])
+  const api = (method: string) => fetch('/api/claude-key', { method, credentials: 'same-origin' }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json() })
+  const failed = () => toast('The server did not answer, so the key is as it was.')
+  useEffect(() => { void api('GET').then((j) => setKey(j.key)).catch(() => {}) }, [])
   if (key === undefined) return null
+  const make = () => void api('POST').then((j) => { setToken(j.token); setKey(j.key) }).catch(failed)
   const cmd = token && `claude mcp add --transport http stash ${location.origin}/mcp --header "Authorization: Bearer ${token}"`
   const when = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
   return (
@@ -1124,8 +1197,8 @@ function ClaudeKey() {
             <div className="lbl">Connect Claude Code
               <small>{key ? `Key made ${when(key.created)}, ${key.used ? 'last used ' + ago(key.used).toLowerCase() : 'not used yet'}.` : 'Make a key and Claude can search, write and tick off notes here. It is not your password, and you can revoke it any time.'}</small>
             </div>
-            {key && <button type="button" className="btn del" onClick={async () => { await api('DELETE'); setKey(null); toast('Claude key revoked') }}>Revoke</button>}
-            <button type="button" className="btn" onClick={async () => { const j = await api('POST'); setToken(j.token); setKey(j.key) }}>{key ? 'Replace key' : 'Make a key'}</button>
+            {key && <Sure label="Revoke" ask="Cut Claude off?" del act={() => void api('DELETE').then(() => { setKey(null); toast('Claude key revoked') }).catch(failed)} />}
+            {key ? <Sure label="Replace key" ask="Old one stops. Sure?" act={make} /> : <button type="button" className="btn" onClick={make}>Make a key</button>}
           </div>
         )}
       </div>
@@ -1138,7 +1211,28 @@ function Account() {
   useEffect(() => {
     void fetch('/api/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((j) => setUser(j?.user ?? null)).catch(() => {})
   }, [])
+  const [others, setOthers] = useState<{ device: string | null, seen: number, current: boolean }[]>([])
+  useEffect(() => {
+    void fetch('/api/sessions', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((j) => setOthers(j?.sessions ?? [])).catch(() => {})
+  }, [])
   if (!user) return null
+  const out = async (path: string) => {
+    const left = unsent()
+    if (left.length || getState().sync !== 'idle') {
+      const n = getState().doc.notes.find((x) => left.includes('note:' + x.id))
+      toast(`${n ? `“${titleOf(n) || 'Untitled'}” has` : 'Some changes here have'} not reached the server yet, and signing out would lose ${n ? 'it' : 'them'}.`)
+      return
+    }
+    const r = await fetch(path, { method: 'POST', credentials: 'same-origin' }).catch(() => null)
+    if (!r?.ok) { toast('The server did not answer, so you are still signed in.'); return }
+    // this device's copy goes too: a signed-out Mac should not keep showing the notes
+    flushDoc()   // nothing left to write on the way out, which would bring it back
+    for (const k of ['stash8', 'stash8-sync']) localStorage.removeItem(k)
+    location.reload()
+  }
+  // newest first from the server: each kind of device once, with when it was last here
+  const seen = new Map<string, number>()
+  for (const o of others) if (!o.current && !seen.has(o.device ?? 'Unknown device')) seen.set(o.device ?? 'Unknown device', o.seen)
   return (
     <>
       <ClaudeKey />
@@ -1147,15 +1241,12 @@ function Account() {
         <div className="group">
           <div className="srow">
             <div className="lbl">Signed in as {user}<small>Signing out here keeps your notes on the server; this device forgets them until you sign in again.</small></div>
-            <button type="button" className="btn" onClick={async () => {
-              if (getState().sync !== 'idle') { toast('Some changes here have not reached the server yet. Sign out once they have.'); return }
-              await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {})
-              // this device's copy goes too: a signed-out Mac should not keep showing the notes
-              flushDoc()   // nothing left to write on the way out, which would bring it back
-              for (const k of ['stash8', 'stash8-sync']) localStorage.removeItem(k)
-              location.reload()
-            }}>Sign out</button>
+            <button type="button" className="btn" onClick={() => void out('/api/logout')}>Sign out</button>
           </div>
+          {seen.size > 0 && <div className="srow">
+            <div className="lbl">Also signed in<small>{[...seen].map(([d, t]) => `${d}, ${ago(t).toLowerCase()}`).join(' · ')}. Signing out everywhere takes this device and the Claude key too. A lost device gets nothing new, but keeps the notes it already has.</small></div>
+            <Sure label="Sign out everywhere" ask="Every device. Sure?" act={() => void out('/api/logout-all')} />
+          </div>}
         </div>
       </section>
     </>
