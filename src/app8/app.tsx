@@ -4,7 +4,7 @@ import {
   AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CircleCheck, Inbox, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, CornerUpLeft, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, ListX, Lock, Palette, Phone, Pin, PinOff, CreditCard, Ellipsis, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, History, PanelLeft, Search, Settings2, Trash2, X, type LucideIcon,
 } from 'lucide-react'
 import { Editor, type ChipClick, type LinesMove } from './editor.tsx'
-import { mentionIn, resolveDay } from '../lib/notes.ts'
+import { linker, mentionIn, resolveDay } from '../lib/notes.ts'
 import { clearTicked, found, snippet } from '../lib/format.ts'
 import { sending, signIn, unsent } from './sync.ts'
 import { BotsSheet, useHasBots } from './bots.tsx'
@@ -435,7 +435,7 @@ function NoteMenu({ s, at, id, onClose }: { s: State, at: { x: number, y: number
   const close = () => { setFly(false); setFlyPos({ left: false, dy: 0 }) }
   return (
     <Menu at={at} onClose={onClose}>
-      <button type="button" role="menuitem" onMouseEnter={close} onClick={() => { void navigator.clipboard?.writeText(`[[${titleOf(note!) || 'Untitled'}]]`); toast('Link copied'); onClose() }}><Icon d={Link2} size={15} />Copy link</button>
+      <button type="button" role="menuitem" onMouseEnter={close} onClick={() => { void navigator.clipboard?.writeText(`[[${linker(s.doc).ref(note!)}]]`); toast('Link copied'); onClose() }}><Icon d={Link2} size={15} />Copy link</button>
       <button type="button" role="menuitem" onMouseEnter={close} onClick={() => { duplicate(id); onClose() }}><Icon d={Copy} size={15} />Duplicate</button>
       <hr />
       <div className="sub">
@@ -515,7 +515,8 @@ function NoteSheet({ s, note, find, focusRef, onBack }: { s: State, note: Note, 
   const due = note.due
   const tags = tagsOf(note.body)
   const title = titleOf(note)
-  const back = live(s.doc).filter((n) => n.id !== note.id && factsOf(n).links.includes(title.toLowerCase()))
+  const links = useMemo(() => linker(s.doc), [s.doc])
+  const back = live(s.doc).filter((n) => n.id !== note.id && factsOf(n).links.some((t) => links.to(t).includes(note)))
   // notes that name this one without linking it
   // ponytail: scans every note on each edit, the cheap includes() first; index words if it ever lags
   const mentions = useMemo(() => live(s.doc).filter((n) => n.id !== note.id && !back.includes(n) && factsOf(n).lower.includes(title.toLowerCase()) && mentionIn(n.body, title)),
@@ -533,8 +534,12 @@ function NoteSheet({ s, note, find, focusRef, onBack }: { s: State, note: Note, 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => relinkNow, [note.id])
   const openLink = (t: string) => {
-    const hit = live(s.doc).find((n) => titleOf(n).toLowerCase() === t.toLowerCase())
-    if (hit) select(hit.id); else create(t)
+    const hit = links.to(t)[0]
+    if (hit) { select(hit.id); return }
+    // a path whose note is gone: made again in that folder, not under the whole path as its title
+    const at = s.doc.folders.map((f) => ({ id: f.id, pre: folderPath(s.doc, f.id) + ' / ' }))
+      .filter((f) => t.toLowerCase().startsWith(f.pre.toLowerCase())).sort((a, b) => b.pre.length - a.pre.length)[0]
+    if (at) create(t.slice(at.pre.length), at.id); else create(t)
   }
   return (
     <article className="sheet note" aria-label="Note">
@@ -642,7 +647,7 @@ function NoteSheet({ s, note, find, focusRef, onBack }: { s: State, note: Note, 
             {mentions.map((m) => (
               <div key={m.id} className="ref">
                 <button type="button" role="menuitem" onClick={() => select(m.id)}><Icon d={P.notes} size={14} /><span className="one">{titleOf(m) || 'Untitled'}</span></button>
-                <button type="button" role="menuitem" className="mk" title="Make it a link to this note" aria-label={`Make it a link in ${titleOf(m) || 'Untitled'}`} onClick={() => linkMention(m.id, title)}><Icon d={Link2} size={14} /></button>
+                <button type="button" role="menuitem" className="mk" title="Make it a link to this note" aria-label={`Make it a link in ${titleOf(m) || 'Untitled'}`} onClick={() => linkMention(m.id, note)}><Icon d={Link2} size={14} /></button>
               </div>
             ))}
           </div>

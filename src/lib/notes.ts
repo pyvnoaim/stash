@@ -119,9 +119,62 @@ export function nearestColor(c: string | null): string | null {
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** Every `[[from]]` (any case) in a note's text pointed at `to` instead: a renamed note keeps its links. */
-export const relink = (body: string, from: string, to: string) =>
-  body.replace(new RegExp(`\\[\\[${esc(from)}\\]\\]`, 'giu'), () => `[[${to}]]`)
+type Places = Pick<Doc, 'notes' | 'folders'>
+export const folderPath = (d: Pick<Doc, 'folders'>, id: string | null): string => {
+  const f = d.folders.find((x) => x.id === id)
+  if (!f) return 'No folder'
+  const p = f.parent ? d.folders.find((x) => x.id === f.parent) : null
+  return p ? p.name + ' / ' + f.name : f.name
+}
+/** A note by where it is: "Projects / kova / ideas". */
+export const pathOf = (d: Pick<Doc, 'folders'>, n: Note) => (n.folder ? folderPath(d, n.folder) + ' / ' : '') + (titleOf(n) || 'Untitled')
+
+/** A name as a link can hold it: a ] in it would end the link early. */
+const linkable = (s: string) => s.replace(/[[\]]/g, '')
+
+/** What [[links]] mean in a document. `to`: the notes a link's text names, by path ("Projects / kova / todo")
+ *  or else by title; several when notes share it. `ref`: the text that names a note, its title, or its
+ *  path when the title alone would name another note too. */
+export function linker(d: Places) {
+  const paths = new Map<string, Note[]>(), titles = new Map<string, Note[]>()
+  const put = (m: Map<string, Note[]>, name: string, n: Note) => { const k = linkable(name).toLowerCase(), l = m.get(k); if (l) l.push(n); else m.set(k, [n]) }
+  const name = (n: Note) => titleOf(n) || 'Untitled'
+  for (const n of d.notes) if (!n.deletedAt) { put(paths, pathOf(d, n), n); put(titles, name(n), n) }
+  const to = (text: string): Note[] => { const k = linkable(text).toLowerCase(); return paths.get(k) ?? titles.get(k) ?? [] }
+  return {
+    to,
+    ref: (n: Note) => { const hit = to(name(n)); return linkable(hit.length === 1 && hit[0].id === n.id ? name(n) : pathOf(d, n)) },
+  }
+}
+
+/** `after` with every [[link]] still on the note it named in `before`, when a rename, a move or a new note
+ *  changed what its text means. A link that named several notes, or none, stays as it is. */
+export function followLinks<D extends Places>(before: Places, after: D): D {
+  const was = linker(before), is = linker(after), now = new Map(after.notes.map((n) => [n.id, n]))
+  // a path to a note in the trash follows its folder, so the link works again once the note is restored
+  const trashed = new Map(before.notes.filter((n) => n.deletedAt).map((n) => [linkable(pathOf(before, n)).toLowerCase(), n.id]))
+  let moved = false
+  const notes = after.notes.map((n) => {
+    if (n.deletedAt) return n
+    const body = n.body.replace(/\[\[([^\]]+)\]\]/g, (all, text: string) => {
+      const old = was.to(text)
+      if (!old.length) {
+        const gone = now.get(trashed.get(linkable(text).toLowerCase()) ?? '')
+        const path = gone && linkable(pathOf(after, gone))
+        return !path || path.toLowerCase() === linkable(text).toLowerCase() || is.to(path).some((x) => x.id !== gone.id) ? all : `[[${path}]]`
+      }
+      const note = old.length === 1 ? now.get(old[0].id) : undefined
+      if (!note || note.deletedAt) return all
+      const hit = is.to(text)
+      return hit.length === 1 && hit[0].id === note.id ? all : `[[${is.ref(note)}]]`
+    })
+    if (body === n.body) return n
+    moved = true
+    // its words did not change, only where a link points: `edited` stays, so it does not jump up the list
+    return { ...n, body }
+  })
+  return moved ? { ...after, notes } : after
+}
 
 /** A task line with its date set to `due` (in place of the one it has, else at the end), or taken away. */
 export const withDue = (line: string, due: string | null) => {
@@ -132,13 +185,13 @@ export const withDue = (line: string, due: string | null) => {
 }
 
 /** Where `title` first stands in a note's text as a word of its own, or null. Never in its title
- *  line, a [[link]], inline code, a markdown link's address, a bare URL or a #tag: wrapping any of
+ *  line, a [[link]], inline code, a markdown link's address, a bare URL, a file name (TODO.md) or a #tag: wrapping any of
  *  those in [[ ]] would break it. Titles under 4 letters never count: "Car" would turn up everywhere. */
 export function mentionIn(body: string, title: string): { at: number, len: number } | null {
   const start = body.indexOf('\n')
   if (title.trim().length < 4 || start < 0) return null
   const skip = '\\[\\[[^\\]]*\\]\\]|`[^`\\n]*`|\\]\\([^)]*\\)|https?:\\/\\/\\S+'
-  const re = new RegExp(`${skip}|(?<![\\p{L}\\p{N}#/_-])(${esc(title.trim())})(?![\\p{L}\\p{N}_-])`, 'giu')
+  const re = new RegExp(`${skip}|(?<![\\p{L}\\p{N}#/_-])(${esc(title.trim())})(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, 'giu')
   re.lastIndex = start
   for (let m; (m = re.exec(body));) if (m[1] !== undefined) return { at: m.index, len: m[1].length }
   return null

@@ -117,6 +117,13 @@ assert.match(await refuse('stash_capture', { into: 'ideas', text: 'x' }), /match
 assert.equal((await call('stash_capture', { into: 'kova/ideas', text: 'x' })).to, 'Work / Kova / ideas')
 assert.equal((await call('stash_read', { query: 'ideas kova' })).notes[0].folder, 'Work / Kova')
 
+// a link to one of them is its path, and follows when Claude renames the folder or moves the note
+const linked = await call('stash_capture', { text: 'links\n[[Work / Kova / ideas]]' })
+await call('stash_folders', { rename: 'Kova', to: 'Kova 2' })
+assert.match((await call('stash_read', { note: linked.created.id })).body, /\[\[Work \/ Kova 2 \/ ideas\]\]/)
+await call('stash_edit', { note: 'Kova 2/ideas', replace: { find: '# ideas', with: '# plans' } })
+assert.match((await call('stash_read', { note: linked.created.id })).body, /\[\[plans\]\]/)
+
 // signing out everywhere takes the Claude key with it
 const k2 = (await (await fetch(`${url}/api/claude-key`, { method: 'POST', headers: { cookie, origin: url } })).json() as { token: string }).token
 assert.equal((await viaKey(k2)).status, 200)

@@ -1,6 +1,6 @@
 // npm test — the Stash 7 → 8 migration: nothing may go missing on the way over
 import assert from 'node:assert/strict'
-import { addLines, hits, account, mentionIn, migrate, nearestColor, relink, resolveDay, tagsOf, titleOf, withDue } from './notes.ts'
+import { addLines, hits, account, followLinks, linker, mentionIn, migrate, nearestColor, resolveDay, tagsOf, titleOf, withDue } from './notes.ts'
 
 const item = (p: Record<string, unknown>) => ({
   id: 'i', type: 'idea', text: 'x', note: '', pid: null, due: null, at: null, repeat: null,
@@ -83,8 +83,44 @@ assert.equal(resolveDay('24.12.2027', '2026-12-01'), '2027-12-24')
 assert.equal(resolveDay('31.02', '2026-12-01'), null)
 
 // linking: a rename carries its links along, a mention is a whole word outside the title and any link
-assert.equal(relink('# A\n\nsee [[bike]] and [[Bike]], not [[Biker]]', 'Bike', 'Red bike'), '# A\n\nsee [[Red bike]] and [[Red bike]], not [[Biker]]')
-assert.equal(relink('[[a.b]] [[axb]]', 'a.b', 'c'), '[[c]] [[axb]]')
+{
+  const note = (id: string, body: string, folder: string | null = null) => ({ id, body, folder, due: null, created: 0, edited: 0 })
+  const dir = (id: string, name: string, parent: string | null = null) => ({ id, name, parent, color: null })
+  const folders = [dir('p', 'Projects'), dir('k', 'kova', 'p'), dir('w', 'Work')]
+  const text = (from: { notes: ReturnType<typeof note>[], folders: typeof folders }, to: typeof from) => followLinks(from, to).notes[0].body
+  const doc = (body: string, ...notes: ReturnType<typeof note>[]) => ({ notes: [note('a', body), ...notes], folders })
+  const see = '# A\n\nsee [[bike]] and [[Bike]], not [[Biker]]'
+  assert.equal(text(doc(see, note('b', '# Bike')), doc(see, note('b', '# Red bike'))), '# A\n\nsee [[Red bike]] and [[Red bike]], not [[Biker]]')
+
+  // a title two notes share: each is named by its path, the bare title still names both
+  const two = '# A\n\n[[projects / kova / todo]] [[todo]]'
+  const d = doc(two, note('x', '# todo', 'k'), note('y', '# todo', 'w'))
+  const l = linker(d)
+  assert.equal(l.ref(d.notes[1]), 'Projects / kova / todo')
+  assert.equal(l.ref(d.notes[0]), 'A')
+  assert.deepEqual(l.to('Projects / Kova / todo').map((n) => n.id), ['x'])
+  assert.deepEqual(l.to('todo').map((n) => n.id), ['x', 'y'])
+  // moved, its folder renamed, or renamed to a title of its own: the path link follows, the bare one stays
+  assert.equal(text(d, doc(two, note('x', '# todo'), note('y', '# todo', 'w'))), '# A\n\n[[todo]] [[todo]]')
+  assert.equal(text(d, { ...d, folders: [folders[0], dir('k', 'Kova 2', 'p'), folders[2]] }), '# A\n\n[[Projects / Kova 2 / todo]] [[todo]]')
+  assert.equal(text(d, doc(two, note('x', '# plan', 'k'), note('y', '# todo', 'w'))), '# A\n\n[[plan]] [[todo]]')
+  // a second note takes a title that was linked: the link stays on the first
+  assert.equal(text(doc('# A\n\n[[todo]]', note('x', '# todo', 'k')), doc('# A\n\n[[todo]]', note('y', '# todo', 'w'), note('x', '# todo', 'k'))), '# A\n\n[[Projects / kova / todo]]')
+  assert.equal(followLinks(d, d), d)
+  // a ] cannot stand in a link: left out of it, and the link still finds the note
+  const br = doc('# A\n\n[[Bike]]', note('b', '# Bike [old]'))
+  assert.equal(text(doc('# A\n\n[[Bike]]', note('b', '# Bike')), br), '# A\n\n[[Bike old]]')
+  assert.equal(linker(br).to('Bike old')[0].id, 'b')
+  // a title that reads like another note's path: named by its own path
+  const like = linker(doc('# A', note('x', '# Work / todo', 'k'), note('y', '# todo', 'w')))
+  assert.equal(like.ref(note('x', '# Work / todo', 'k')), 'Projects / kova / Work / todo')
+  // a path to a trashed note follows its folder, but never onto another note
+  const bin = { ...note('x', '# todo', 'k'), deletedAt: 1 }
+  const t = doc('# A\n\n[[Projects / kova / todo]]', bin)
+  assert.equal(text(t, { ...t, folders: [folders[0], dir('k', 'Kova 2', 'p'), folders[2]] }), '# A\n\n[[Projects / Kova 2 / todo]]')
+  const u = doc('# A\n\n[[Projects / kova / todo]]', bin, note('y', '# todo', 'w'))
+  assert.equal(text(u, { ...u, notes: u.notes.map((n) => (n === bin ? { ...bin, folder: null } : n)) }), u.notes[0].body)
+}
 
 // a task's date, set from the Tasks page: replaced where it stands, added at the end, or taken away
 assert.equal(withDue('- [ ] call @2026-12-01 about it', '2026-12-06'), '- [ ] call @2026-12-06 about it')
@@ -111,6 +147,8 @@ assert.equal(mentionIn('# Bike repair', 'Bike'), null)
 assert.equal(mentionIn('# x\n\n#bike day', 'Bike'), null)
 assert.equal(mentionIn('# x\n\nsee https://x.com/bike and [shop](https://x.com/bike-repair)', 'Bike'), null)
 assert.equal(mentionIn('# x\n\nrun `bike --fast`', 'Bike'), null)
+assert.equal(mentionIn('# x\n\nsteps in TODO.md)', 'todo'), null)
+assert.equal(mentionIn('# x\n\nsee the todo.', 'todo')?.len, 4)
 assert.equal(mentionIn('# x\n\n#bike and the bike', 'Bike')?.at, '# x\n\n#bike and the bike'.lastIndexOf('bike'))
 assert.equal(nearestColor('none'), null)
 

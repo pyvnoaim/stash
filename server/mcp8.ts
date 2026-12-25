@@ -6,7 +6,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { fold } from '../src/lib/format.ts'
-import { addLines, focusOf, hits, resolveDay, tagsOf, titleOf, type Folder, type Note } from '../src/lib/notes.ts'
+import { addLines, focusOf, followLinks, hits, resolveDay, tagsOf, titleOf, type Folder, type Note } from '../src/lib/notes.ts'
 
 type Api = (path: string, init?: RequestInit) => Promise<Response>
 interface Rec { kind: 'note' | 'folder' | 'sub', id: string, seq: number, data: any }
@@ -79,6 +79,14 @@ export function tools8(api: Api) {
     if (near.length === 1) return near[0]
     if (near.length > 1) throw new Error(`"${ref}" matches ${near.length} notes: ${near.slice(0, 6).map((x) => `"${full(x)}" (${x.id})`).join(', ')}. Use the id, or folder / title.`)
     throw new Error(`no note "${ref}". Search with stash_read { query } to find it.`)
+  }
+  /** The notes to push when `note` (new or changed) or `folder` (renamed) is saved: itself, and those whose [[links]] follow it. */
+  const withLinks = (d: Pulled, note?: Note, folder?: Folder) => {
+    const notes = d.notes.map((x) => x.data), folders = d.folders.map((x) => x.data)
+    const next = !note ? notes : notes.some((n) => n.id === note.id) ? notes.map((n) => (n.id === note.id ? note : n)) : [...notes, note]
+    const after = followLinks({ notes, folders }, { notes: next, folders: folders.map((f) => (f.id === folder?.id ? folder : f)) })
+    const own = after.notes.filter((n) => n.id === note?.id), others = after.notes.filter((n) => n.id !== note?.id && !notes.includes(n))
+    return [...own, ...others].map((n) => ({ kind: 'note' as const, id: n.id, base: d.notes.find((x) => x.id === n.id)?.seq ?? null, data: n }))
   }
   const brief = (d: Pulled) => (n: NoteRec) => ({
     id: n.id, title: titleOf(n.data), folder: pathOf(d, n.data.folder),
@@ -219,7 +227,7 @@ export function tools8(api: Api) {
           id: randomUUID().slice(0, 8), body: `# ${title.replace(/^#\s*/, '')}\n\n${datesIn(rest.join('\n').trim())}\n`,
           folder: folderId(d, a.folder), due: null, ...(a.focus && { star: Date.now() }), created: Date.now(), edited: Date.now(),
         }
-        await push([{ kind: 'note', id: note.id, base: null, data: note }])
+        await push(withLinks(d, note))
         return { created: { id: note.id, title: titleOf(note), folder: pathOf(d, note.folder) } }
       },
     },
@@ -275,8 +283,8 @@ export function tools8(api: Api) {
         if (a.trash === true) next.deletedAt = Date.now()
         if (a.trash === false) delete next.deletedAt
         next.edited = Date.now()
-        const out = await push([{ kind: 'note', id: n.id, base: n.seq, data: next }])
-        return { saved: brief(d)({ ...n, data: out.records[0]?.data ?? next }), ...(out.clashes.length && { note: 'someone edited the same lines at the same time; the newer edit was kept' }) }
+        const out = await push(withLinks(d, next))
+        return { saved: brief(d)({ ...n, data: out.records.find((r) => r.id === n.id)?.data ?? next }), ...(out.clashes.length && { note: 'someone edited the same lines at the same time; the newer edit was kept' }) }
       },
     },
 
@@ -298,7 +306,8 @@ export function tools8(api: Api) {
           const f = d.folders.find((x) => x.id === id)!
           const to = String(a.to ?? '').trim()
           if (!to) throw new Error('rename needs `to`')
-          await push([{ kind: 'folder', id, base: f.seq, data: { ...f.data, name: to } }])
+          const data = { ...f.data, name: to }
+          await push([{ kind: 'folder', id, base: f.seq, data }, ...withLinks(d, undefined, data)])
           return { renamed: { from: f.data.name, to } }
         }
         return { folders: d.folders.map((f) => ({ path: pathOf(d, f.id), notes: d.notes.filter((n) => !n.data.deletedAt && n.data.folder === f.id).length })) }

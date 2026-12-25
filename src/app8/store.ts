@@ -6,10 +6,10 @@
 import { useSyncExternalStore } from 'react'
 import { fold, plain } from '../lib/format.ts'
 import { unimport } from '../lib/merge.ts'
-import { addLines, FOLDER_COLORS, hits, takeLines, mentionIn, migrate, nearestColor, relink, tagsOf, titleOf, type Doc, type Folder, type Note } from '../lib/notes.ts'
+import { addLines, FOLDER_COLORS, folderPath, followLinks, hits, linker, takeLines, mentionIn, migrate, nearestColor, pathOf, tagsOf, titleOf, type Doc, type Folder, type Note } from '../lib/notes.ts'
 
 export type { Doc, Folder, Note }
-export { FOLDER_COLORS, tagsOf, titleOf }
+export { FOLDER_COLORS, folderPath, linker, pathOf, tagsOf, titleOf }
 
 export type View = { kind: 'notes', folder: string | null, tag: string | null, /** Inbox: no folder yet. */ only?: 'inbox' }
   | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' } | { kind: 'clips' } | { kind: 'writing' } | { kind: 'bots' }
@@ -154,13 +154,6 @@ export function visibleNotes(s: State): Note[] {
   return [...list].sort((a, b) => rank(b) - rank(a) || b.edited - a.edited)
 }
 
-export const folderPath = (d: Doc, id: string | null): string => {
-  const f = d.folders.find((x) => x.id === id)
-  if (!f) return 'No folder'
-  const p = f.parent ? d.folders.find((x) => x.id === f.parent) : null
-  return p ? p.name + ' / ' + f.name : f.name
-}
-
 const TASK = /^(\s*)- \[ \] (.*)$/
 const DATE = /@(\d{4}-\d{2}-\d{2})/
 /* What a note says about itself (its open tasks, tags, [[links]] and list preview), worked out once
@@ -222,6 +215,21 @@ export const dayLabel = (iso: string, today = TODAY()) => {
 const withNote = (id: string, f: (n: Note) => Note) =>
   set({ doc: { ...state.doc, notes: state.doc.notes.map((n) => (n.id === id ? f(n) : n)) } })
 
+/** For a change to what notes and folders are called or where they are: the [[links]] go along. */
+type Bodies = Map<string, [before: string, after: string]>
+/** Returns the notes whose links it changed. Its undo hands them back as `undo`: two notes may have shared a path
+ *  meanwhile, and then a link's text no longer says which of them it was on. */
+function setPlaces(doc: Doc, next: Partial<State> = {}, undo?: Bodies): Bodies {
+  const was = new Map(state.doc.notes.map((n) => [n.id, n.body]))
+  const placed = followLinks(state.doc, doc), changed: Bodies = new Map()
+  placed.notes.forEach((n, i) => { if (n !== doc.notes[i]) changed.set(n.id, [doc.notes[i].body, n.body]) })
+  const back = (n: Note) => { const u = undo?.get(n.id); return u && was.get(n.id) === u[1] ? { ...n, body: u[0] } : n }
+  set({ ...next, doc: undo?.size ? { ...placed, notes: placed.notes.map(back) } : placed })
+  return changed
+}
+const placeNote = (id: string, folder: string | null, edited?: number, undo?: Bodies) =>
+  setPlaces({ ...state.doc, notes: state.doc.notes.map((n) => (n.id === id ? { ...n, folder, ...(edited && { edited }) } : n)) }, {}, undo)
+
 export const setUi = (p: Partial<Ui>) => set({ ui: { ...state.ui, ...p } })
 export const setView = (view: View) => {
   const s = { ...state, view, q: '' }
@@ -241,7 +249,7 @@ export const select = (id: string | null) => {
 
 export function create(title: string, folder: string | null = state.view.kind === 'notes' ? state.view.folder : null, text = '') {
   const n: Note = { id: uid(), body: `# ${title.trim()}\n\n${text}`, folder, due: null, created: now(), edited: now() }
-  set({ doc: { ...state.doc, notes: [n, ...state.doc.notes] }, sel: n.id, q: '', view: state.view.kind === 'notes' ? state.view : notesView })
+  setPlaces({ ...state.doc, notes: [n, ...state.doc.notes] }, { sel: n.id, q: '', view: state.view.kind === 'notes' ? state.view : notesView })
   return n.id
 }
 export const setBody = (id: string, body: string) => withNote(id, (n) => (n.body === body ? n : { ...n, body, edited: now() }))
@@ -267,8 +275,6 @@ export function moveLines(from: string, was: string, to: string, text: string) {
     undoBodies(new Map([[from, [was, left]], [to, [before, body]]]))()
   })
 }
-/** A note by where it is: "Projects / kova / ideas". */
-export const pathOf = (d: Doc, n: Note) => (n.folder ? folderPath(d, n.folder) + ' / ' : '') + (titleOf(n) || 'Untitled')
 export const setTitle = (id: string, title: string) => withNote(id, (n) => {
   const rest = n.body.includes('\n') ? n.body.slice(n.body.indexOf('\n')) : '\n\n'
   return { ...n, body: '# ' + title + rest, edited: now() }
@@ -311,8 +317,8 @@ export const closeToast = () => set({ toast: null })
 export function move(id: string, folder: string | null) {
   const was = state.doc.notes.find((n) => n.id === id)?.folder ?? null
   if (was === folder) return
-  withNote(id, (n) => ({ ...n, folder, edited: now() }))
-  toast('Moved to ' + folderPath(state.doc, folder), () => { withNote(id, (n) => ({ ...n, folder: was })); closeToast() })
+  const links = placeNote(id, folder, now())
+  toast('Moved to ' + folderPath(state.doc, folder), () => { placeNote(id, was, undefined, links); closeToast() })
 }
 /** A copy beside it, titled "… copy", opened. */
 export function duplicate(id: string) {
@@ -320,7 +326,7 @@ export function duplicate(id: string) {
   if (!n) return
   const t = titleOf(n)
   const c: Note = { ...n, id: uid(), body: `# ${t || 'Untitled'} copy` + (n.body.includes('\n') ? n.body.slice(n.body.indexOf('\n')) : '\n\n'), created: now(), edited: now() }
-  set({ doc: { ...state.doc, notes: [c, ...state.doc.notes] }, sel: c.id })
+  setPlaces({ ...state.doc, notes: [c, ...state.doc.notes] }, { sel: c.id })
 }
 export function remove(id: string) {
   const n = state.doc.notes.find((x) => x.id === id)
@@ -338,35 +344,31 @@ export const undoBodies = (was: Map<string, [before: string, after: string]>) =>
   if (n_) closeToast(); else toast('Changed since then, so not undone. Older versions are in History.')
 }
 
-/** A note renamed from `from` to `to`: every [[from]] in other notes follows it. Not when another
- *  note still has the old title, whose links those are now. */
+/** A note renamed from `from` to `to`: the links to it follow. So do links to another note that already
+ *  had the new title: those get its path. */
 export function relinkAll(id: string, from: string, to: string) {
-  if (!from || !to || from.toLowerCase() === to.toLowerCase()) return
-  if (live(state.doc).some((n) => n.id !== id && titleOf(n).toLowerCase() === from.toLowerCase())) return
-  const was = new Map<string, [string, string]>()
-  const notes = state.doc.notes.map((n) => {
-    if (n.deletedAt) return n
-    const body = relink(n.body, from, to)
-    if (body === n.body) return n
-    was.set(n.id, [n.body, body])
-    // their words did not change, only where a link points: no note jumps to the top of the list
-    return { ...n, body }
-  })
+  if (!to || from.toLowerCase() === to.toLowerCase()) return
+  const old = state.doc.notes
+  const doc = followLinks({ ...state.doc, notes: old.map((n) => (n.id === id ? { ...n, body: '# ' + from } : n)) }, state.doc)
+  const was = new Map(doc.notes.flatMap((n, i): [string, [string, string]][] => (n === old[i] ? [] : [[n.id, [old[i].body, n.body]]])))
   if (!was.size) return
-  set({ doc: { ...state.doc, notes } })
+  set({ doc })
   toast(`Updated links in ${was.size} note${was.size > 1 ? 's' : ''}`, undoBodies(was))
 }
 
-/** Turn the first plain mention of `title` in a note into a [[link]], keeping its words as they are. */
-export function linkMention(id: string, title: string) {
+/** Turn the first plain mention of `to` in a note into a [[link]], keeping its words as they are unless
+ *  another note has that title too: then the link is its path. */
+export function linkMention(id: string, to: Note) {
+  const title = titleOf(to), ref = linker(state.doc).ref(to)
   const n = state.doc.notes.find((x) => x.id === id)
   const m = n && mentionIn(n.body, title)
   if (!n || !m) return
-  const body = n.body.slice(0, m.at) + '[[' + n.body.slice(m.at, m.at + m.len) + ']]' + n.body.slice(m.at + m.len)
+  const body = n.body.slice(0, m.at) + '[[' + (ref === title ? n.body.slice(m.at, m.at + m.len) : ref) + ']]' + n.body.slice(m.at + m.len)
   withNote(id, (x) => ({ ...x, body }))
   toast(`Linked in “${titleOf(n) || 'Untitled'}”`, undoBodies(new Map([[id, [n.body, body]]])))
 }
-export const restore = (id: string) => withNote(id, (x) => { const { deletedAt: _, ...rest } = x; return rest })
+/** Out of the trash. A link that named another note by the title they share stays on that one. */
+export const restore = (id: string) => setPlaces({ ...state.doc, notes: state.doc.notes.map((x) => { if (x.id !== id) return x; const { deletedAt: _, ...rest } = x; return rest }) })
 
 export function addTag(id: string, raw: string) {
   const tag = raw.trim().replace(/^#/, '').toLowerCase().replace(/[^\p{L}\p{N}_-]/gu, '')
@@ -430,38 +432,33 @@ export function placeFolder(id: string, target: string, after: boolean) {
   const sibs = sortFolders(fs.filter((f) => (f.parent ?? null) === parent && f.id !== id))
   sibs.splice(sibs.findIndex((f) => f.id === target) + (after ? 1 : 0), 0, me)
   const order = new Map(sibs.map((f, i) => [f.id, i]))
-  set({ doc: { ...state.doc, folders: fs.map((f) => (order.has(f.id) ? { ...f, parent, order: order.get(f.id) } : f)) } })
+  setPlaces({ ...state.doc, folders: fs.map((f) => (order.has(f.id) ? { ...f, parent, order: order.get(f.id) } : f)) })
 }
 export const setFolderColor = (id: string, color: string | null) =>
   set({ doc: { ...state.doc, folders: state.doc.folders.map((f) => (f.id === id ? { ...f, color } : f)) } })
 export const renameFolder = (id: string, name: string) => {
   const n = name.trim()
-  if (n) set({ doc: { ...state.doc, folders: state.doc.folders.map((f) => (f.id === id ? { ...f, name: n } : f)) } })
+  if (n) setPlaces({ ...state.doc, folders: state.doc.folders.map((f) => (f.id === id ? { ...f, name: n } : f)) })
 }
 /** Its notes go to No folder and its sub-folders move up a level; Undo puts all of it back. */
 export function removeFolder(id: string) {
   const before = state.doc
   const f = before.folders.find((x) => x.id === id)
   if (!f) return
-  set({
-    doc: {
-      ...before,
-      folders: before.folders.filter((x) => x.id !== id).map((x) => (x.parent === id ? { ...x, parent: null } : x)),
-      notes: before.notes.map((n) => (n.folder === id ? { ...n, folder: null, edited: now() } : n)),
-    },
-    view: state.view.kind === 'notes' && state.view.folder === id ? notesView : state.view,
-  })
+  const links = setPlaces({
+    ...before,
+    folders: before.folders.filter((x) => x.id !== id).map((x) => (x.parent === id ? { ...x, parent: null } : x)),
+    notes: before.notes.map((n) => (n.folder === id ? { ...n, folder: null, edited: now() } : n)),
+  }, { view: state.view.kind === 'notes' && state.view.folder === id ? notesView : state.view })
   toast(`Deleted folder “${f.name}”`, () => {
     // put back exactly the folders and placements that were taken, leave everything else as it is now
     const d = state.doc
     const moved = new Set(before.notes.filter((n) => n.folder === id).map((n) => n.id))
-    set({
-      doc: {
-        ...d,
-        folders: [...d.folders.map((x) => (before.folders.find((b) => b.id === x.id)?.parent === id ? { ...x, parent: id } : x)), f],
-        notes: d.notes.map((n) => (moved.has(n.id) && n.folder === null ? { ...n, folder: id } : n)),
-      },
-    })
+    setPlaces({
+      ...d,
+      folders: [...d.folders.map((x) => (before.folders.find((b) => b.id === x.id)?.parent === id ? { ...x, parent: id } : x)), f],
+      notes: d.notes.map((n) => (moved.has(n.id) && n.folder === null ? { ...n, folder: id } : n)),
+    }, {}, links)
     closeToast()
   })
 }
