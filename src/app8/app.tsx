@@ -517,9 +517,9 @@ function NoteSheet({ s, note, find, focusRef, onBack }: { s: State, note: Note, 
   const title = titleOf(note)
   const links = useMemo(() => linker(s.doc), [s.doc])
   const back = live(s.doc).filter((n) => n.id !== note.id && factsOf(n).links.some((t) => links.to(t).includes(note)))
-  // notes that name this one without linking it
+  // notes that name this one without linking it; none when notes share its title, as the word says nothing about which
   // ponytail: scans every note on each edit, the cheap includes() first; index words if it ever lags
-  const mentions = useMemo(() => live(s.doc).filter((n) => n.id !== note.id && !back.includes(n) && factsOf(n).lower.includes(title.toLowerCase()) && mentionIn(n.body, title)),
+  const mentions = useMemo(() => links.shared(note) ? [] : live(s.doc).filter((n) => n.id !== note.id && !back.includes(n) && factsOf(n).lower.includes(title.toLowerCase()) && mentionIn(n.body, title)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [s.doc, note.id, title])
   const [refs, setRefs] = useState<{ x: number, y: number, up: true } | null>(null)

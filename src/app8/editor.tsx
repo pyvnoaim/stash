@@ -494,13 +494,12 @@ function picker(re: RegExp, items: (q: string) => Item[], to: (view: EditorView,
 
 /** The notes to link to but this one. Those that share a title each show their folder, and link by path. */
 const linkTargets = (id: string) => {
-  const { doc } = getState(), { ref } = linker(doc), seen = new Set<string>(), times = new Map<string, number>()
-  for (const n of live(doc)) { const t = titleOf(n).toLowerCase(); times.set(t, (times.get(t) ?? 0) + 1) }
+  const { doc } = getState(), { ref, shared } = linker(doc), seen = new Set<string>()
   return live(doc).flatMap((n) => {
     const label = titleOf(n), text = ref(n), key = text.toLowerCase()
     if (n.id === id || !label || seen.has(key)) return []
     seen.add(key)
-    return [{ label, text, ...(times.get(label.toLowerCase())! > 1 && { hint: folderPath(doc, n.folder) }) }]
+    return [{ label, text, ...(shared(n) && { hint: folderPath(doc, n.folder) }) }]
   })
 }
 const linkList = (targets: () => Item[]) => picker(/\[\[([^\]\n]*)$/, (q) => targets().filter((t) => t.text.toLowerCase().includes(q))

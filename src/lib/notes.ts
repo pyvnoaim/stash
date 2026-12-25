@@ -134,7 +134,7 @@ const linkable = (s: string) => s.replace(/[[\]]/g, '')
 
 /** What [[links]] mean in a document. `to`: the notes a link's text names, by path ("Projects / kova / todo")
  *  or else by title; several when notes share it. `ref`: the text that names a note, its title, or its
- *  path when the title alone would name another note too. */
+ *  path when the title alone would name another note too. `shared`: whether another note has its title. */
 export function linker(d: Places) {
   const paths = new Map<string, Note[]>(), titles = new Map<string, Note[]>()
   const put = (m: Map<string, Note[]>, name: string, n: Note) => { const k = linkable(name).toLowerCase(), l = m.get(k); if (l) l.push(n); else m.set(k, [n]) }
@@ -143,6 +143,7 @@ export function linker(d: Places) {
   const to = (text: string): Note[] => { const k = linkable(text).toLowerCase(); return paths.get(k) ?? titles.get(k) ?? [] }
   return {
     to,
+    shared: (n: Note) => (titles.get(linkable(name(n)).toLowerCase())?.length ?? 0) > 1,
     ref: (n: Note) => { const hit = to(name(n)); return linkable(hit.length === 1 && hit[0].id === n.id ? name(n) : pathOf(d, n)) },
   }
 }

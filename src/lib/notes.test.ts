@@ -98,6 +98,7 @@ assert.equal(resolveDay('31.02', '2026-12-01'), null)
   const l = linker(d)
   assert.equal(l.ref(d.notes[1]), 'Projects / kova / todo')
   assert.equal(l.ref(d.notes[0]), 'A')
+  assert.deepEqual(d.notes.map(l.shared), [false, true, true])
   assert.deepEqual(l.to('Projects / Kova / todo').map((n) => n.id), ['x'])
   assert.deepEqual(l.to('todo').map((n) => n.id), ['x', 'y'])
   // moved, its folder renamed, or renamed to a title of its own: the path link follows, the bare one stays
