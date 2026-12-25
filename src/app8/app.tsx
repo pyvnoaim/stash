@@ -1,7 +1,7 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import {
-  AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CircleCheck, Inbox, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, ListX, Lock, Palette, Phone, Pin, PinOff, CreditCard, Ellipsis, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, History, PanelLeft, Search, Settings2, Trash2, X, type LucideIcon,
+  AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CircleCheck, Inbox, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, CornerUpLeft, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, ListX, Lock, Palette, Phone, Pin, PinOff, CreditCard, Ellipsis, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, History, PanelLeft, Search, Settings2, Trash2, X, type LucideIcon,
 } from 'lucide-react'
 import { Editor, type ChipClick, type LinesMove } from './editor.tsx'
 import { mentionIn, resolveDay } from '../lib/notes.ts'
@@ -294,20 +294,22 @@ function Rail({ s, off, act, into }: { into: string | null, s: State, off: boole
 }
 
 /* ---------- a menu at the pointer, closed by any click elsewhere ---------- */
-function Menu({ at, onClose, children }: { at: { x: number, y: number }, onClose: () => void, children: React.ReactNode }) {
+function Menu({ at, onClose, children }: { at: { x: number, y: number, up?: boolean }, onClose: () => void, children: React.ReactNode }) {
   useEffect(() => {
     const close = () => onClose()
-    addEventListener('mousedown', close); addEventListener('blur', close)
-    return () => { removeEventListener('mousedown', close); removeEventListener('blur', close) }
+    // a field in the menu has its own Esc (it may only step back)
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !(e.target as HTMLElement).closest?.('input')) onClose() }
+    addEventListener('mousedown', close); addEventListener('blur', close); addEventListener('keydown', esc)
+    return () => { removeEventListener('mousedown', close); removeEventListener('blur', close); removeEventListener('keydown', esc) }
   }, [onClose])
-  // kept on screen: measured once drawn, then nudged in from the right and bottom edges
+  // kept on screen: measured once drawn, then nudged in from the right and bottom edges. `up` stands it on `at` instead
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState(at)
   useLayoutEffect(() => {
     const r = ref.current!.getBoundingClientRect()
     setPos({ x: Math.max(8, Math.min(at.x, innerWidth - r.width - 8)), y: Math.max(8, Math.min(at.y, innerHeight - r.height - 8)) })
   }, [at])
-  return <div ref={ref} className="menu" role="menu" style={{ left: pos.x, top: pos.y }} onMouseDown={(e) => e.stopPropagation()}>{children}</div>
+  return <div ref={ref} className="menu" role="menu" style={at.up ? { left: pos.x, bottom: innerHeight - at.y } : { left: pos.x, top: pos.y }} onMouseDown={(e) => e.stopPropagation()}>{children}</div>
 }
 
 /** Every folder in the sidebar's order, each sub-folder under its parent, with a field to find one. */
@@ -514,13 +516,12 @@ function NoteSheet({ s, note, find, focusRef, onBack }: { s: State, note: Note, 
   const tags = tagsOf(note.body)
   const title = titleOf(note)
   const back = live(s.doc).filter((n) => n.id !== note.id && factsOf(n).links.includes(title.toLowerCase()))
-  // notes that name this one without linking it; 10 at first, the rest one click away
-  const [allMentions, setAllMentions] = useState(false)
+  // notes that name this one without linking it
   // ponytail: scans every note on each edit, the cheap includes() first; index words if it ever lags
   const mentions = useMemo(() => live(s.doc).filter((n) => n.id !== note.id && !back.includes(n) && factsOf(n).lower.includes(title.toLowerCase()) && mentionIn(n.body, title)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [s.doc, note.id, title])
-  useEffect(() => setAllMentions(false), [note.id])
+  const [refs, setRefs] = useState<{ x: number, y: number, up: true } | null>(null)
   /* the title as it was when you started typing in it: leaving the field renames its links. Also when
      the sheet goes away with the field still focused (⌘N opens another note): React sends no blur then */
   const count = words(textOf(note))
@@ -615,30 +616,38 @@ function NoteSheet({ s, note, find, focusRef, onBack }: { s: State, note: Note, 
             if (moving.cut()) moveLines(note.id, was, to, moving.text); else toast('The text changed, so nothing was moved')
           }} /></div></Menu>}
         </div>
-        <footer className="nfoot">
-          {back.length > 0 && <>
-            <span className="nl">Linked from</span>
-            <div>{back.map((b) => <span key={b.id} className="nv"><button type="button" className="nb" onClick={() => select(b.id)}><Icon d={P.notes} size={13} /><span className="one">{titleOf(b) || 'Untitled'}</span></button></span>)}</div>
-          </>}
-          {mentions.length > 0 && <>
-            <span className="nl">Mentioned in</span>
-            <div>
-              {(allMentions ? mentions : mentions.slice(0, 5)).map((m) => (
-                <span key={m.id} className="nv">
-                  <button type="button" className="nb" onClick={() => select(m.id)}><Icon d={P.notes} size={13} /><span className="one">{titleOf(m) || 'Untitled'}</span></button>
-                  <button type="button" className="nb quiet" title="Make it a link to this note" aria-label={`Make it a link in ${titleOf(m) || 'Untitled'}`} onClick={() => linkMention(m.id, title)}><Icon d={Link2} size={13} /></button>
-                </span>
-              ))}
-              {!allMentions && mentions.length > 5 && <button type="button" className="nb quiet" onClick={() => setAllMentions(true)}>Show all {mentions.length}</button>}
-            </div>
-          </>}
-          <span className="nl">Edited</span>
-          <div className="nv">
-            <button type="button" className="nb quiet" title={`Older versions. Created ${new Date(note.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`} aria-haspopup="dialog" onClick={() => setHist(true)}><Icon d={History} size={13} /><span>{ago(note.edited)}</span></button>
-            {count > 0 && <span className="nc">{count} {count === 1 ? 'word' : 'words'}</span>}
-          </div>
-        </footer>
       </div>
+      <footer className="statbar">
+        {back.length + mentions.length > 0 && (
+          <button
+            type="button" className="pc" aria-haspopup="menu" aria-expanded={!!refs}
+            // or the menu closes on the way down and the click opens it again
+            onMouseDown={(e) => { if (refs) e.nativeEvent.stopPropagation() }}
+            onClick={(e) => { const at = e.currentTarget.getBoundingClientRect(); setRefs(refs ? null : { x: at.left, y: at.top - 6, up: true }) }}
+          >
+            <Icon d={CornerUpLeft} size={14} />
+            <span>{[back.length && `${back.length} ${back.length === 1 ? 'link' : 'links'}`, mentions.length && `${mentions.length} ${mentions.length === 1 ? 'mention' : 'mentions'}`].filter(Boolean).join(', ')}</span>
+          </button>
+        )}
+        <span style={{ flex: 1 }} />
+        {count > 0 && <span className="nc">{count} {count === 1 ? 'word' : 'words'}</span>}
+        <button type="button" className="pc" title={`Older versions. Created ${new Date(note.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`} aria-label={`Older versions, edited ${ago(note.edited)}`} aria-haspopup="dialog" onClick={() => setHist(true)}><Icon d={History} size={14} /><span>{ago(note.edited)}</span></button>
+      </footer>
+      {refs && back.length + mentions.length > 0 && (
+        <Menu at={refs} onClose={() => setRefs(null)}>
+          <div className="opts scroll refs">
+            {back.length > 0 && <div className="lab">Linked from</div>}
+            {back.map((b) => <button key={b.id} type="button" role="menuitem" onClick={() => select(b.id)}><Icon d={P.notes} size={14} /><span className="one">{titleOf(b) || 'Untitled'}</span></button>)}
+            {mentions.length > 0 && <div className="lab">Mentioned in</div>}
+            {mentions.map((m) => (
+              <div key={m.id} className="ref">
+                <button type="button" role="menuitem" onClick={() => select(m.id)}><Icon d={P.notes} size={14} /><span className="one">{titleOf(m) || 'Untitled'}</span></button>
+                <button type="button" role="menuitem" className="mk" title="Make it a link to this note" aria-label={`Make it a link in ${titleOf(m) || 'Untitled'}`} onClick={() => linkMention(m.id, title)}><Icon d={Link2} size={14} /></button>
+              </div>
+            ))}
+          </div>
+        </Menu>
+      )}
       {hist && <HistoryBox note={note} onClose={() => setHist(false)} />}
     </article>
   )

@@ -204,15 +204,15 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 .tagx .del { display: grid; place-items: center; width: 20px; padding: 0; }
 @media (hover: hover) { .tagx .del:hover, .pcx:hover { color: var(--fg); } }
 .tagin { width: 96px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--fg); outline: none; font-size: 13px; }
-/* under the text, in its column: what it is on the left, the value on the right */
-.nfoot { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 2px 8px; width: 100%; max-width: 66ch; margin: 40px auto 0 0; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font-variant-numeric: tabular-nums; }
-.nfoot > * { min-width: 0; font-size: 12px; line-height: 24px; }
-.nv { display: flex; align-items: center; min-width: 0; }
-.nb { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--fg); cursor: pointer; transition: background-color 240ms var(--ease), color 240ms var(--ease); }
-.nb svg { flex: none; color: var(--muted); }
-.nb.quiet { flex: none; color: var(--muted); }
-.nc { margin-left: auto; }
-@media (hover: hover) { .nb:hover { background: var(--hover); color: var(--fg); } }
+/* the bar along the sheet's bottom edge, lined up with the text; it stays put while the note scrolls */
+.statbar { flex: none; display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 calc(clamp(20px, 5vw, 72px) - 8px); border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; line-height: 1; font-variant-numeric: tabular-nums; }
+.small .statbar { padding: 0 10px; }
+.nc { padding: 0 8px; }
+.menu .refs { width: min(300px, calc(100vw - 24px)); }
+.menu .refs svg { flex: none; color: var(--muted); }
+.ref { display: flex; }
+.ref > :first-child { flex: 1; min-width: 0; }
+.menu .ref .mk { flex: none; justify-content: center; width: 32px; padding: 0; }
 .lnk { padding: 0; border: 0; background: none; color: var(--fg); cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; text-decoration-color: color-mix(in oklab, var(--fg) 30%, transparent); }
 
 /* CodeMirror, styled as you type */
