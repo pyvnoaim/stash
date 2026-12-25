@@ -1,7 +1,7 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import {
-  AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CircleCheck, Inbox, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, ListX, Lock, Palette, Phone, Pin, PinOff, CreditCard, Ellipsis, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, Trash2, X, type LucideIcon,
+  AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CircleCheck, Inbox, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, ListX, Lock, Palette, Phone, Pin, PinOff, CreditCard, Ellipsis, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, History, PanelLeft, Search, Settings2, Trash2, X, type LucideIcon,
 } from 'lucide-react'
 import { Editor, type ChipClick, type LinesMove } from './editor.tsx'
 import { mentionIn, resolveDay } from '../lib/notes.ts'
@@ -616,26 +616,26 @@ function NoteSheet({ s, note, find, focusRef, onBack }: { s: State, note: Note, 
           }} /></div></Menu>}
         </div>
         <footer className="nfoot">
-          {back.length > 0 && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'baseline' }}>
-              <span>Linked from</span>
-              {back.map((b) => <button key={b.id} type="button" className="lnk" onClick={() => select(b.id)}>{titleOf(b)}</button>)}
-            </div>
-          )}
-          {mentions.length > 0 && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'baseline' }}>
-              <span>Mentioned in</span>
-              {(allMentions ? mentions : mentions.slice(0, 10)).map((m) => (
-                <span key={m.id} className="mention">
-                  <button type="button" className="lnk" onClick={() => select(m.id)}>{titleOf(m) || 'Untitled'}</button>
-                  <button type="button" className="lnk mlink" onClick={() => linkMention(m.id, title)} aria-label={`Make it a link in ${titleOf(m) || 'Untitled'}`}>Make it a link</button>
+          {back.length > 0 && <>
+            <span className="nl">Linked from</span>
+            <div>{back.map((b) => <span key={b.id} className="nv"><button type="button" className="nb" onClick={() => select(b.id)}><Icon d={P.notes} size={13} /><span className="one">{titleOf(b) || 'Untitled'}</span></button></span>)}</div>
+          </>}
+          {mentions.length > 0 && <>
+            <span className="nl">Mentioned in</span>
+            <div>
+              {(allMentions ? mentions : mentions.slice(0, 5)).map((m) => (
+                <span key={m.id} className="nv">
+                  <button type="button" className="nb" onClick={() => select(m.id)}><Icon d={P.notes} size={13} /><span className="one">{titleOf(m) || 'Untitled'}</span></button>
+                  <button type="button" className="nb quiet" title="Make it a link to this note" aria-label={`Make it a link in ${titleOf(m) || 'Untitled'}`} onClick={() => linkMention(m.id, title)}><Icon d={Link2} size={13} /></button>
                 </span>
               ))}
-              {!allMentions && mentions.length > 10 && <button type="button" className="lnk" onClick={() => setAllMentions(true)}>Show all {mentions.length}</button>}
+              {!allMentions && mentions.length > 5 && <button type="button" className="nb quiet" onClick={() => setAllMentions(true)}>Show all {mentions.length}</button>}
             </div>
-          )}
-          <div className="nfoot-row">
-            <span>Edited {ago(note.edited).replace(/^(Just|Yesterday)/, (w) => w.toLowerCase())} · <button type="button" className="lnk" onClick={() => setHist(true)}>History</button> · Created {new Date(note.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}{count > 0 && ` · ${count} ${count === 1 ? 'word' : 'words'}`}</span>
+          </>}
+          <span className="nl">Edited</span>
+          <div className="nv">
+            <button type="button" className="nb quiet" title={`Older versions. Created ${new Date(note.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`} aria-haspopup="dialog" onClick={() => setHist(true)}><Icon d={History} size={13} /><span>{ago(note.edited)}</span></button>
+            {count > 0 && <span className="nc">{count} {count === 1 ? 'word' : 'words'}</span>}
           </div>
         </footer>
       </div>

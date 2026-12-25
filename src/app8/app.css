@@ -204,10 +204,15 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 .tagx .del { display: grid; place-items: center; width: 20px; padding: 0; }
 @media (hover: hover) { .tagx .del:hover, .pcx:hover { color: var(--fg); } }
 .tagin { width: 96px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--fg); outline: none; font-size: 13px; }
-.nfoot-row .lnk { color: inherit; }
-@media (hover: hover) { .nfoot-row .lnk:hover { color: var(--fg); } }
-
-.nfoot { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 66ch; margin: 48px auto 0 0; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+/* under the text, in its column: what it is on the left, the value on the right */
+.nfoot { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 2px 8px; width: 100%; max-width: 66ch; margin: 40px auto 0 0; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font-variant-numeric: tabular-nums; }
+.nfoot > * { min-width: 0; font-size: 12px; line-height: 24px; }
+.nv { display: flex; align-items: center; min-width: 0; }
+.nb { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--fg); cursor: pointer; transition: background-color 240ms var(--ease), color 240ms var(--ease); }
+.nb svg { flex: none; color: var(--muted); }
+.nb.quiet { flex: none; color: var(--muted); }
+.nc { margin-left: auto; }
+@media (hover: hover) { .nb:hover { background: var(--hover); color: var(--fg); } }
 .lnk { padding: 0; border: 0; background: none; color: var(--fg); cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; text-decoration-color: color-mix(in oklab, var(--fg) 30%, transparent); }
 
 /* CodeMirror, styled as you type */
@@ -389,7 +394,7 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 .subs-total { margin: 10px 0 0; color: var(--muted); font-variant-numeric: tabular-nums; }
 .subs-total b { color: var(--fg); font: 600 22px/1 var(--display); letter-spacing: -0.01em; margin-right: 4px; }
 
-/* ---------- linking: the [[ list, and the "Link" beside a mention ---------- */
+/* ---------- linking: the [[ list ---------- */
 .ed .cm-editor .cm-tooltip { border: 0; background: none; }
 /* the bar over selected text */
 .fmt { padding: 4px; background: var(--pop); border-radius: 12px; box-shadow: var(--pop-edge); font: 14px/1 var(--font); }
@@ -406,10 +411,6 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 .cm-links-o span { margin-left: auto; color: var(--muted); font-size: 13px; }
 .cm-links-o:hover { background: var(--hover); }
 .cm-links-o[aria-selected="true"] { background: var(--sel); }
-.mention { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-.mention .lnk { text-align: left; }
-.mlink { color: var(--muted); transition: color 240ms var(--ease); }
-@media (hover: hover) { .mlink:hover { color: var(--fg); } }
 
 /* ---------- folder colours: clear, one lightness per theme; shown only on a folder's icon and as a dot ---------- */
 :root {
