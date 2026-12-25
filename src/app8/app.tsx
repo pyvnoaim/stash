@@ -615,7 +615,6 @@ function NoteSheet({ s, note, find, focusRef, onBack }: { s: State, note: Note, 
             if (moving.cut()) moveLines(note.id, was, to, moving.text); else toast('The text changed, so nothing was moved')
           }} /></div></Menu>}
         </div>
-        {/* outside the text's measure: the info row spans the sheet, its halves in the corners */}
         <footer className="nfoot">
           {back.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'baseline' }}>
@@ -629,15 +628,14 @@ function NoteSheet({ s, note, find, focusRef, onBack }: { s: State, note: Note, 
               {(allMentions ? mentions : mentions.slice(0, 10)).map((m) => (
                 <span key={m.id} className="mention">
                   <button type="button" className="lnk" onClick={() => select(m.id)}>{titleOf(m) || 'Untitled'}</button>
-                  <button type="button" className="mlink" onClick={() => linkMention(m.id, title)} aria-label={`Link from ${titleOf(m) || 'Untitled'}`}>Link</button>
+                  <button type="button" className="lnk mlink" onClick={() => linkMention(m.id, title)} aria-label={`Make it a link in ${titleOf(m) || 'Untitled'}`}>Make it a link</button>
                 </span>
               ))}
               {!allMentions && mentions.length > 10 && <button type="button" className="lnk" onClick={() => setAllMentions(true)}>Show all {mentions.length}</button>}
             </div>
           )}
           <div className="nfoot-row">
-            <span>Edited {ago(note.edited).replace(/^(Just|Yesterday)/, (w) => w.toLowerCase())} · <button type="button" className="lnk" onClick={() => setHist(true)}>History</button> · Created {new Date(note.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-            {count > 0 && <span>{count} {count === 1 ? 'word' : 'words'}</span>}
+            <span>Edited {ago(note.edited).replace(/^(Just|Yesterday)/, (w) => w.toLowerCase())} · <button type="button" className="lnk" onClick={() => setHist(true)}>History</button> · Created {new Date(note.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}{count > 0 && ` · ${count} ${count === 1 ? 'word' : 'words'}`}</span>
           </div>
         </footer>
       </div>

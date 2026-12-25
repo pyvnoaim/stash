@@ -207,10 +207,7 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 .nfoot-row .lnk { color: inherit; }
 @media (hover: hover) { .nfoot-row .lnk:hover { color: var(--fg); } }
 
-.nfoot { display: flex; flex-direction: column; gap: 6px; width: 100%; margin-top: 48px; color: color-mix(in oklab, var(--muted) 75%, transparent); font-size: 12px; font-variant-numeric: tabular-nums; }
-/* links stay in the text's column; the info row spans the sheet, one half in each corner */
-.nfoot > :not(.nfoot-row) { width: 100%; max-width: 66ch; margin-inline: 0 auto; }
-.nfoot-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
+.nfoot { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 66ch; margin: 48px auto 0 0; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .lnk { padding: 0; border: 0; background: none; color: var(--fg); cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; text-decoration-color: color-mix(in oklab, var(--fg) 30%, transparent); }
 
 /* CodeMirror, styled as you type */
@@ -409,9 +406,10 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 .cm-links-o span { margin-left: auto; color: var(--muted); font-size: 13px; }
 .cm-links-o:hover { background: var(--hover); }
 .cm-links-o[aria-selected="true"] { background: var(--sel); }
-.mention { display: inline-flex; align-items: baseline; gap: 6px; }
-.mlink { padding: 0; border: 0; background: none; color: inherit; font-size: 11px; cursor: pointer; transition: color 240ms var(--ease); }
-.mlink:hover { color: var(--fg); }
+.mention { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.mention .lnk { text-align: left; }
+.mlink { color: var(--muted); transition: color 240ms var(--ease); }
+@media (hover: hover) { .mlink:hover { color: var(--fg); } }
 
 /* ---------- folder colours: clear, one lightness per theme; shown only on a folder's icon and as a dot ---------- */
 :root {

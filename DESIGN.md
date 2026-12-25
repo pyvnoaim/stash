@@ -63,7 +63,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   Heading, Bullet, Checkbox, Link and Move to (the lines go into another
   note's list, code, headings and paragraphs to its end as they stand, with Undo). A link pasted onto
   words makes them the link. A click on a date chip opens the same picker as Date. At the end: "Linked from",
-  "Mentioned in" (notes that name this one without a link, each with Link to make it one), then one
+  "Mentioned in" (notes that name this one without a link, each with "Make it a link"), then one
   info line, whose History opens the note's older versions to read or restore.
 - **Menus**: a right-click on a note gives Copy link, Duplicate, Move to and Delete note. Dates and
   folders are picked in Stash's own popovers, never the system's: type a day (`fri`, `3 jan`, `2w`) or
