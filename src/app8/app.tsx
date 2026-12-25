@@ -4,18 +4,17 @@ import {
   AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CircleCheck, Inbox, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, ListX, Lock, Palette, Phone, Pin, PinOff, CreditCard, Ellipsis, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, PanelLeft, Search, Settings2, Trash2, X, type LucideIcon,
 } from 'lucide-react'
 import { Editor, type ChipClick, type LinesMove } from './editor.tsx'
-import * as core from '../lib/core.ts'
-import { addDays } from '../lib/parse.ts'
 import { mentionIn, resolveDay } from '../lib/notes.ts'
 import { clearTicked, found, snippet } from '../lib/format.ts'
 import { sending, signIn, unsent } from './sync.ts'
 import { BotsSheet, useHasBots } from './bots.tsx'
+import { SubsSheet } from './subs.tsx'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingMode, type Clip, type WritingMode } from './mac.ts'
 import { patterns, type Kept, drills, sameSentence } from '../lib/writing.ts'
 import {
-  addFolder, addTo, isTodo, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addSub, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, flushDoc, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, removeSub, renameFolder, updateSub, create, dayLabel, folderPath, getState, importDoc, readBackup, live, move,
+  addFolder, addTo, isTodo, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, flushDoc, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, renameFolder, create, dayLabel, folderPath, getState, importDoc, readBackup, live, move,
   linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
-  useStore, visibleNotes, type Doc, type Note, type State, type Sub,
+  useStore, visibleNotes, type Doc, type Note, type State,
 } from './store.ts'
 
 /* ---------- icons: Lucide, one outline set, the stroke matched to the text beside it ---------- */
@@ -928,118 +927,6 @@ function ClipPreview({ c, hidden, onReveal, onCopy, onRemove, arm, onClear }: { 
         </div>
       </div>
     </section>
-  )
-}
-
-const money = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'EUR' })
-const CYCLES = ['weekly', 'monthly', 'quarterly', 'yearly'] as const
-const PER: Record<(typeof CYCLES)[number], string> = { weekly: '/wk', monthly: '/mo', quarterly: '/qtr', yearly: '/yr' }
-
-/** One subscription being changed, or a new one (`sub` null). It is kept as a draft and saved once, on Done, Enter or
- *  leaving, so its row does not move to another group mid-word and "up from" names the price it really had. */
-function SubEdit({ sub, kind, onClose }: { sub: Sub | null, kind: Sub['kind'], onClose: () => void }) {
-  const from = useRef(sub)
-  const [d, setD] = useState({ name: sub?.name ?? '', cost: sub?.cost ? String(sub.cost) : '', cycle: sub?.cycle ?? 'monthly' as Sub['cycle'], due: sub?.due ?? null })
-  const [pop, setPop] = useState<{ x: number, y: number } | null>(null)
-  const draft = useRef<typeof d | null>(d)
-  if (draft.current) draft.current = d
-  const save = useRef(() => {
-    const now = draft.current, was = from.current
-    if (!now) return
-    const next = { ...now, name: now.name.trim() || was?.name || '', cost: Math.max(0, Number(now.cost) || 0) }
-    if (!was) { if (next.name) from.current = addSub({ kind, ...next }); return }
-    // only what was changed here: the rest may have moved on another device
-    const p = Object.fromEntries(Object.entries(next).filter(([k, v]) => v !== was[k as keyof Sub])) as Partial<Sub>
-    if (Object.keys(p).length) { updateSub(was.id, p); from.current = { ...was, ...p } }
-  }).current
-  useEffect(() => {
-    const hide = () => save()
-    // before sync's own listener, which sends what is there when the window goes. Not when it is only hidden:
-    // someone looking up the price in another tab is not done
-    addEventListener('beforeunload', hide, true)
-    return () => { removeEventListener('beforeunload', hide, true); save() }
-  }, [save])
-  // Enter and Esc need the focus in here: when a row opens, and when the date picker that had it closes
-  const form = useRef<HTMLFormElement>(null)
-  useEffect(() => { if (!pop && !form.current?.contains(document.activeElement)) form.current?.focus({ preventScroll: true }) }, [pop])
-  const drop = () => { draft.current = null; onClose() }
-  const label = kind === 'expense' ? 'Next charge' : 'Next payday'
-  return (
-    <>
-      <form ref={form} tabIndex={-1} noValidate className="srow subedit" onSubmit={(e) => { e.preventDefault(); onClose() }}
-        onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); drop() } else if (e.key === 'Enter' && e.target === e.currentTarget) onClose() }}>
-        <label className="f wide">Name<input autoFocus={!sub?.name} value={d.name} placeholder={kind === 'expense' ? 'Netflix' : 'Salary'} onChange={(e) => setD({ ...d, name: e.target.value })} /></label>
-        <label className="f">Cost<input type="number" inputMode="decimal" step="0.01" min="0" value={d.cost} placeholder="0.00" onChange={(e) => setD({ ...d, cost: e.target.value })} /></label>
-        <label className="f">Every<select value={d.cycle} onChange={(e) => setD({ ...d, cycle: e.target.value as Sub['cycle'] })}>{CYCLES.map((c) => <option key={c} value={c}>{c === 'weekly' ? 'Week' : c === 'monthly' ? 'Month' : c === 'quarterly' ? 'Quarter' : 'Year'}</option>)}</select></label>
-        <div className="f">{label}<button type="button" className="day" aria-label={label} aria-haspopup="dialog" aria-expanded={!!pop}
-          onMouseDown={(e) => { if (pop) e.stopPropagation() }}
-          onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPop(pop ? null : { x: r.left, y: r.bottom + 6 }) }}><Icon d={P.week} size={14} />{d.due ? new Date(d.due + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : 'No date'}</button></div>
-        <div className="f acts">
-          <button type="submit" className="btn">Done</button>
-          <button type="button" className="btn del" onClick={() => { if (from.current) removeSub(from.current.id); drop() }}>{sub ? 'Delete' : 'Cancel'}</button>
-        </div>
-      </form>
-      {/* outside the form: Enter in it picks a day, and does not close the box */}
-      {pop && <DatePop at={pop} value={d.due} onPick={(due) => setD({ ...d, due })} onClose={() => setPop(null)} />}
-    </>
-  )
-}
-
-/** Subscriptions: what goes out (or comes in) each month, the next charge of each, edited in place. */
-function SubsSheet({ s }: { s: State }) {
-  const [kind, setKind] = useState<'expense' | 'income'>('expense')
-  const [open, setOpen] = useState<string | null>(null)
-  // the group a row was opened in: it stays there until it is closed, whatever changes meanwhile
-  const [held, setHeld] = useState('')
-  const list = s.doc.subs.filter((x) => x.kind === kind)
-    .map((x) => ({ x, next: core.nextCharge(x) }))
-    .sort((a, b) => (a.next ?? '9999').localeCompare(b.next ?? '9999') || a.x.name.localeCompare(b.x.name))
-  const total = (k: Sub['kind']) => s.doc.subs.reduce((n, x) => n + (x.kind === k ? core.monthlyCost(x) : 0), 0)
-  const month = total(kind), income = total('income'), left = Math.round((income - total('expense')) * 100) / 100
-  const count = (k: string) => s.doc.subs.filter((x) => x.kind === k).length
-  const today = TODAY(), monthEnd = today.slice(0, 8) + '31', week = addDays(today, 7)
-  const when = (next: string | null) => !next ? 'none' : next <= week ? 'week' : next <= monthEnd ? 'month' : 'later'
-  const groups = (['week', 'month', 'later', 'none'] as const).map((key) => {
-    const rows = list.filter((r) => (r.x.id === open ? held : when(r.next)) === key)
-    return { key, rows, label: { week: 'Next 7 days', month: 'Later this month', later: 'Later', none: 'No date' }[key], sum: rows.reduce((n, r) => n + r.x.cost, 0) }
-  }).filter((g) => g.rows.length)
-  return (
-    <section className="sheet" aria-label="Subscriptions"><div className="sheet-scroll scroll">
-      <div className="set">
-        <div className="subs-head">
-          <div>
-            <h1>Subscriptions</h1>
-            <p className="subs-total"><b>{money.format(month)}</b> a month · {money.format(month * 12)} a year</p>
-            {income > 0 && count('expense') > 0 && <p className="subs-left">{left >= 0 ? `${money.format(left)} a month left of your income` : `${money.format(-left)} a month more than comes in`}</p>}
-          </div>
-          <div className="seg" role="group" aria-label="Which side" style={{ margin: 0 }}>
-          {(['expense', 'income'] as const).map((k) => (
-            <button key={k} type="button" aria-pressed={kind === k} className={kind === k ? 'on' : ''} onClick={() => { setKind(k); setOpen(null) }}>{k === 'expense' ? 'Expenses' : 'Income'} <span className="muted">{count(k)}</span></button>
-            ))}
-          </div>
-        </div>
-        {groups.map((g) => (
-          <div key={g.key}>
-            <div className="group-head subs-gh"><span>{g.label}</span><span>{money.format(g.sum)}</span></div>
-            <div className="group subs">
-              {g.rows.map(({ x, next }) => open === x.id ? (
-                <SubEdit key={x.id} sub={x} kind={kind} onClose={() => setOpen(null)} />
-              ) : (
-                <button key={x.id} type="button" className="srow subrow" onClick={() => { setOpen(x.id); setHeld(g.key) }}
-                  title={x.cycle === 'monthly' ? undefined : `${money.format(core.monthlyCost(x))} a month`}>
-                  <span className="one sname">{x.name || 'Untitled'}{x.was !== undefined && x.was < x.cost && <small className="up"> up from {money.format(x.was)}</small>}</span>
-                  <span className="swhen">{next ? dayLabel(next) : ''}</span>
-                  <span className="amt">{money.format(x.cost)}<small>{PER[x.cycle]}</small></span>
-                </button>
-              ))}
-            </div>
-          </div>
-        ))}
-        {open === 'new' && <div className="group subs"><SubEdit sub={null} kind={kind} onClose={() => setOpen(null)} /></div>}
-        {!list.length && open !== 'new' && <p className="muted">{kind === 'expense' ? 'No subscriptions yet.' : 'No income yet.'}</p>}
-        {open !== 'new' && <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => setOpen('new')}>{kind === 'expense' ? 'Add subscription' : 'Add income'}</button>}
-      </div>
-    </div></section>
   )
 }
 

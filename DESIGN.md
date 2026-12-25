@@ -21,6 +21,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 - Folder colours (`--f-red`…, eight clear ones, set per theme) are the one exception, and only as a
   mark: the folder's icon (sidebar, the note list's rows, the note's Folder chip). Never a fill or a text colour. A sub-folder without its own
   takes its parent's. Picked from the folder's right-click menu.
+- Subscription tiles are the other: a filled square in the subscription's colour with a white picture, and its slice or bar in Costs and Year.
 - `--red` is a passed date, a delete or a loss.
 - Hover is a faint fill (`--hover`), selection a slightly stronger one (`--sel`). No side bars, ever.
 
@@ -71,14 +72,19 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 - **Keys**: `⌘F` search, `⌘N` a new note, `⌘D` today's note, `⌘\` sidebar, `⌘⌫` delete the open note
   while not typing, Esc from a note back to search.
 - **Pages**: a note's text is a 66ch column on the left of its sheet, where a page of writing starts,
-  lined up with the info line under it. Trash, Subscriptions, Settings and Writing are one centred
-  720px column, so a wide window keeps their content in the middle. The sheet's padding and the note
+  lined up with the info line under it. Trash, Settings and Writing are one centred
+  720px column (Subscriptions 1020px), so a wide window keeps their content in the middle. The sheet's padding and the note
   list's width grow with the window.
 - **What cannot be taken back** asks in place: the button's own words change ("Cut Claude off?") and a second
   click within four seconds does it. An import says how many notes it replaces before it does.
-- **Subscriptions**: what goes out a month and what is left of the income, then each by its next charge (Next 7
-  days, Later this month, Later, No date). A click opens a row in place; it is saved once, on Done, Enter or
-  leaving, and Esc drops the change.
+- **Subscriptions** (`subs.tsx`; the sums and the pictures' names in `src/lib/subs.ts`): one page, three looks at the same list,
+  switched beside Add; the big number on top answers the open one. **Month**: a calendar pad, a tile on each day something is charged or
+  paid in (two at most, then +2), grey once the day has passed, and beside it what is coming, what comes in a later month, what has no day yet, and
+  "8 already charged" folded away. A click on a day shows that day. A row opens in place; it is saved once, on Done,
+  Enter or leaving, and Esc drops the change. "Pick a day" makes the next click on the calendar its day. **Costs**: the income as one bar with each
+  subscription's slice, then each by what it takes in an average month; a click leaves it out, to see the month without it (nothing is stored). **Year**: twelve
+  months from this one as columns, yearly and quarterly bills in colour on top, and the clicked month's list. What has no day is named there, not guessed.
+  A tile's picture and colour come from the name (`kindOf`), a card when nothing fits.
 - **Clipboard** (Mac app only): a list beside a sheet, like search. Newest first, by day, with filter
   chips; the search field filters it. `⌥⌘V` opens it from any app but the Finder (where that moves
   files), and pressed again goes back. ↑↓ move and Enter copies, while searching too; P pins, ⌫ removes.
