@@ -49,7 +49,7 @@ export function SettingsSheet({ s }: { s: State }) {
         {mac ? <><ThisMac /><Agents cost={s.ui.cost !== false} /></> : /Macintosh/.test(navigator.userAgent) && !navigator.maxTouchPoints && (
           <section>
             <h2>This Mac</h2>
-            <div className="group"><Row name="Stash for Mac" small="Adds the Clipboard, Writing, Agents and a menu bar icon. It updates itself."><a className="btn" href="/Stash.zip" download>Download</a></Row></div>
+            <div className="group"><Row name="Stash for Mac" small="Adds the Clipboard, Writing and Agents. It updates itself."><a className="btn" href="/Stash.zip" download>Download</a></Row></div>
           </section>
         )}
         <ClaudeKey key={keys} />

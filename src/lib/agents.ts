@@ -2,7 +2,7 @@
 
 export type Step = { t: number, tool: string, what: string }
 export type Helper = { id: string, type: string, what: string }
-export type Session = { id: string, project: string, name: string, state: 'busy' | 'waiting' | 'idle', since: number, steps: Step[], helpers: Helper[], used: Used[] }
+export type Session = { id: string, project: string, name: string, state: 'busy' | 'waiting' | 'idle', since: number, steps: Step[], helpers: Helper[], used: Used[], ask?: string }
 /** Tokens at one price. `long`: a prompt over 100,000 tokens; `us`: US-only processing. */
 export type Used = { model: string, fast: boolean, long: boolean, us: boolean, input: number, output: number, read: number, write5m: number, write1h: number }
 

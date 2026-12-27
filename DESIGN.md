@@ -37,8 +37,8 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 - **New** (first in the sidebar, "New in kova"; a phone has it over its list too): makes an empty note at once, in
   the folder open in the sidebar, with the cursor in its title. No box, nothing to choose first: the Folder
   chip under the title moves it. A folder's + makes one in that folder. Left empty, it is gone again.
-- **Sidebar**: every folder, always, a sub-folder indented under its parent, each with its count, then
-  Inbox (notes without a folder). A click on a folder opens its notes right under it, `todo` and `ideas`
+- **Sidebar**: Inbox (notes without a folder) right under New, then every folder, always, a sub-folder
+  indented under its parent, each with its count. A click on a folder opens its notes right under it, `todo` and `ideas`
   first and the rest by title, and closes the one that was open: one at a time, so the list stays short
   and nothing needs a way back. In a folder with a `todo`, the first line
   under it, "Add to todo", puts what is typed in as a bullet there. No branch lines. It opens the folder of whatever note is open. Finished
@@ -113,14 +113,17 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 - **Agents** (Mac app only; `agents.tsx`, its words in `src/lib/agents.ts`): the Claude Code sessions open on this Mac, from the terminal
   and the desktop app's Code tab, read every three seconds from `~/.claude` (Stash.swift, Sessions). Nothing of it leaves the Mac;
   the page gets names, states, short labels and token counts, never a command, a message or a file's text. On top the cost at API prices in large
-  figures (`PRICES` in `src/lib/agents.ts`, to update when Anthropic's change; a model without a price shows none). Then the wheel: eight pixel creatures,
-  one for each kind of work (`roleOf`: by the tool, for a command by the words of its label), lit and joined to the middle while a session does it; the
-  ring in the middle is the share of sessions at work, and the line under it the newest step. Beside it the log of everything they did, newest first, and
+  figures, beside it what today and this week cost, closed sessions too (`PRICES` in `src/lib/agents.ts`, to update when Anthropic's change; a model without a price shows none). Then the wheel: eight pixel creatures,
+  one for each kind of work (`roleOf`: by the tool, for a command by the words of its label), lit while a session does it, with a solid arm from the middle in its colour and a light gliding along it (no line to those at rest); the
+  ring in the middle is the share of sessions at work, and the line under it the newest step. Beside it the log of everything they did, newest first; a click on a creature shows only its steps, and
   under both the last hour, a pixel skyline per session: a column a minute, a pixel for each step in its creature's colour, dots for a rest. A click on a session's name shows only that one; Open window goes to
   its window (VS Code, Ghostty, any terminal), where it is answered. A session that needs you is a coral bar across the top, the one loud thing here, and the
-  sidebar's number is how many do. The Mac says when one needs you, or is done after a minute's work or more,
+  sidebar's number is how many do. The Mac says when one needs you and what for ("Wants to run: …", by the call that is open, or just that it asks when several are), or is done after a minute's work or more
+  and how long it took, with the creature beside it, and takes that back once it is answered,
   unless its window is in front; a click on that goes there too. Settings → Agents has the choices.
   Motion only while something works. The creatures' colours are marks only, like the bots'; the coral is Claude's.
+- **The icon** (`public/favicon.svg`): a circle cut in half, its halves shifted along the cut into an S. Black and white, nothing else, never tilted or coloured.
+  The PNGs are drawn from it: the phone's fills its square, the Mac's (`macos/icon.png`) has the Dock's margin.
 - **Settings** (`settings.tsx`): on top the icon, both versions, how updates stand and the one button for it, if any. Then Appearance (the themes as small windows
   in their own colours, the notes' text size), This Mac (open at login, checking English) and Agents in the Mac app, Claude, Account and Backup. On and off is a
   switch, ink when on, never the accent; more than two choices are a segmented control. A row says in one line what it does.

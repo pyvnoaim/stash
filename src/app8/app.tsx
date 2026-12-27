@@ -131,10 +131,10 @@ function Sidebar({ s, off, dragging, act, cur, place, setPlace, into }: { place:
   const newFolder = (parent: string | null) => setEditing(addFolder(parent))
   const rows: Node[] = [
     { key: 'new', label: into ? `New in ${s.doc.folders.find((f) => f.id === into)?.name}` : 'New note', icon: Plus, both: true, go: () => act.add(into) },
+    { key: 'inbox', label: 'Inbox', icon: Inbox, drop: null, n: inbox.length || undefined, open: place === 'inbox', on: home === 'inbox' && place !== 'inbox', go: () => toggle('inbox') },
+    under('inbox', inbox, 1),
     { key: 'folders', label: 'Folders', icon: null, head: true, mt: true, add: () => newFolder(null) },
     ...folders(null),
-    { key: 'inbox', label: 'Inbox', icon: Inbox, mt: true, drop: null, n: inbox.length || undefined, open: place === 'inbox', on: home === 'inbox' && place !== 'inbox', go: () => toggle('inbox') },
-    under('inbox', inbox, 1),
   ]
   const bottom: Node[] = [
     // what was copied on this Mac: only in the Mac app, where there is a clipboard to watch

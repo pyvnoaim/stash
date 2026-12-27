@@ -951,13 +951,14 @@ export async function passwd(dbPath: string, name: string, pass: string) {
   if (row) {
     db.prepare('update users set salt = ?, hash = ?, n = ? where id = ?').run(salt, hash, SCRYPT_N, row.id)
     /* A reset is usually because the old password got out, so whatever signed in with it — a
-       browser, a cached MCP client — is signed out with it. Every device signs in again. */
+       browser, a cached MCP client — is signed out with it, and the Claude key ends. Every device signs in again. */
     db.prepare('delete from sessions where user = ?').run(row.id)
+    db.prepare('delete from keys where user = ?').run(row.id)
   } else {
     db.prepare('insert into users (name, salt, hash, n, ts) values (?, ?, ?, ?, ?)').run(name, salt, hash, SCRYPT_N, Date.now())
   }
   db.close()
-  return row ? 'password changed, every device signed out' : 'account made'
+  return row ? 'password changed, every device signed out, the Claude key ended' : 'account made'
 }
 
 /** The password off stdin: piped, read whole; typed at a terminal, asked for, not echoed, and done

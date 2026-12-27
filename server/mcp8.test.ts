@@ -133,5 +133,12 @@ assert.equal((await viaKey(k2)).status, 200)
 await fetch(`${url}/api/logout-all`, { method: 'POST', headers: { cookie, origin: url } })
 assert.equal((await viaKey(k2)).status, 401)
 
+// so does a password reset on the server's command line, while the server runs
+const again = (await fetch(`${url}/api/login`, { method: 'POST', body: JSON.stringify({ user: 'leon', pass: 'longenough' }) })).headers.get('set-cookie')!.split(';')[0]
+const k3 = (await (await fetch(`${url}/api/claude-key`, { method: 'POST', headers: { cookie: again, origin: url } })).json() as { token: string }).token
+assert.equal((await viaKey(k3)).status, 200)
+await passwd(db, 'leon', 'longenough2')
+assert.equal((await viaKey(k3)).status, 401)
+
 await server.stop?.()
 server.close?.()

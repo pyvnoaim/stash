@@ -472,6 +472,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     case "sessions":
       // off the main thread: it reads the ends of files that can be large
       return (await Task.detached(priority: .utility) { Sessions.json(Herald.claude) }.value, nil)
+    case "spent":
+      return (await Task.detached(priority: .utility) { (try? JSONEncoder().encode(Sessions.ledger.spent(Herald.claude))).map { String(decoding: $0, as: UTF8.self) } }.value, nil)
     case "jump":
       return (herald.jump(body["id"] as? String ?? ""), nil)
     case "notify":
@@ -616,6 +618,23 @@ enum Sessions {
     var steps: [Step] = []  // the newest last
     var helpers: [Helper] = []  // the ones at work now
     var used: [Used] = []       // tokens so far, its helpers' too, one entry per price; the page has the prices
+    var ask: String? = nil      // what it wants of you, while it waits
+  }
+  /// What a waiting session wants, in words. `open`: the calls nobody has answered yet; of several, or with
+  /// helpers at work, it is not known which one asks.
+  static func ask(_ open: [Step], permission: Bool, helpers: Bool = false) -> String? {
+    if open.contains(where: { $0.tool == "AskUserQuestion" }) { return "Has a question for you" }
+    if open.contains(where: { $0.tool == "ExitPlanMode" }) { return "Has a plan for you to read" }
+    guard permission else { return nil }
+    guard open.count == 1, let s = open.first, !helpers || ["Agent", "Task"].contains(s.tool) else { return "Asks for permission" }
+    switch s.tool {
+    case "Bash": return s.what.isEmpty ? "Wants to run a command" : "Wants to run: \(s.what)"
+    case "Edit", "Write", "NotebookEdit": return s.what.isEmpty ? "Wants to change a file" : "Wants to change \(s.what)"
+    case "Read": return s.what.isEmpty ? "Wants to read a file" : "Wants to read \(s.what)"
+    case "WebFetch", "WebSearch": return "Wants to look something up on the web"
+    case "Agent", "Task": return "A helper asks for permission"
+    default: return "Asks for permission"
+    }
   }
   struct Used: Codable, Equatable {
     let model: String
@@ -641,53 +660,94 @@ enum Sessions {
     /// `files`: the session's own transcript first, then its helpers'.
     func used(_ id: String, _ files: [URL]) -> [Used] {
       lock.lock(); defer { lock.unlock() }
-      for (i, f) in files.enumerated() { read(f, id, own: i == 0) }
-      var sum: [String: Used] = [:]
-      for u in (replies[id] ?? [:]).values {
-        let key = "\(u.model) \(u.fast) \(u.long) \(u.us)"
-        guard var s = sum[key] else { sum[key] = u; continue }
-        s.input += u.input; s.output += u.output; s.read += u.read; s.write5m += u.write5m; s.write1h += u.write1h
-        sum[key] = s
-      }
-      return sum.sorted { $0.key < $1.key }.map(\.value)
-    }
-
-    private func read(_ url: URL, _ id: String, own: Bool) {
-      guard let f = try? FileHandle(forReadingFrom: url), let size = try? f.seekToEnd() else { return }
-      defer { try? f.close() }
-      var from = at[url.path] ?? 0
-      if from > size { from = 0; if own { did[id] = nil } }
-      guard from < size, (try? f.seek(toOffset: from)) != nil else { return }
-      var rest = Data()
-      // a pool per piece: what parsing leaves behind goes at once, not after the whole file
-      while autoreleasepool(invoking: {
-        guard let part = try? f.read(upToCount: 8_000_000), !part.isEmpty else { return false }
-        rest.append(part)
-        // the last line may still be being written: it waits for the next look
-        guard let end = rest.lastIndex(of: 10) else { return true }
-        for line in rest[...end].split(separator: 10) { count(line, id, own: own) }
-        from += UInt64(rest.distance(from: rest.startIndex, to: end) + 1)
-        rest = Data(rest[rest.index(after: end)...])
-        return true
-      }) {}
-      at[url.path] = from
+      for (i, f) in files.enumerated() { Sessions.grown(f, &at, restart: { if i == 0 { did[id] = nil } }) { count($0, id, own: i == 0) } }
+      return Sessions.sum((replies[id] ?? [:]).values)
     }
 
     /// A reply is logged a line per part, each with the reply's count so far: the last one stands.
     private func count(_ line: Data, _ id: String, own: Bool) {
-      guard line.range(of: Data("\"usage\"".utf8)) != nil, let o = object(Data(line)), o["type"] as? String == "assistant",
-            let m = o["message"] as? [String: Any], let reply = m["id"] as? String, let model = m["model"] as? String,
-            let u = m["usage"] as? [String: Any] else { return }
+      guard let (o, m) = Sessions.reply(line) else { return }
       if own, o["isSidechain"] as? Bool != true { did[id] = ((did[id] ?? []) + Sessions.steps(o, m)).suffix(Self.keep) }
-      let n = { (k: String) in u[k] as? Int ?? 0 }
-      let split = u["cache_creation"] as? [String: Any], hour = split?["ephemeral_1h_input_tokens"] as? Int ?? 0
-      let written = n("cache_creation_input_tokens"), prompt = n("input_tokens") + n("cache_read_input_tokens") + written
-      guard prompt + n("output_tokens") > 0 else { return }
-      replies[id, default: [:]][reply] = Used(model: model, fast: u["speed"] as? String == "fast", long: prompt > 100_000, us: u["inference_geo"] as? String == "us",
-        input: n("input_tokens"), output: n("output_tokens"), read: n("cache_read_input_tokens"), write5m: max(0, written - hour), write1h: hour)
+      if let reply = m["id"] as? String, let u = Sessions.used(m) { replies[id, default: [:]][reply] = u }
     }
   }
   static let meter = Meter()
+
+  /// The whole lines a file has gained since the last look; `at` is how far each was read.
+  static func grown(_ url: URL, _ at: inout [String: UInt64], restart: () -> Void = {}, each: (Data) -> Void) {
+    guard let f = try? FileHandle(forReadingFrom: url), let size = try? f.seekToEnd() else { return }
+    defer { try? f.close() }
+    var from = at[url.path] ?? 0
+    if from > size { from = 0; restart() }
+    guard from < size, (try? f.seek(toOffset: from)) != nil else { return }
+    var rest = Data()
+    // a pool per piece: what parsing leaves behind goes at once, not after the whole file
+    while autoreleasepool(invoking: {
+      guard let part = try? f.read(upToCount: 8_000_000), !part.isEmpty else { return false }
+      rest.append(part)
+      // the last line may still be being written: it waits for the next look
+      guard let end = rest.lastIndex(of: 10) else { return true }
+      for line in rest[...end].split(separator: 10) { each(line) }
+      from += UInt64(rest.distance(from: rest.startIndex, to: end) + 1)
+      rest = Data(rest[rest.index(after: end)...])
+      return true
+    }) {}
+    at[url.path] = from
+  }
+  /// A transcript's line that is a part of a reply, with its message.
+  static func reply(_ line: Data) -> (o: [String: Any], m: [String: Any])? {
+    guard line.range(of: Data("\"usage\"".utf8)) != nil, let o = object(Data(line)), o["type"] as? String == "assistant",
+          let m = o["message"] as? [String: Any], m["id"] is String, m["model"] is String, m["usage"] is [String: Any] else { return nil }
+    return (o, m)
+  }
+  static func used(_ m: [String: Any]) -> Used? {
+    guard let model = m["model"] as? String, let u = m["usage"] as? [String: Any] else { return nil }
+    let n = { (k: String) in u[k] as? Int ?? 0 }
+    let split = u["cache_creation"] as? [String: Any], hour = split?["ephemeral_1h_input_tokens"] as? Int ?? 0
+    let written = n("cache_creation_input_tokens"), prompt = n("input_tokens") + n("cache_read_input_tokens") + written
+    guard prompt + n("output_tokens") > 0 else { return nil }
+    return Used(model: model, fast: u["speed"] as? String == "fast", long: prompt > 100_000, us: u["inference_geo"] as? String == "us",
+      input: n("input_tokens"), output: n("output_tokens"), read: n("cache_read_input_tokens"), write5m: max(0, written - hour), write1h: hour)
+  }
+  /// One entry per price.
+  static func sum(_ all: some Sequence<Used>) -> [Used] {
+    var sum: [String: Used] = [:]
+    for u in all {
+      let key = "\(u.model) \(u.fast) \(u.long) \(u.us)"
+      guard var s = sum[key] else { sum[key] = u; continue }
+      s.input += u.input; s.output += u.output; s.read += u.read; s.write5m += u.write5m; s.write1h += u.write1h
+      sum[key] = s
+    }
+    return sum.sorted { $0.key < $1.key }.map(\.value)
+  }
+
+  /// The tokens of today and of this week, of every session on this Mac, closed ones and `claude -p` runs too.
+  // ponytail: kept in memory, so the first look after a start reads the week's transcripts whole; store the sums if that gets slow
+  final class Ledger {
+    struct Spent: Codable, Equatable { let today: [Used], week: [Used] }
+    private let lock = NSLock()
+    private var at: [String: UInt64] = [:]
+    private var replies: [String: (t: Double, used: Used)] = [:]   // by reply alone: a resumed session repeats the old one's
+
+    func spent(_ claude: URL, now: Date = Date(), calendar: Calendar = .current) -> Spent {
+      lock.lock(); defer { lock.unlock() }
+      let day = calendar.startOfDay(for: now), week = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? day
+      let first = week.timeIntervalSince1970 * 1000, today = day.timeIntervalSince1970 * 1000
+      replies = replies.filter { $0.value.t >= first }
+      let files = FileManager.default.enumerator(at: claude.appendingPathComponent("projects"), includingPropertiesForKeys: [.contentModificationDateKey])
+      while let f = files?.nextObject() as? URL {
+        guard f.pathExtension == "jsonl", let m = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, m >= week else { continue }
+        Sessions.grown(f, &at) { line in
+          guard let (o, m) = Sessions.reply(line), let id = m["id"] as? String, let u = Sessions.used(m),
+                let t = (o["timestamp"] as? String).flatMap(clock.date(from:)).map({ $0.timeIntervalSince1970 * 1000 }), t >= first else { return }
+          // the day it began; its last line has the full count
+          replies[id] = (replies[id]?.t ?? t, u)
+        }
+      }
+      return Spent(today: Sessions.sum(replies.values.lazy.filter { $0.t >= today }.map(\.used)), week: Sessions.sum(replies.values.lazy.map(\.used)))
+    }
+  }
+  static let ledger = Ledger()
 
   static func object(_ d: Data) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] }
 
@@ -727,8 +787,8 @@ enum Sessions {
   }
 
   /// The last steps in a transcript's end, and whether the newest is a question nobody has answered yet.
-  static func steps(_ tail: Data, keep: Int = 6) -> (steps: [Step], asking: Bool) {
-    var out: [Step] = [], asked = Set<String>(), asker: String?
+  static func steps(_ tail: Data, keep: Int = 6) -> (steps: [Step], asking: Bool, open: [Step]) {
+    var out: [Step] = [], asked = Set<String>(), asker: String?, open: [(id: String, step: Step)] = [], caller: String?
     for line in tail.split(separator: 10) {
       // the end was cut mid-line, and most lines are neither: only what can matter is parsed
       guard line.range(of: Data("\"tool_use".utf8)) != nil || line.range(of: Data("\"tool_result".utf8)) != nil || !asked.isEmpty,
@@ -738,14 +798,21 @@ enum Sessions {
       let id = m["id"] as? String, parts = m["content"] as? [[String: Any]] ?? []
       // the talk went on without an answer: asked by a session that was closed then, and resumed since
       if o["type"] as? String == "assistant" ? id != asker : !parts.contains(where: { $0["type"] as? String == "tool_result" }) { asked = [] }
-      out += steps(o, m)
+      let new = steps(o, m)
+      out += new
+      // the newest reply's calls, less those that have come back
+      if !new.isEmpty {
+        if id != caller { open = []; caller = id }
+        open += zip(parts.filter { $0["type"] as? String == "tool_use" }.compactMap { $0["id"] as? String }, new).map { ($0, $1) }
+      }
+      for p in parts { if let done = p["tool_use_id"] as? String { open.removeAll { $0.id == done } } }
       for p in parts {
         if p["type"] as? String == "tool_use", let tool = p["name"] as? String {
           if ["AskUserQuestion", "ExitPlanMode"].contains(tool), let q = p["id"] as? String { asked.insert(q); asker = id }
         } else if p["type"] as? String == "tool_result", let id = p["tool_use_id"] as? String { asked.remove(id) }
       }
     }
-    return (out.suffix(keep), !asked.isEmpty)
+    return (out.suffix(keep), !asked.isEmpty, open.map(\.step))
   }
 
   /// Transcripts grow to a hundred megabytes: only the end is read.
@@ -773,14 +840,14 @@ enum Sessions {
   /// The open sessions' processes. One left behind by a crash is skipped, and of two with the same session (resumed
   /// in a second terminal) the one that changed last stands.
   // ponytail: a crashed session whose pid was given to another process shows until that ends; compare procStart if it happens
-  static func open(_ claude: URL, alive: (Int32) -> Bool = { kill($0, 0) == 0 }) -> [(pid: Int32, cwd: String, live: Live)] {
+  static func open(_ claude: URL, alive: (Int32) -> Bool = { kill($0, 0) == 0 }) -> [(pid: Int32, cwd: String, live: Live, permission: Bool)] {
     let files = (try? FileManager.default.contentsOfDirectory(at: claude.appendingPathComponent("sessions"), includingPropertiesForKeys: nil)) ?? []
-    var out: [String: (pid: Int32, cwd: String, live: Live)] = [:]
+    var out: [String: (pid: Int32, cwd: String, live: Live, permission: Bool)] = [:]
     for f in files where f.pathExtension == "json" {
       guard let o = (try? Data(contentsOf: f)).flatMap(object), let pid = o["pid"] as? Int32, alive(pid),
             let cwd = o["cwd"] as? String, let l = live(o) else { continue }
       if let had = out[l.id], had.live.since >= l.since { continue }
-      out[l.id] = (pid, cwd, l)
+      out[l.id] = (pid, cwd, l, o["waitingFor"] as? String == "permission prompt")
     }
     return out.values.sorted { $0.live.id < $1.live.id }
   }
@@ -796,6 +863,7 @@ enum Sessions {
       let read = steps(tail(own, bytes: brief ? 400_000 : 2_000_000))
       if read.asking && s.state == "busy" { s = Live(id: s.id, project: s.project, name: s.name, state: "waiting", since: read.steps.last?.t ?? s.since) }
       s.steps = read.steps
+      if s.state == "waiting" { s.ask = ask(read.open, permission: p.permission, helpers: !helpers(folder, now: now).isEmpty) }
       if brief { return s }
       s.helpers = helpers(folder, now: now)
       let theirs = (fm.enumerator(at: folder, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "jsonl" }
@@ -842,14 +910,17 @@ enum Sessions {
 
   /// What could be announced, from one look to the next, with how long it had worked (ms). Which of it is, Settings says.
   struct Watch: Codable {
-    private struct Was: Codable { var state: String, from: Double, worked = 0.0, told = true }   // `from`: since when it is busy
+    private struct Was: Codable { var state: String, from: Double, worked = 0.0, told = true, since: Double? = nil }   // `from`: since when it is busy
     private var was: [String: Was] = [:]
 
     mutating func news(_ list: [Live], now: Double) -> [(session: Live, needs: Bool, worked: Double)] {
       var out: [(session: Live, needs: Bool, worked: Double)] = [], next: [String: Was] = [:]
       for s in list {
         // what stood there at the first look is no news
-        guard var w = was[s.id] else { next[s.id] = Was(state: s.state, from: now); continue }
+        guard var w = was[s.id] else { next[s.id] = Was(state: s.state, from: now, since: s.since); continue }
+        // answered and asked anew between two looks: another question
+        if s.state == "waiting" && w.state == "waiting" && w.since != nil && w.since != s.since { w.told = false; w.since = s.since; next[s.id] = w; continue }
+        w.since = s.since
         if s.state == w.state {
           // a question still open at the second look: one answered at once was seen
           if s.state == "waiting" && !w.told { w.told = true; out.append((s, true, w.worked)) }
@@ -870,6 +941,27 @@ enum Sessions {
   static func json(_ claude: URL) -> String {
     (try? JSONEncoder().encode(all(claude))).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
   }
+
+  /// The creature beside a notification, as on the Agents page: white with the planner's glasses on coral when you are
+  /// needed, its own colour when done. Boxes on the page's grid (agents.tsx, Creature).
+  static func picture(needs: Bool) -> Data? {
+    let side = 256, k = 3.4
+    guard let c = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    let color = { (hex: Int) in CGColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1) }
+    c.setFillColor(color(needs ? 0xe58a69 : 0x17181b)); c.fill(CGRect(x: 0, y: 0, width: side, height: side))
+    c.translateBy(x: 128, y: 128); c.scaleBy(x: k, y: -k); c.translateBy(x: 0, y: -1.5)
+    c.setShouldAntialias(false)
+    func boxes(_ hex: Int, _ all: [[CGFloat]]) { c.setFillColor(color(hex)); for b in all { c.fill(CGRect(x: b[0], y: b[1], width: b[2], height: b[3])) } }
+    boxes(needs ? 0xffffff : 0xd97757, [[-20, -15, 40, 25], [-27, -4, 7, 8], [20, needs ? -14 : -4, 7, 8], [-17, 10, 5, 8], [-8, 10, 5, 8], [3, 10, 5, 8], [12, 10, 5, 8]])
+    boxes(0x1c1412, [[-12, -7, 4, 8], [8, -7, 4, 8]])
+    if needs { boxes(0x7c2622, [[-15, -12, 12, 3], [-15, -1, 12, 3], [-15, -9, 3, 8], [-6, -9, 3, 8], [3, -12, 12, 3], [3, -1, 12, 3], [3, -9, 3, 8], [12, -9, 3, 8], [-3, -8, 6, 3]]) }
+    return c.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+  }
+  static func lasted(_ ms: Double) -> String {
+    let m = Int(ms / 60_000)
+    return m >= 60 ? "\(m / 60)h \(m % 60)m" : m > 0 ? "\(m) min" : "\(Int(ms / 1000)) s"
+  }
 }
 // MARK: sessions core end
 
@@ -878,12 +970,16 @@ enum Sessions {
 final class Herald: NSObject, UNUserNotificationCenterDelegate {
   nonisolated static let claude = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
   private var watch = Sessions.Watch(), looking = false
+  private var shown: [String: String] = [:]   // what stands in Notification Center: by session, what it told of
+  private func mark(_ s: Sessions.Live) -> String { s.state == "waiting" ? "waiting \(s.since)" : s.state }
 
   /// Over a restart for an update: what was seen stays seen, and what a session has worked so far still counts.
-  func keep() { UserDefaults.standard.set(try? JSONEncoder().encode(watch), forKey: "agentsWatch") }
+  func keep() { UserDefaults.standard.set(try? JSONEncoder().encode(watch), forKey: "agentsWatch"); UserDefaults.standard.set(shown, forKey: "agentsShown") }
 
   func start() {
     let d = UserDefaults.standard
+    shown = d.dictionary(forKey: "agentsShown") as? [String: String] ?? [:]
+    d.removeObject(forKey: "agentsShown")
     if let was = d.data(forKey: "agentsWatch").flatMap({ try? JSONDecoder().decode(Sessions.Watch.self, from: $0) }) { watch = was }
     d.removeObject(forKey: "agentsWatch")
     UNUserNotificationCenter.current().delegate = self
@@ -917,16 +1013,25 @@ final class Herald: NSObject, UNUserNotificationCenterDelegate {
     guard !looking else { return }
     looking = true; defer { looking = false }
     let list = await Task.detached(priority: .utility) { Sessions.all(Self.claude, brief: true) }.value
+    // answered, or sent on with something new: what was said about it is over
+    let over = shown.filter { s in list.first { $0.id == s.key }.map(mark) != s.value }.map(\.key)
+    if !over.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: over); over.forEach { shown[$0] = nil } }
     for n in watch.news(list, now: Date().timeIntervalSince1970 * 1000) where (n.needs ? want.needs : want.done >= 0 && n.worked >= Double(want.done) * 60_000) && !inFront(n.session) {
       let center = UNUserNotificationCenter.current()
       // asked with the first one to show, not at launch
       guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
       let c = UNMutableNotificationContent()
       c.title = n.needs ? "\(n.session.project) needs you" : "\(n.session.project) is done"
+      c.subtitle = n.needs ? n.session.ask ?? "" : "Worked \(Sessions.lasted(n.worked))"
       c.body = n.session.name
+      c.threadIdentifier = n.session.id
+      // macOS takes the file away with it
+      let pic = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+      if let png = Sessions.picture(needs: n.needs), (try? png.write(to: pic)) != nil, let a = try? UNNotificationAttachment(identifier: "", url: pic) { c.attachments = [a] }
       if n.needs && want.sound { c.sound = .default }
       // by session: its next one takes the last one's place
       try? await center.add(UNNotificationRequest(identifier: n.session.id, content: c, trigger: nil))
+      shown[n.session.id] = mark(n.session)
     }
   }
 

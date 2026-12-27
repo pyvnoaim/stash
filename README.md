@@ -92,7 +92,7 @@ session cookie is `Secure`, and the app is a PWA). Docker's healthcheck asks `/h
 on a fresh volume or a forgotten password:
 
 ```sh
-docker exec -it <the stash container> node server/index.ts passwd leon   # a reset signs every device out
+docker exec -it <the stash container> node server/index.ts passwd leon   # a reset signs every device out and ends the Claude key
 ```
 
 What the server reads from its environment, all optional:

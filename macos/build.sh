@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds macos/build.noindex/Stash.app from Stash.swift and the PWA icon, and zips it into public/Stash.zip,
+# Builds macos/build.noindex/Stash.app from Stash.swift and icon.png, and zips it into public/Stash.zip,
 # which is what the website's "Get the Mac app" downloads and what installed apps update themselves
 # from — commit the zip, its .sig and mac.json with any Swift change.
 # `--install` also copies the app to /Applications.
@@ -22,9 +22,10 @@ done
 lipo -create Stash-arm64 Stash-x86_64 -output "$app/Contents/MacOS/Stash"
 rm Stash-arm64 Stash-x86_64
 
+# icon.png: public/favicon.svg with the margin the Dock expects
 for s in 16 32 128 256 512; do
-  sips -z $s $s ../public/icon-512.png --out Stash.iconset/icon_${s}x${s}.png >/dev/null
-  d=$((s * 2)); [ $d -le 512 ] && sips -z $d $d ../public/icon-512.png --out Stash.iconset/icon_${s}x${s}@2x.png >/dev/null
+  sips -z $s $s icon.png --out Stash.iconset/icon_${s}x${s}.png >/dev/null
+  d=$((s * 2)); sips -z $d $d icon.png --out Stash.iconset/icon_${s}x${s}@2x.png >/dev/null
 done
 iconutil -c icns Stash.iconset -o "$app/Contents/Resources/Stash.icns"
 rm -rf Stash.iconset

@@ -4,7 +4,7 @@
 import { memo, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { ClipboardList, FlaskConical, Globe, Hammer, Package, Plug, Search, Users, type LucideIcon } from 'lucide-react'
 import { allSteps, costOf, inOrder, lasted, minutes, needYou, nowOf, ROLES, stepText, tokens, type Role, type Session } from '../lib/agents.ts'
-import { jumpTo, mac, restartApp, readSessions } from './mac.ts'
+import { jumpTo, mac, restartApp, readSessions, readSpent } from './mac.ts'
 
 /* One reader for the page and the sidebar's count. null: not read yet; 'old': an app from before this page. */
 type Read = Session[] | 'old' | null
@@ -23,6 +23,9 @@ function subscribe(f: () => void) {
   if (mac && !timer) { void read(); timer = window.setInterval(() => void read(), 3000) }
   return () => { subs.delete(f); if (!subs.size) { clearInterval(timer); timer = 0 } }
 }
+// the first count reads a whole week: whoever asks meanwhile gets the same one
+let counting: ReturnType<typeof readSpent> | null = null
+const spentNow = () => (counting ??= readSpent().finally(() => { counting = null }))
 const useSessions = () => useSyncExternalStore(subscribe, () => now)
 /** How many sessions wait for an answer, for the sidebar. */
 export function useNeedYou() { const s = useSessions(); return Array.isArray(s) ? needYou(s) : 0 }
@@ -57,18 +60,19 @@ const Creature = memo(function Creature({ r }: { r?: Role }) {
 const Face = ({ r }: { r?: Role }) => <svg viewBox="-34 -38 68 62" aria-hidden="true"><Creature r={r} /></svg>
 const TICKS = Array.from({ length: 60 }, (_, i) => <path key={i} d={`M0 ${i % 5 ? -104 : -109}V-98`} transform={`rotate(${i * 6})`} />)
 
-/** `lit`: whose turn it is; `ask`: a question is open, so the planner waves; `share`: how many of the sessions work. */
-const Wheel = memo(function Wheel({ lit, ask, share, label }: { lit: string, ask: boolean, share: number, label: string }) {
+/** `pick`: the one whose steps the log shows, `onPick` with null for all. `lit`: whose turn it is; `ask`: a question is open, so the planner waves; `share`: how many of the sessions work. */
+const Wheel = memo(function Wheel({ lit, ask, share, label, pick, onPick }: { lit: string, ask: boolean, share: number, label: string, pick: Role | null, onPick: (r: Role | null) => void }) {
   const on = lit.split(' ')
   return (
-    <svg className={'ag-wheel' + (lit ? ' live' : '')} viewBox="-282 -280 564 584" role="img" aria-label={on[0] ? `At work: ${on.map((r) => CAST[r as Role].name).join(', ')}` : 'Nobody is at work'}>
-      {/* light runs from the middle to whoever works: out of the ring, into the creature, seen only in between */}
-      <clipPath id="ag-gap"><rect x="112" y="-6" width="60" height="12" /></clipPath>
+    <svg className={'ag-wheel' + (lit ? ' live' : '') + (pick ? ' picked' : '')} viewBox="-282 -300 564 604" role="group" aria-label={on[0] ? `At work: ${on.map((r) => CAST[r as Role].name).join(', ')}` : 'Nobody is at work'}>
+      {/* an arm grows from the ring to whoever works, from the ring's colour into theirs, and light glides along it; nobody at work, no line */}
+      <clipPath id="ag-gap"><rect x="94" y="-3" width="84" height="6" /></clipPath>
+      <linearGradient id="ag-light"><stop stopColor="var(--fg)" stopOpacity="0" /><stop offset="0.7" stopColor="var(--fg)" stopOpacity="0.6" /><stop offset="1" stopColor="var(--fg)" stopOpacity="0" /></linearGradient>
       <circle r="272" className="ag-wash" />
       <circle r="218" className="ag-orbit" />
       {ROLES.map((r, i) => <g key={r} transform={`rotate(${i * 45 - 90})`} className={'ag-beam' + (on.includes(r) ? ' on' : '')} style={{ '--c': CAST[r].color } as React.CSSProperties}>
-        <path d="M114 0H172" />
-        <g clipPath="url(#ag-gap)">{[0, 1].map((n) => <g key={n} className="ag-run">{[0.15, 0.35, 0.65, 1].map((o, k) => <rect key={o} x={78 + k * 9} y="-3.5" width="7" height="7" rx="1.5" opacity={o} />)}</g>)}</g>
+        <linearGradient id={`ag-to-${r}`}><stop className="ag-from" /><stop offset="0.75" stopColor="var(--c)" /></linearGradient>
+        <g className="ag-arm-out" clipPath="url(#ag-gap)"><rect x="94" y="-3" width="84" height="6" fill={`url(#ag-to-${r})`} /><rect x="50" y="-3" width="44" height="6" fill="url(#ag-light)" className="ag-run" /></g>
       </g>)}
       <circle r="112" className="ag-glow" />
       <g className="ag-ticks">{TICKS}</g>
@@ -80,11 +84,12 @@ const Wheel = memo(function Wheel({ lit, ask, share, label }: { lit: string, ask
         const a = (i / 8) * Math.PI * 2 - Math.PI / 2, { name, color, icon: I } = CAST[r]
         return (
           <g key={r} transform={`translate(${Math.cos(a) * 218} ${Math.sin(a) * 218})`} style={{ '--c': color } as React.CSSProperties}>
-            <g className={'ag-node' + (on.includes(r) ? ' on' : '') + (ask && r === 'planner' ? ' ask' : '')}>
+            <g className={'ag-node' + (on.includes(r) ? ' on' : '') + (ask && r === 'planner' ? ' ask' : '')} role="button" tabIndex={0} aria-pressed={pick === r} aria-label={`Only what ${name} did`}
+              onClick={() => onPick(pick === r ? null : r)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(pick === r ? null : r) } }}>
               <circle r="62" className="ag-halo" /><circle r="46" className="ag-disc" /><g className="ag-fig"><Creature r={r} /></g>
               <g transform="translate(35 29)"><circle r="16" className="ag-badge" /><I x={-9} y={-9} size={18} color="#fff" strokeWidth={2.2} /></g>
               {ask && r === 'planner' && <g transform="translate(-35 -33)"><circle r="17" fill="var(--fg)" /><text y="7" className="ag-q">?</text></g>}
-              <text y="70">{name}</text>
+              <text y={r === 'explorer' ? -58 : 70}>{name}</text>
             </g>
           </g>
         )
@@ -114,7 +119,16 @@ export function AgentsSheet({ cost }: { cost: boolean }) {
   const [only, setOnly] = useState<string | null>(null)
   const list = useMemo(() => (Array.isArray(got) ? inOrder(got) : []), [got])
   const picked = list.find((s) => s.id === only), seen = useMemo(() => (picked ? [picked] : list), [picked, list])
-  const did = useMemo(() => allSteps(seen).slice(0, 120), [seen])
+  // one creature on its own: only its steps in the log
+  const [role, setRole] = useState<Role | null>(null)
+  const all = useMemo(() => allSteps(seen), [seen]), did = (role ? all.filter((x) => x.role === role) : all).slice(0, 120)
+  const [spent, setSpent] = useState<Awaited<ReturnType<typeof readSpent>>>(null)
+  useEffect(() => {
+    if (!cost) return
+    const look = () => { if (document.visibilityState === 'visible') void spentNow().then((s) => { if (s) setSpent(s) }) }
+    look(); const t = setInterval(look, 30_000)
+    return () => clearInterval(t)
+  }, [cost])
   if (!Array.isArray(got) || !got.length) {
     return <section className="sheet" aria-label="Agents"><div className="plain"><div><h1>Agents</h1>
       <p>{got === null ? 'Looking for sessions…' : got === 'old' ? 'This needs the newest Mac app. Restart Stash to get it, and once more if this still shows.' : 'No Claude Code session is open on this Mac. Start one and it shows here.'}</p>
@@ -124,21 +138,25 @@ export function AgentsSheet({ cost }: { cost: boolean }) {
   const helpers = seen.flatMap((s) => s.helpers), costs = seen.map((s) => costOf(s.used)), total = costs.includes(null) ? null : costs.reduce<number>((n, c) => n + c!, 0)
   const lit = [...new Set([...seen.map(nowOf), helpers.length ? 'helper' : null])].filter(Boolean).join(' ')
   // the headline: what is being done now, else the last thing that was
-  const top = did.find((x) => x.s.state === 'busy') ?? did[0], hour = list.map((s) => ({ s, mins: minutes(s, at) }))
+  const top = all.find((x) => x.s.state === 'busy') ?? all[0], hour = list.map((s) => ({ s, mins: minutes(s, at) }))
   const names = seen.length === 1 ? seen[0].project : seen.length === 2 ? `${seen[0].project} and ${seen[1].project}` : `${seen.length} sessions`
   return (
     <section className="sheet" aria-label="Agents"><div className="sheet-scroll scroll"><div className="ag">
       {ask.map((s) => (
         <div key={s.id} className="ag-ask" role="status">
           <span className="ag-node ask"><Face r="planner" /></span>
-          <div><b>{s.project} needs you</b><p>{s.steps.length ? stepText(s.steps[s.steps.length - 1]) : s.name}{s.since > 0 && ` · ${lasted(at - s.since)}`}</p></div>
+          <div><b>{s.project} needs you</b><p>{s.ask ? s.ask : s.steps.length ? stepText(s.steps[s.steps.length - 1]) : s.name}{s.since > 0 && ` · ${lasted(at - s.since)}`}</p></div>
           <button type="button" onClick={() => void jumpTo(s.id)}>Go to its window</button>
         </div>
       ))}
       <header className="ag-head">
         <div><h1>Agents</h1><p className="muted one">{names}{picked?.name && ` · ${picked.name}`}</p></div>
         <dl>
-          {cost && !!total && <div className="big"><dt title="What the tokens would cost on the API, helpers' too. On a plan you pay the plan.">Cost at API prices</dt><dd>{usd.format(total)}</dd></div>}
+          {cost && !!total && <div className="big"><dt title="What the tokens would cost on the API, helpers' too. On a plan you pay the plan.">Open sessions, at API prices</dt><dd>{usd.format(total)}</dd></div>}
+          {cost && spent && ([['Today', spent.today], ['This week', spent.week]] as const).map(([name, used]) => {
+            const c = costOf(used)
+            return c !== null && <div key={name}><dt title="Everything Claude Code did on this Mac, closed sessions too, at API prices.">{name}</dt><dd>{usd.format(c)}</dd></div>
+          })}
           <div><dt>Tokens</dt><dd>{tokens(seen)}</dd></div>
           <div><dt>Helpers</dt><dd>{helpers.length}</dd></div>
         </dl>
@@ -146,15 +164,15 @@ export function AgentsSheet({ cost }: { cost: boolean }) {
       <div className="ag-two">
         <section className="ag-box" aria-label="Who is working">
           <div className="ag-bar"><h2>Who is working</h2><span>{busy.length ? `${busy.length} of ${seen.length} at work` : seen.some((s) => s.state === 'waiting') ? 'Waiting for you' : 'All done, your turn'}</span></div>
-          <Wheel lit={lit} ask={seen.some((s) => s.state === 'waiting')} share={busy.length / seen.length} label={picked?.project ?? 'Claude'} />
+          <Wheel lit={lit} ask={seen.some((s) => s.state === 'waiting')} share={busy.length / seen.length} label={picked?.project ?? 'Claude'} pick={role} onPick={setRole} />
           {top && <div className="ag-now"><div key={top.key}><Face r={top.role} /><p><b className="one" title={stepText(top)}>{stepText(top)}</b><small>{top.s.state === 'busy' ? `${CAST[top.role].name} is on it, ${top.s.project}` : `The last step in ${top.s.project}`}</small></p></div></div>}
           {helpers.length > 0 && <p className="ag-help"><b>{helpers.length === 1 ? '1 helper' : `${helpers.length} helpers`}</b> {helpers.map((h) => h.what || h.type).join(', ')}</p>}
         </section>
         <section className="ag-box ag-logs" aria-label="Everything they did">
-          <div className="ag-bar"><h2>{picked ? `What ${picked.project} did` : 'Everything they did'}</h2>{picked && <button type="button" className="btn" onClick={() => setOnly(null)}>Show all</button>}</div>
+          <div className="ag-bar"><h2>{role ? `What ${CAST[role].name} did${picked ? ` in ${picked.project}` : ''}` : picked ? `What ${picked.project} did` : 'Everything they did'}</h2>{(picked || role) && <button type="button" className="btn" onClick={() => { setOnly(null); setRole(null) }}>Show all</button>}</div>
           <ol className="scroll" tabIndex={0} aria-label="Newest first">
             {did.map((x) => <li key={x.key}><time>{x.t ? clock(x.t) : ''}</time><i style={{ background: CAST[x.role].color }}>{CAST[x.role].name}</i><span><span title={stepText(x)}>{stepText(x)}</span><small>{x.s.project}</small></span></li>)}
-            {!did.length && <li className="muted">Nothing done yet.</li>}
+            {!did.length && <li className="muted">{role ? 'Nothing lately.' : 'Nothing done yet.'}</li>}
           </ol>
         </section>
       </div>

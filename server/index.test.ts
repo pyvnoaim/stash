@@ -360,7 +360,7 @@ const cliLogin = (pass: string) => fetch(cliUrl, { method: 'POST', body: JSON.st
 assert.equal((await cliLogin('longenough')).status, 200, 'the account the command line made was refused')
 const before = await cliLogin('longenough')
 const kept = /stash_s=[a-f0-9]{64}/.exec(before.headers.get('set-cookie') ?? '')?.[0] ?? ''
-assert.equal(cliPasswd('forgotten-and-reset'), 'password changed, every device signed out')
+assert.equal(cliPasswd('forgotten-and-reset'), 'password changed, every device signed out, the Claude key ended')
 assert.equal((await fetch(cliUrl.replace('/api/login', '/api/me'), { headers: { cookie: kept } })).status, 401,
   'a session from before the reset still works')
 assert.equal((await cliLogin('longenough')).status, 401)

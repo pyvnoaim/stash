@@ -3,7 +3,7 @@
  * width of the strip over the sidebar that drags the window, and the menu keys the app catches
  * before the page sees them. In a browser none of it exists and startMac does nothing.
  */
-import type { Session } from '../lib/agents.ts'
+import type { Session, Used } from '../lib/agents.ts'
 import type { Kept } from '../lib/writing.ts'
 import { getState, leave, setApp, setUi, setView, toast, type MacUpdate } from './store.ts'
 
@@ -11,7 +11,7 @@ export type WritingMode = 'on' | 'quiet' | 'off'
 type Op = { op: 'relaunch' } | { op: 'update', check?: boolean } | { op: 'hide' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number, free: number[][] }
   | { op: 'clips' } | { op: 'copyClip', id: string } | { op: 'removeClip', id: string } | { op: 'clearClips' }
   | { op: 'pinClip', id: string, on: boolean } | { op: 'clipImage', id: string } | { op: 'appIcon', bundle: string } | { op: 'writing' }
-  | { op: 'writingMode', mode?: WritingMode } | { op: 'writingAuto' } | { op: 'sessions' } | { op: 'jump', id: string } | { op: 'notify', needs?: boolean, done?: number, sound?: boolean } | { op: 'login', on?: boolean }
+  | { op: 'writingMode', mode?: WritingMode } | { op: 'writingAuto' } | { op: 'sessions' } | { op: 'spent' } | { op: 'jump', id: string } | { op: 'notify', needs?: boolean, done?: number, sound?: boolean } | { op: 'login', on?: boolean }
 const handler = (window as { webkit?: { messageHandlers?: { stash?: { postMessage(m: Op): Promise<unknown> } } } }).webkit?.messageHandlers?.stash
 export const mac = !!handler
 const native = (m: Op) => void handler?.postMessage(m).catch(() => {})
@@ -96,6 +96,11 @@ export const onWriting = (f: () => void) => {
 export const readSessions = async (): Promise<Session[] | 'old'> => {
   if (!handler) return []
   try { return JSON.parse(String(await handler.postMessage({ op: 'sessions' }))) } catch { return 'old' }
+}
+
+/** The tokens of today and this week, of every session on this Mac; null from an app that does not count them yet. */
+export const readSpent = async (): Promise<{ today: Used[], week: Used[] } | null> => {
+  try { return JSON.parse(String(await handler?.postMessage({ op: 'spent' }))) } catch { return null }
 }
 
 /** Brings a session's window to the front. */

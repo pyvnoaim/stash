@@ -2,7 +2,8 @@
 # Runs the rules for updates, the Agents page's reading of sessions, the clipboard's rules and the writing core (Stash.swift between its "core" marks) on their own, against check.swift:
 # when a hint shows and goes, with no app and no model. With --model, the prompt is also scored on
 # sentences with known answers, by Apple's on-device model; run that after any change to the prompt.
-# --sessions prints what the Agents page would get on this Mac now.
+# --sessions prints what the Agents page would get on this Mac now, --spent its cost today and this week and how long that took,
+# --pictures <folder> draws the creatures beside the notifications.
 set -e
 cd "$(dirname "$0")"
 tmp=$(mktemp -d)

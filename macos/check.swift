@@ -7,6 +7,15 @@ let t0 = Date(timeIntervalSince1970: 0)
 func at(_ s: Double) -> Date { t0.addingTimeInterval(s) }
 func expect(_ ok: Bool, _ what: String, line: Int = #line) { if !ok { print("FAILED line \(line): \(what)"); exit(1) } }
 
+if let i = CommandLine.arguments.firstIndex(of: "--pictures") {
+  for n in [true, false] { try! Sessions.picture(needs: n)!.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]).appendingPathComponent("\(n ? "needs" : "done").png")) }
+  exit(0)
+}
+if CommandLine.arguments.contains("--spent") {
+  let l = Sessions.Ledger(), dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude"), t = Date()
+  let s = l.spent(dir), first = Date().timeIntervalSince(t), again = Date(); _ = l.spent(dir)
+  print(String(decoding: try! JSONEncoder().encode(s), as: UTF8.self)); print("first look", first, "s, the next", Date().timeIntervalSince(again), "s"); exit(0)
+}
 if CommandLine.arguments.contains("--sessions") {
   print(Sessions.json(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude"))); exit(0)
 }
@@ -60,6 +69,18 @@ do {
   expect(Sessions.folders("/u/me/dev/stash/server", home: "/u/me") == ["server", "stash", "dev"] && Sessions.folders("/tmp/x", home: "/u/me") == ["x"], "the folders around it")
   expect(Sessions.window(["app.tsx — stash"], ["server", "stash", "dev"], "") == 0, "started below the open folder")
 
+  // what it wants of you
+  func wants(_ lines: String, _ permission: Bool = true) -> String? { Sessions.ask(Sessions.steps(Data(lines.utf8)).open, permission: permission) }
+  func call(_ m: String, _ id: String, _ tool: String, _ input: String) -> String { #"{"type":"assistant","message":{"id":"\#(m)","content":[{"type":"tool_use","id":"\#(id)","name":"\#(tool)","input":\#(input)}]}}"# + "\n" }
+  func back(_ id: String) -> String { #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"\#(id)"}]}}"# + "\n" }
+  let one = call("m1", "a", "Read", #"{"file_path":"/x/a.ts"}"#), pipe = call("m2", "b", "Bash", #"{"description":"Make a test pipe"}"#)
+  expect(wants(one + back("a") + pipe) == "Wants to run: Make a test pipe", "the call that is open")
+  expect(wants(pipe + call("m2", "c", "Edit", #"{"file_path":"/x/b.ts"}"#)) == "Asks for permission", "one of two: not known which")
+  expect(wants(pipe + call("m2", "c", "Edit", #"{"file_path":"/x/b.ts"}"#) + back("b")) == "Wants to change b.ts", "the one left")
+  expect(wants(call("m3", "q", "AskUserQuestion", "{}"), false) == "Has a question for you" && wants(pipe, false) == nil, "a question, or nothing known")
+  expect(Sessions.ask([Sessions.Step(t: 0, tool: "Bash", what: "Run the tests")], permission: true, helpers: true) == "Asks for permission", "with a helper at work it may be the helper")
+  expect(Sessions.lasted(59_000) == "59 s" && Sessions.lasted(125 * 60_000) == "2h 5m", "how long")
+
   // what is announced: a question still open at the second look, and the end of long work
   var w = Sessions.Watch()
   func say(_ state: String, _ s: Double) -> [Bool] { w.news([Sessions.Live(id: "a", project: "p", name: "", state: state, since: 0)], now: s * 1000).map(\.needs) }
@@ -79,6 +100,9 @@ do {
   w = try! JSONDecoder().decode(Sessions.Watch.self, from: JSONEncoder().encode(w))
   expect(live("idle", 1090) == [90_000], "over a restart, the work so far counts")
 
+  func asks(_ since: Double, _ s: Double) -> [Bool] { w.news([Sessions.Live(id: "b", project: "p", name: "", state: since > 0 ? "waiting" : "busy", since: since)], now: s * 1000).map(\.needs) }
+  expect(asks(0, 1) == [] && asks(5, 2) == [] && asks(5, 3) == [true] && asks(9, 4) == [] && asks(9, 5) == [true] && asks(9, 6) == [], "a second question right after the first")
+
   // the log: the last 150 steps of the session's own, not its helpers'
   func done(_ n: Int) -> String { #"{"type":"assistant","timestamp":"2026-12-27T00:00:00.000Z","message":{"id":"d\#(n)","model":"m","content":[{"type":"tool_use","id":"d\#(n)","name":"Read","input":{"file_path":"/x/\#(n).ts"}}],"usage":{"output_tokens":1}}}"# + "\n" }
   put(first + ".jsonl", (0..<160).map(done).joined()); put(first + "/subagents/agent-1.jsonl", done(999))
@@ -86,6 +110,20 @@ do {
   func log(_ hours: Double) -> [Sessions.Step] { Sessions.all(root, now: midnight + hours * 3600, meter: Sessions.Meter(), alive: { $0 == 1 })[0].steps }
   expect(log(3).count == 150 && log(3).last?.what == "159.ts" && log(3).first?.t != 0, "the last 150 steps: \(log(3).count)")
   expect(log(0.5).count == 160, "all of the last hour: \(log(0.5).count)")
+
+  // the week: by the day a reply began, one told twice counted once, last week's not
+  var berlin = Calendar(identifier: .gregorian); berlin.timeZone = TimeZone(identifier: "Europe/Berlin")!; berlin.firstWeekday = 2
+  let week = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString); defer { try? fm.removeItem(at: week) }
+  func said(_ id: String, _ at: String, _ out: Int) -> String { #"{"type":"assistant","timestamp":"\#(at).000Z","message":{"id":"\#(id)","model":"m","content":[],"usage":{"output_tokens":\#(out)}}}"# + "\n" }
+  let log1 = week.appendingPathComponent("projects/p/a.jsonl"), log2 = week.appendingPathComponent("projects/p/a/subagents/b.jsonl")
+  try! fm.createDirectory(at: log2.deletingLastPathComponent(), withIntermediateDirectories: true)
+  let told = said("old", "2026-12-20T22:59:59", 1000) + said("mon", "2026-12-20T23:00:01", 100) + said("sat", "2026-12-26T22:59:59", 1) + said("sat", "2026-12-26T23:00:05", 10) + said("sun", "2026-12-26T23:00:01", 5)
+  try! Data(told.utf8).write(to: log1); try! Data((told + said("help", "2026-12-27T01:00:00", 2)).utf8).write(to: log2)
+  let ledger = Sessions.Ledger(), noon = Sessions.clock.date(from: "2026-12-27T12:00:00.000Z")!
+  for f in [log1, log2] { try! fm.setAttributes([.modificationDate: noon], ofItemAtPath: f.path) }
+  let spent = ledger.spent(week, now: noon, calendar: berlin)
+  expect(spent.today.map(\.output) == [7] && spent.week.map(\.output) == [117], "today and this week: \(spent)")
+  expect(ledger.spent(week, now: noon.addingTimeInterval(86_400), calendar: berlin) == .init(today: [], week: []), "on Monday it starts again")
 
   // tokens: a reply's lines count once, a line still being written waits, and a helper's are its session's
   func reply(_ id: String, _ out: Int, _ more: String = "") -> String { #"{"type":"assistant","message":{"id":"\#(id)","model":"m","content":[],"usage":{"input_tokens":1,"output_tokens":\#(out),"cache_read_input_tokens":10,"cache_creation_input_tokens":7,"cache_creation":{"ephemeral_1h_input_tokens":5}\#(more)}}}"# + "\n" }
