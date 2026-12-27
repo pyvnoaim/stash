@@ -5,16 +5,32 @@
  */
 import type { Session } from '../lib/agents.ts'
 import type { Kept } from '../lib/writing.ts'
-import { getState, setUi, setView, toast } from './store.ts'
+import { getState, leave, setApp, setUi, setView, toast, type MacUpdate } from './store.ts'
 
 export type WritingMode = 'on' | 'quiet' | 'off'
-type Op = { op: 'relaunch' } | { op: 'hide' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number, free: number[][] }
+type Op = { op: 'relaunch' } | { op: 'update', check?: boolean } | { op: 'hide' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number, free: number[][] }
   | { op: 'clips' } | { op: 'copyClip', id: string } | { op: 'removeClip', id: string } | { op: 'clearClips' }
   | { op: 'pinClip', id: string, on: boolean } | { op: 'clipImage', id: string } | { op: 'appIcon', bundle: string } | { op: 'writing' }
   | { op: 'writingMode', mode?: WritingMode } | { op: 'writingAuto' } | { op: 'sessions' } | { op: 'jump', id: string } | { op: 'notify', needs?: boolean, done?: number, sound?: boolean }
 const handler = (window as { webkit?: { messageHandlers?: { stash?: { postMessage(m: Op): Promise<unknown> } } } }).webkit?.messageHandlers?.stash
 export const mac = !!handler
 const native = (m: Op) => void handler?.postMessage(m).catch(() => {})
+
+/* ---------- updates of the app itself (Stash.swift, updates) ---------- */
+export const restartApp = () => {
+  if (leave()) native({ op: 'relaunch' })
+  else toast('Something here is not saved yet. Try again in a moment.')
+}
+/** Asks the app how its updates stand, with `check` after it has asked the site. Asked on every load too: an update
+ *  can be done before the page is there to be told. An app from before this answers nothing (null). */
+export async function askApp(check = false): Promise<MacUpdate | null> {
+  if (!handler) return null
+  let app: MacUpdate | null = null
+  try { app = JSON.parse(String(await handler.postMessage({ op: 'update', check }))) } catch { /* an older app */ }
+  if (app) setApp(app)
+  return app
+}
+const offer = (v: string) => toast(`Stash for Mac ${v} is installed`, restartApp, { label: 'Restart', stay: true })
 
 /* ---------- the clipboard: kept by the app, on this Mac only (Stash.swift, Clipboard) ---------- */
 export interface Clip {
@@ -126,5 +142,12 @@ export function startMac(focusSearch: () => void) {
     else if (what === 'settings') setView({ kind: 'settings' })
     else if (what === 'sidebar') setUi({ sidebar: !getState().ui.sidebar })
   })
-  addEventListener('stash:updated', (e) => toast(`Stash for Mac ${(e as CustomEvent).detail} is installed`, () => native({ op: 'relaunch' }), { label: 'Restart', stay: true }))
+  addEventListener('stash:updated', (e) => {
+    const v = String((e as CustomEvent).detail)
+    void askApp().then((app) => { if (!app) setApp({ version: '', ready: v }); offer(v) })
+  })
+  // asked by the app before it restarts by itself
+  ;(window as { stashLeave?: () => boolean }).stashLeave = leave
+  addEventListener('stash:update-failed', () => void askApp())
+  void askApp().then((app) => { if (app?.ready) offer(app.ready) })
 }

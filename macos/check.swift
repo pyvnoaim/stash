@@ -47,6 +47,12 @@ do {
   expect(Sessions.steps(Data(ask.utf8)).asking && !Sessions.steps(Data((ask + prompt).utf8)).asking, "an old question")
   expect(!Sessions.steps(Data((ask + use("z", "Bash", "{}").replacingOccurrences(of: #""message":{"#, with: #""message":{"id":"m2","#)).utf8)).asking, "or a later reply")
 
+  // updates: which version is newer, and a restart only when nobody is using the app
+  expect(Updates.newer("5.10.0", than: "5.9.2") && !Updates.newer("8.24.0", than: "8.24.0") && !Updates.newer("8.9.0", than: "8.24.0"), "versions by number")
+  expect(Updates.unused(closed: true, idle: 61, launched: 9000, touched: true) && !Updates.unused(closed: true, idle: 5, launched: 3, touched: false), "closed, once the Mac rests")
+  expect(Updates.unused(closed: false, idle: 0, launched: 4, touched: false) && !Updates.unused(closed: false, idle: 0, launched: 4, touched: true), "just opened, untouched")
+  expect(!Updates.unused(closed: false, idle: 9000, launched: 9000, touched: false), "an open window is never restarted")
+
   // the window: the project's own, not a file that is called like it
   expect(Sessions.window(["stash.md — kova", "app.tsx — stash"], ["stash"], "") == 1 && Sessions.window(["kova"], ["kova"], "") == 0, "VS Code's titles")
   expect(Sessions.window(["zsh", "✳ Todo list cleanup"], ["kova"], "Todo list cleanup") == 1 && Sessions.window(["~/dev/kova"], ["kova"], "") == 0, "Ghostty's")
@@ -68,6 +74,10 @@ do {
   expect(live("idle", 815) == [15_000], "waiting for you is no work")
   _ = live("busy", 900); _ = live("waiting", 990)
   expect(live("idle", 993) == [], "a question turned down is not done")
+
+  _ = live("busy", 1000)
+  w = try! JSONDecoder().decode(Sessions.Watch.self, from: JSONEncoder().encode(w))
+  expect(live("idle", 1090) == [90_000], "over a restart, the work so far counts")
 
   // tokens: a reply's lines count once, a line still being written waits, and a helper's are its session's
   func reply(_ id: String, _ out: Int, _ more: String = "") -> String { #"{"type":"assistant","message":{"id":"\#(id)","model":"m","content":[],"usage":{"input_tokens":1,"output_tokens":\#(out),"cache_read_input_tokens":10,"cache_creation_input_tokens":7,"cache_creation":{"ephemeral_1h_input_tokens":5}\#(more)}}}"# + "\n" }

@@ -21,6 +21,9 @@ export interface Ui {
   cost?: boolean
 }
 
+/** `ready`: installed and waiting for a restart. `problem`: offline, bad (did not verify) or place (could not be put in place). */
+export interface MacUpdate { version: string, ready?: string | null, problem?: 'offline' | 'bad' | 'place' | null }
+
 export interface State {
   doc: Doc
   ui: Ui
@@ -30,6 +33,8 @@ export interface State {
   toast: { id: number, text: string, undo?: () => void, label?: string, stay?: boolean } | null
   /** what the server is serving against what is running: null until it has been asked */
   update: 'current' | 'new' | null
+  /** the Mac app around the page: null in a browser, or from an app too old to say */
+  app: MacUpdate | null
   /** signed in to the server: null until asked, false shows the sign-in */
   auth: boolean | null
   /** what sync is doing, for the one quiet line that says so */
@@ -71,6 +76,7 @@ let state: State = {
   q: '',
   toast: null,
   update: null,
+  app: null,
   auth: null,
   sync: 'idle',
 }
@@ -111,6 +117,15 @@ export const flushDoc = save
 addEventListener('beforeunload', save)
 // WKWebView never runs beforeunload on ⌘Q; a window being hidden is the last moment that is sure to run
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') save() })
+
+let uploads = 0
+/** Before the Mac app restarts, which never runs beforeunload: open forms and sync write down what they hold, as they do
+ *  then. False when that would still lose something: a picture on its way, or notes there is no room to store. */
+export function leave(): boolean {
+  if (uploads) return false
+  dispatchEvent(new Event('beforeunload'))
+  return save()
+}
 
 export const getState = () => state
 /** For sync: set without the toast/undo machinery, and say whether the doc moved. */
@@ -295,6 +310,7 @@ export function toast(text: string, undo?: () => void, opts: { label?: string, s
 /** main.tsx swaps this for the service worker's own update, which lets the new build in first */
 export const reloadHook = { fn: () => location.reload() }
 export const reload = () => reloadHook.fn()
+export const setApp = (app: MacUpdate) => set({ app })
 let lastCheck = 0
 export async function checkUpdate(force = false) {
   if (!force && (document.visibilityState !== 'visible' || Date.now() - lastCheck < 60_000)) return
@@ -305,7 +321,8 @@ export async function checkUpdate(force = false) {
     if (!r.ok) return
     const { build } = await r.json() as { build: string }
     const next = build === __BUILD__ ? 'current' : 'new'
-    if (next === 'new' && state.update !== 'new') toast('A new version of Stash is ready', reload, { label: 'Reload', stay: true })
+    // the app's own restart comes first: this message would take its place
+    if (next === 'new' && state.update !== 'new' && !state.app?.ready) toast('A new version of Stash is ready', reload, { label: 'Reload', stay: true })
     set({ update: next })
   } catch { /* offline: ask again later */ }
 }
@@ -497,7 +514,10 @@ export const purge = (id: string) => set({ doc: { ...state.doc, notes: state.doc
 
 /** Up to the server's own blob store; the note keeps `![](/api/blob/<id>)`. */
 export async function uploadPicture(file: Blob): Promise<string> {
-  const r = await fetch('/api/blob', { method: 'POST', credentials: 'same-origin', body: file })
+  uploads++
+  // counted until the note has its line: that is written right after this returns
+  const done = () => setTimeout(() => { uploads-- }, 1000)
+  const r = await fetch('/api/blob', { method: 'POST', credentials: 'same-origin', body: file }).finally(done)
   const j = await r.json().catch(() => ({})) as { id?: string, error?: string }
   if (!r.ok || !j.id) throw new Error(j.error ?? 'upload failed')
   return `/api/blob/${j.id}`

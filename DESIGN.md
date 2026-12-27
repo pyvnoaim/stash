@@ -107,6 +107,9 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   bots as character cards: a mono face for the mood, an HP bar for the money (dead under $50), a terminal strip with
   the open trade or what the bot waits for, and its stats, trades counted toward the 50 real money needs. Closed lists the newest finished trades with their exact times. Prices older than ten minutes are called out in red. The
   live log sits beside them. Strategy colours are marks only, like folder colours; profit green, loss `--red`.
+- **Updates** of the Mac app (`update()` in Stash.swift, `askApp` in `mac.ts`): it asks the site at launch, on coming to the front and every
+  quarter hour, and installs on its own. With the window closed and the Mac at rest for a minute, or in the first seconds after opening, it restarts by
+  itself, a closed window staying closed, unless something here is not saved yet. Otherwise a message offers Restart, and so do Settings → About, which also says what went wrong, and Agents when the app is too old for it.
 - **Agents** (Mac app only; `agents.tsx`, its words in `src/lib/agents.ts`): the Claude Code sessions open on this Mac, from the terminal
   and the desktop app's Code tab, read every three seconds from `~/.claude` (Stash.swift, Sessions). Nothing of it leaves the Mac;
   the page gets names, states, short labels and token counts, never a command, a message or a file's text. A card per session: a pixel creature

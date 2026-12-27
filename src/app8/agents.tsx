@@ -3,7 +3,7 @@
    card goes to the session's window; answering happens there. */
 import { memo, useEffect, useState, useSyncExternalStore } from 'react'
 import { costOf, inOrder, lasted, looks, needYou, stepText, type Helper, type Session } from '../lib/agents.ts'
-import { jumpTo, mac, notifying, readSessions, type Notify } from './mac.ts'
+import { jumpTo, mac, notifying, restartApp, readSessions, type Notify } from './mac.ts'
 import { setUi } from './store.ts'
 
 /* One reader for the page and the sidebar's count. null: not read yet; 'old': an app from before this page. */
@@ -132,7 +132,8 @@ export function AgentsSheet({ cost }: { cost: boolean }) {
   useEffect(() => { const t = setInterval(() => setAt(Date.now()), 1000); return () => clearInterval(t) }, [])
   if (!Array.isArray(got) || !got.length) {
     return <section className="sheet" aria-label="Agents"><div className="plain"><div><h1>Agents</h1>
-      <p>{got === null ? 'Looking for sessions…' : got === 'old' ? 'This needs the new Mac app. It installs itself, then asks for a restart.' : 'No Claude Code session is open on this Mac. Start one and it shows here.'}</p></div></div></section>
+      <p>{got === null ? 'Looking for sessions…' : got === 'old' ? 'This needs the newest Mac app. Restart Stash to get it, and once more if this still shows.' : 'No Claude Code session is open on this Mac. Start one and it shows here.'}</p>
+      {got === 'old' && <button type="button" className="btn" style={{ marginTop: 16 }} onClick={restartApp}>Restart</button>}</div></div></section>
   }
   const list = inOrder(got), look = looks(got.map((s) => s.project), CAST.length)
   const count = (k: Session['state']) => got.filter((s) => s.state === k).length

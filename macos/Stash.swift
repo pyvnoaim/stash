@@ -102,9 +102,14 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     } else {
       window.center()
     }
-    window.makeKeyAndOrderFront(nil)
+    // restarted by itself for an update while the window was closed: it stays closed
+    if CommandLine.arguments.contains("--quiet") { closed = true } else { window.makeKeyAndOrderFront(nil) }
     placeButtons()
     watchButtons()
+    NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] e in
+      MainActor.assumeIsolated { self?.touched = true }
+      return e
+    }
 
     NSApp.mainMenu = menu()
     // the system's own Window menu: Move & Resize, tiling, the open-window list
@@ -114,7 +119,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
        nothing when there is none. */
     let center = UNUserNotificationCenter.current()
     center.removeAllPendingNotificationRequests()
-    center.removeAllDeliveredNotifications()
+    // not after a restart by itself: nobody has seen them yet
+    if !CommandLine.arguments.contains("--quiet") { center.removeAllDeliveredNotifications() }
     herald.start()
     web.load(URLRequest(url: home))
     clipboard.changed = { [weak self] change in self?.send("stash:clips", change) }
@@ -126,22 +132,65 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       MainActor.assumeIsolated { self?.clipsKey(for: app) }
     }
     Task { await update() }
-    Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in Task { @MainActor in await self.update() } }
+    // often: what it asks for is one line of JSON
+    Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { _ in Task { @MainActor in await self.update() } }
+    Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in Task { @MainActor in _ = await self.restartIfUnused() } }
   }
 
   // MARK: updates
 
   /// Installed over this copy and waiting for a restart, so a later check does not fetch it again.
   var updated: String?
+  /// Why the last check came to nothing, for Settings: offline | bad (did not verify) | place (could not be put in place)
+  var problem: String?
+  var updating = false, asked = Date.distantPast
+  /// What tells whether a restart would be in the way: the window was closed, or nothing was typed or clicked since launch.
+  var closed = false, touched = false
+  let launched = Date()
+
+  func applicationDidBecomeActive(_ note: Notification) {
+    if Date().timeIntervalSince(asked) > 60 { Task { await update() } }
+  }
+  func windowWillClose(_ note: Notification) { if (note.object as? NSWindow) === window { closed = true } }
+
+  /// Settings' and the page's question: which version runs, which one waits for a restart, what went wrong.
+  func updateState() -> String {
+    struct State: Encodable { let version: String, ready: String?, problem: String? }
+    let s = State(version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "", ready: updated, problem: problem)
+    return (try? JSONEncoder().encode(s)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+  }
+
+  /// Into the installed update without asking, when nobody is using the app. Once per version: should the new one
+  /// not come up, it does not go round in circles.
+  func restartIfUnused() async -> Bool {
+    guard let v = updated, !leaving, UserDefaults.standard.string(forKey: "restartedFor") != v, unused else { return false }
+    leaving = true; defer { leaving = false }
+    // the page writes down what is half typed, and says no while something is unsaved or a picture is on its way
+    let said = try? await web.callAsyncJavaScript("return typeof stashLeave === 'function' ? stashLeave() : 'none'", arguments: [:], in: nil, contentWorld: .page)
+    // no answer to give: a page still loading, just opened, has nothing to lose
+    guard said as? Bool == true || (said as? String == "none" && !closed), unused else { return false }
+    UserDefaults.standard.set(v, forKey: "restartedFor")
+    relaunch(quiet: closed)
+    return true
+  }
+  var leaving = false
+  var unused: Bool {
+    guard let any = CGEventType(rawValue: ~0) else { return false }
+    return Updates.unused(closed: closed && !window.isVisible, idle: CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any),
+                          launched: Date().timeIntervalSince(launched), touched: touched || !NSApp.isActive)
+  }
 
   /// What the site serves (`mac.json`, written by build.sh) against this copy's version. A newer
   /// one is downloaded, checked against the key this app shipped with, and put in place of this
-  /// bundle; the page offers the restart. A zip that does not verify is never unpacked.
+  /// bundle; unused, the app restarts into it, else the page offers it. A zip that does not verify is never unpacked.
   func update() async {
     let info = Bundle.main.infoDictionary ?? [:]
-    guard updated == nil,
+    guard updated == nil, !updating,
           let raw = (info["StashUpdateKey"] as? String).flatMap({ Data(base64Encoded: $0) }),
           let key = try? Curve25519.Signing.PublicKey(rawRepresentation: raw) else { return }
+    updating = true; asked = Date()
+    let before = problem
+    defer { updating = false; if problem != before { send("stash:update-failed", problem ?? "") } }
     func get(_ path: String) async throws -> Data {
       let (data, res) = try await URLSession.shared.data(for: URLRequest(url: home.appending(path: path), cachePolicy: .reloadIgnoringLocalCacheData))
       guard (res as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
@@ -153,10 +202,10 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     do {
       let served = try JSONDecoder().decode([String: String].self, from: try await get("mac.json"))
       let current = info["CFBundleShortVersionString"] as? String ?? "0"
-      guard let version = served["version"], newer(version, than: current) else { return }
+      guard let version = served["version"], Updates.newer(version, than: current) else { problem = nil; return }
       let zip = try await get("Stash.zip")
       let sig = String(decoding: try await get("Stash.zip.sig"), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-      guard let signature = Data(base64Encoded: sig), key.isValidSignature(signature, for: zip) else { return }
+      guard let signature = Data(base64Encoded: sig), key.isValidSignature(signature, for: zip) else { problem = "bad"; return }
       try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
       try zip.write(to: tmp.appending(path: "Stash.zip"))
       let unzip = try Process.run(URL(fileURLWithPath: "/usr/bin/ditto"),
@@ -168,29 +217,29 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       guard unzip.terminationStatus == 0, let bundle = Bundle(url: fresh),
             bundle.bundleIdentifier == Bundle.main.bundleIdentifier,
             let inside = bundle.infoDictionary?["CFBundleShortVersionString"] as? String,
-            inside == version, newer(inside, than: current) else { return }
+            inside == version, Updates.newer(inside, than: current) else { problem = "bad"; return }
       do {
         _ = try fm.replaceItemAt(Bundle.main.bundleURL, withItemAt: fresh)
       } catch {
         // run from somewhere read-only — still in Downloads, so macOS moved it to a private copy
-        send("stash:update-failed", version)
+        problem = "place"
         return
       }
-      updated = version
-      send("stash:updated", version)
+      updated = version; problem = nil
+      // not waited for: a page that hangs must not hold up the checks
+      Task { if !(await restartIfUnused()) { send("stash:updated", version) } }
     } catch {
-      return   // offline, or the server did not answer: the next check tries again
+      problem = "offline"   // or the server did not answer: the next check tries again
     }
   }
 
-  /// 5.10.0 after 5.9.2: compared number by number, not as text.
-  func newer(_ a: String, than b: String) -> Bool { a.compare(b, options: .numeric) == .orderedDescending }
-
   /// Quit, and open the same path again once this process is gone — which is now the new version.
-  func relaunch() {
+  /// `quiet`: behind the other apps and without its window, as it was.
+  func relaunch(quiet: Bool = false) {
+    herald.keep()
     let wait = Process()
     wait.executableURL = URL(fileURLWithPath: "/bin/sh")
-    wait.arguments = ["-c", "while kill -0 $1 2>/dev/null; do sleep 0.2; done; open \"$0\"",
+    wait.arguments = ["-c", "while kill -0 $1 2>/dev/null; do sleep 0.2; done; " + (quiet ? "open -g \"$0\" --args --quiet" : "open \"$0\""),
                       Bundle.main.bundleURL.path, String(ProcessInfo.processInfo.processIdentifier)]
     try? wait.run()
     NSApp.terminate(nil)
@@ -257,7 +306,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: "window")
   }
   func windowDidExitFullScreen(_ note: Notification) { if (note.object as? NSWindow) === window { placeButtons() } }
-  func windowDidBecomeKey(_ note: Notification) { if (note.object as? NSWindow) === window { placeButtons() } }
+  func windowDidBecomeKey(_ note: Notification) { if (note.object as? NSWindow) === window { closed = false; placeButtons() } }
 
   // Closing the window keeps the app; clicking the Dock icon brings it back, as Mail does.
   func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -386,6 +435,10 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     case "relaunch":
       relaunch()
       return (true, nil)
+    case "update":
+      // how updates stand; with `check`, after asking the site
+      if body["check"] as? Bool == true { await update() }
+      return (updateState(), nil)
     case "hide":
       NSApp.hide(nil)
       return (true, nil)
@@ -449,6 +502,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   /// ⌥⌘V: the Clipboard, over whatever is in front. Pressed again there, the page asks to hide, and
   /// the app you came from is back.
   func clips() {
+    touched = true
     if NSApp.isActive && window.isKeyWindow { return tell("clips-again") }
     if window.isMiniaturized { window.deminiaturize(nil) }
     NSApp.activate(ignoringOtherApps: true)
@@ -521,6 +575,21 @@ MainActor.assumeIsolated {
   NSApplication.shared.setActivationPolicy(.regular)
   NSApplication.shared.run()
 }
+
+// MARK: update core
+
+enum Updates {
+  /// 5.10.0 after 5.9.2: compared number by number, not as text.
+  static func newer(_ a: String, than b: String) -> Bool { a.compare(b, options: .numeric) == .orderedDescending }
+
+  static let rest = 60.0
+  /// Whether a restart is in nobody's way. With the window closed: a minute without a key or the mouse anywhere, since
+  /// Writing and the Clipboard work without it. With it open: only in the first seconds, in front and before anything was done.
+  static func unused(closed: Bool, idle: Double, launched: Double, touched: Bool) -> Bool {
+    closed ? idle >= rest : launched < 20 && !touched
+  }
+}
+// MARK: update core end
 
 // MARK: sessions core
 
@@ -743,8 +812,8 @@ enum Sessions {
   }
 
   /// What could be announced, from one look to the next, with how long it had worked (ms). Which of it is, Settings says.
-  struct Watch {
-    private struct Was { var state: String, from: Double, worked = 0.0, told = true }   // `from`: since when it is busy
+  struct Watch: Codable {
+    private struct Was: Codable { var state: String, from: Double, worked = 0.0, told = true }   // `from`: since when it is busy
     private var was: [String: Was] = [:]
 
     mutating func news(_ list: [Live], now: Double) -> [(session: Live, needs: Bool, worked: Double)] {
@@ -781,7 +850,13 @@ final class Herald: NSObject, UNUserNotificationCenterDelegate {
   nonisolated static let claude = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
   private var watch = Sessions.Watch(), looking = false
 
+  /// Over a restart for an update: what was seen stays seen, and what a session has worked so far still counts.
+  func keep() { UserDefaults.standard.set(try? JSONEncoder().encode(watch), forKey: "agentsWatch") }
+
   func start() {
+    let d = UserDefaults.standard
+    if let was = d.data(forKey: "agentsWatch").flatMap({ try? JSONDecoder().decode(Sessions.Watch.self, from: $0) }) { watch = was }
+    d.removeObject(forKey: "agentsWatch")
     UNUserNotificationCenter.current().delegate = self
     let t = Timer(timeInterval: 3, repeats: true) { _ in Task { @MainActor in await self.look() } }
     t.tolerance = 1

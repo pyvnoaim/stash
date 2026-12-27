@@ -10,12 +10,12 @@ import { sending, signIn, unsent } from './sync.ts'
 import { AgentsSetting, AgentsSheet, useNeedYou } from './agents.tsx'
 import { BotsSheet, useHasBots } from './bots.tsx'
 import { SubsSheet } from './subs.tsx'
-import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingMode, type Clip, type WritingMode } from './mac.ts'
+import { appIcon, applyClip, askApp, restartApp, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingMode, type Clip, type WritingMode } from './mac.ts'
 import { patterns, type Kept, drills, sameSentence } from '../lib/writing.ts'
 import {
   addFolder, addTo, isTodo, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, flushDoc, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, renameFolder, create, dayLabel, folderPath, getState, importDoc, readBackup, live, move,
   linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
-  useStore, visibleNotes, type Doc, type Note, type State,
+  useStore, visibleNotes, type Doc, type MacUpdate, type Note, type State,
 } from './store.ts'
 
 /* ---------- icons: Lucide, one outline set, the stroke matched to the text beside it ---------- */
@@ -1043,6 +1043,7 @@ function OtherSheet({ s }: { s: State }) {
               <span className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>{__BUILD__}</span>
               {s.update === 'new' && <button type="button" className="btn" onClick={reload}>Reload</button>}
             </div>
+            {mac && <AppVersion app={s.app} />}
             {!mac && /Macintosh/.test(navigator.userAgent) && !navigator.maxTouchPoints && <div className="srow">
               <div className="lbl">Stash for Mac<small>Adds the Clipboard, Writing, Agents and a menu bar icon. It updates itself.</small></div>
               <a className="btn" href="/Stash.zip" download>Download</a>
@@ -1051,6 +1052,24 @@ function OtherSheet({ s }: { s: State }) {
         </section>
       </div>
     </div></section>
+  )
+}
+
+/* ---------- Settings: the Mac app's own version, beside the site's ---------- */
+function AppVersion({ app }: { app: MacUpdate | null }) {
+  useEffect(() => { void askApp(true) }, [])
+  const how = !app ? 'It installs updates on its own. Restart to get the newest one.'
+    : app.ready ? `${app.ready} is installed. Restart to use it.`
+    : app.problem === 'place' ? 'An update could not be put in place. Move Stash to the Applications folder and open it there.'
+    : app.problem === 'bad' ? 'An update did not pass its check, so it was not installed. Stash tries again on its own.'
+    : app.problem === 'offline' ? 'The server did not answer. Stash tries again on its own.'
+    : 'Up to date. It updates on its own, and restarts when you are not using it.'
+  return (
+    <div className="srow">
+      <div className="lbl">Stash for Mac<small role="status">{how}</small></div>
+      {app?.version && <span className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>{app.version}</span>}
+      {(!app || app.ready) && <button type="button" className="btn" onClick={restartApp}>Restart</button>}
+    </div>
   )
 }
 
