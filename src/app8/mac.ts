@@ -5,7 +5,7 @@
  */
 import type { Session, Used } from '../lib/agents.ts'
 import type { Kept } from '../lib/writing.ts'
-import { appHook, checkUpdate, getState, leave, setApp, setUi, setView, toast, type MacUpdate } from './store.ts'
+import { appHook, checkUpdate, getState, leave, setApp, setUi, setView, toast, type MacUpdate, searchShown } from './store.ts'
 
 export type WritingMode = 'on' | 'quiet' | 'off'
 type Op = { op: 'relaunch' } | { op: 'update', check?: boolean } | { op: 'hide' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number, free: number[][] }
@@ -165,10 +165,11 @@ export function startMac(focusSearch: () => void) {
     const button = document.querySelector('.top .brand .icon')
     const strip = button ? Math.max(0, Math.floor(button.getBoundingClientRect().left) - 2) : 0
     // under System the window is left to the Mac, so the page keeps hearing it flip
-    // and the free stretches on either side of the search field, each as [from, to]
+    // and the free stretches beside the controls, as [from, to]: all of the bar right of the button, or both sides of the field a narrow window has there
     const field = document.querySelector('.top .search')
     const f = field?.getBoundingClientRect()
-    const free = f && button ? [[Math.ceil(button.getBoundingClientRect().right) + 2, Math.floor(f.left) - 4], [Math.ceil(f.right) + 4, innerWidth]] : []
+    const from = button ? Math.ceil(button.getBoundingClientRect().right) + 2 : 0
+    const free = !button ? [] : f ? [[from, Math.floor(f.left) - 4], [Math.ceil(f.right) + 4, innerWidth]] : [[from, innerWidth], [0, 0]]
     const key = s.ui.theme + '|' + strip + '|' + free
     if (key === last) return
     last = key
@@ -181,7 +182,7 @@ export function startMac(focusSearch: () => void) {
     const what = (e as CustomEvent).detail
     if (what === 'search' || what === 'palette') focusSearch()
     else if (what === 'clips-again' && getState().view.kind === 'clips') native({ op: 'hide' })
-    else if (what === 'clips' || what === 'clips-again') { setView({ kind: 'clips' }); focusSearch() }
+    else if (what === 'clips' || what === 'clips-again') { setView({ kind: 'clips' }); if (searchShown()) focusSearch() } // a closed sidebar stays closed: the list has the arrows and Enter without it
     else if (what === 'settings') setView({ kind: 'settings' })
     else if (what === 'sidebar') setUi({ sidebar: !getState().ui.sidebar })
   })

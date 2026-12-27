@@ -95,19 +95,28 @@ export function answered(log: Log, key: string, ok: boolean, now: number): Log {
 }
 export const dueOf = (list: Drill[], log: Log, now: number) => list.filter((d) => (log[d.key]?.due ?? 0) <= now)
 
+/** What names a password or key, as `ClipRules.unsent` in Stash.swift has it; a name that means other things too (pin, token) needs a value after it. */
+const NAMES = /passw(?:o\u0308?|ö)rt|password|pass(?:code|phrase|wd)|kennw(?:o\u0308?|ö)rt|zugangsdaten|credential|(?<![a-z])(?:pwd|logins?(?![a-z]))|(?:api|access|private|secret)[ _-]?key|(?<![a-z])(?:pass|pin|secret|token)s?(?:_\w+)?(?![a-z])["']?(?:\s*(?:is\b|was\b|[=:])|.*\d)|^\s*#{1,6}\s.*(?<![a-z])(?:pin|secret|token|key)s?(?![a-z])/im
+
+/** Whether a note names a password or key anywhere, marks aside. None of it is checked then: which line holds the value cannot be told from the words. */
+export const names = (text: string) => NAMES.test(text.replace(/[*`~]|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, ''))
+
 /**
  * A note's text for the English check, the same length, so a place in one is the same place in the other: what is not
  * prose is spaces (list marks, bold, tags, dates, brackets), and so is the whole line of a heading, a link, code, a table or a picture,
- * where what is left would read as half a sentence.
+ * where what is left would read as half a sentence. A note that names a password or key is all spaces.
  */
 export function prose(text: string): string {
   const blank = (s: string) => ' '.repeat(s.length)
-  let code = false
+  if (names(text)) return text.replace(/[^\n]/g, ' ')
+  let code = false, key = false
   return text.split('\n').map((l) => {
     const fence = /^\s*(```|~~~)/.test(l)
     if (fence) code = !code
-    // a key too: with its marks blanked out it would no longer look like one, and go to Claude
-    if (fence || code || /(?=[\w+/=.~*#-]*\d)(?=[\w+/=.~*#-]*[A-Za-z])[\w+/=.~*#-]{16,}/.test(l) || /`|https?:\/\/|^\s*\||!\[|^#{1,6}\s/.test(l)) return blank(l)
+    // a key too: with its marks blanked out it would no longer look like one, and go to Claude. So is the line after it
+    const raw = /(?=[\w+/=.~*#-]*\d)(?=[\w+/=.~*#-]*[A-Za-z])[\w+/=.~*#-]{16,}/.test(l), link = /https?:\/\//.test(l), after = key
+    if (/[\p{L}\p{N}]/u.test(l)) key = raw && !link
+    if (fence || code || raw || link || (after && l.trim()) || /`|^\s*\||!\[|^#{1,6}\s/.test(l)) return blank(l)
     return l.replace(/^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|>\s?)/, blank)
       .replace(/\*\*|__|~~|\[\[|\]\]|(?<![\p{L}\p{N}])#[\p{L}\p{N}/_-]+|@\d{4}-\d{2}-\d{2}/gu, blank)
   }).join('\n')

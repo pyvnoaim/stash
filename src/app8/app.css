@@ -58,8 +58,7 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--acc); outl
 .muted { color: var(--muted); }
 
 /* top bar: the strip that drags the window in the Mac app */
-/* the search field in the window's middle, whatever stands on either side of it */
-.top { display: grid; grid-template-columns: minmax(212px, 1fr) minmax(0, 520px) minmax(max-content, 1fr); align-items: center; gap: 8px; height: 52px; padding: 0 8px; flex-shrink: 0; -webkit-app-region: drag; user-select: none; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 52px; padding: 0 8px; flex-shrink: 0; -webkit-app-region: drag; user-select: none; }
 .top .brand { width: 212px; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 12px; }
 html.mac .top .brand { padding-left: 84px; }
 html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the sidebar's icons */
@@ -83,6 +82,8 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 .search .icon { position: absolute; right: 4px; width: 24px; height: 24px; }
 .search input::placeholder { color: var(--muted); }
 .search input:focus { box-shadow: inset 0 0 0 1px var(--acc); }
+/* in the sidebar: a row like the others, its icon over theirs and over the rail's, so New stays put when it closes */
+.side .search { flex: none; margin-bottom: 8px; } .side .search > svg { left: 22px; opacity: 0.85; } .side .search input { height: 30px; padding: 0 30px 0 48px; font-size: 14px; } .side .search .icon { right: 3px; }
 .search .hint { position: absolute; right: 8px; pointer-events: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .cap { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 5px; background: color-mix(in oklab, var(--fg) 6%, transparent); box-shadow: inset 0 0 0 1px var(--line), inset 0 -1px 0 color-mix(in oklab, var(--fg) 8%, transparent); font: 500 11.5px/1 var(--font); letter-spacing: 0.06em; }
 

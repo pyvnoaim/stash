@@ -250,6 +250,10 @@ const placeNote = (id: string, folder: string | null, edited?: number, undo?: Bo
   setPlaces({ ...state.doc, notes: state.doc.notes.map((n) => (n.id === id ? { ...n, folder, ...(edited && { edited }) } : n)) }, {}, undo)
 
 export const setUi = (p: Partial<Ui>) => set({ ui: { ...state.ui, ...p } })
+/** Whether the search field can be seen: it is in the sidebar, or in the top bar of a narrow window. */
+export const searchShown = () => state.ui.sidebar || !!document.querySelector('.top .search')
+/** To the search field, opening a closed sidebar for it. */
+export const toSearch = () => { if (!searchShown()) setUi({ sidebar: true }); const s = document.querySelector<HTMLInputElement>('.search input'); s?.focus(); s?.select() }
 export const setView = (view: View) => {
   const s = { ...state, view, q: '' }
   set({ view, q: '', sel: view.kind === 'notes' ? (visibleNotes(s)[0]?.id ?? null) : state.sel })

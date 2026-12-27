@@ -12,7 +12,7 @@
 
 ---
 
-One screen: a search field across the top, a sidebar with every note in its folder, and the open
+One screen: a sidebar with search and every note in its folder, and the open
 note beside it. New puts a line in a note you keep, or makes a note. Notes are markdown, styled as you type. Everything works offline and syncs to your own server.
 
 - **New**: a thought and where it goes, as a bullet in a project's `ideas` or `todo`, or as a note of its own

@@ -64,3 +64,11 @@ assert.deepEqual(gapOf('it depends of.', 'it depends on it.'), { before: 'it dep
 assert.equal(prose('the maps key is AIzaSyB12__kd93Jx81mQpZr7TtLw0aVb for now').trim(), '')
 assert.equal(prose('the key is q8Zr+1xT/9b**Lm4Vw7Y= for now').trim(), '')
 assert.notEqual(prose('call him @2026-12-28 about **the trip**').trim(), '')
+// a note that names a password or key anywhere is not checked at all, however it is written
+for (const t of ['# Wifi password\n\nit is hunter for now', '# Passwords\n## Router\nit is hunter for now', 'my password:\n---\nit is hunter for now', 'Wifi password\n=====\nit is hunter', '  # Passwords\none is hunter\nand one is summer',
+  '#password for the router\nit is hunter', 'my pass**word** changed\nit is hunter', 'my pass*word* changed\nit is hunter', '# Passwörter\nthe first one is hunter', '# Passwo\u0308rter\nit is hunter', '# Zugangsdaten\nit is hunter', '# Logins\nit is hunter',
+  'the *token*: hunter for now', 'the _pin_ is hunter for now', '## API keys\nthe first one is for maps', '# Pins\nit is hunter', 'set DB_PASSWORD=hunter in the env file', 'we go on friday\nand the password is hunter'])
+  assert.equal(prose(t).trim(), '', t)
+assert.equal(prose('# Pins\na😀b').length, 11, 'the same length')
+for (const t of ['# Keyboard\nthe keys feel good', 'we are spinning since an hour', 'i will pass on this one', 'the token limit depend of the plan']) assert.notEqual(prose(t).trim(), '', t)
+assert.equal(prose('the maps one is AIzaSyB12kd93Jx81mQpZr7TtLw0aVb\n---\nits other half is hunter\nwe go on friday').trim(), 'we go on friday', 'nor the line after a key')

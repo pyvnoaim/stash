@@ -1209,10 +1209,12 @@ enum ClipRules {
   /// Not to be sent to Claude, nor is the sentence after it ("it is … for now"). Wider than `secret`, which hides a clip: here a wrong
   /// guess only leaves a sentence unchecked. Any long run with letters and digits, any sentence that names a password or key, with
   /// a value in it or not, and the names that mean other things too (pin, token, pass, secret) with a value after them.
-  static func unsent(_ s: String) -> Bool {
+  static func unsent(_ raw: String) -> Bool {
+    // the marks of a note or a chat between a name and its value
+    let s = raw.replacingOccurrences(of: "[*`~]|(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])", with: "", options: .regularExpression)
     let name = "(?i)(?<![a-z])(?:pass|pin|secret|token)s?(?:_\\w+)?(?![a-z])"
-    return secret(s) || ["(?=[A-Za-z+/=_.~-]*[0-9])(?=[0-9+/=_.~-]*[A-Za-z])[A-Za-z0-9+/=_.~-]{16,}",
-                         "(?i)pass(?:word|wort|code|phrase|wd)|kennwort|credential|(?<![a-z])pwd|(?:api|access|private|secret)[ _-]?key",
+    return secret(raw) || ["(?=[A-Za-z+/=_.~-]*[0-9])(?=[0-9+/=_.~-]*[A-Za-z])[A-Za-z0-9+/=_.~-]{16,}",
+                         "(?i)password|passw(?:o\u{308}?|ö)rt|pass(?:code|phrase|wd)|kennw(?:o\u{308}?|ö)rt|zugangsdaten|credential|(?<![a-z])pwd|(?:api|access|private|secret)[ _-]?key",
                          name + "[\"']?\\s*(?:is\\b|was\\b|[=:])", name + ".*[0-9]"]
       .contains { s.range(of: $0, options: .regularExpression) != nil }
   }

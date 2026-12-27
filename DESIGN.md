@@ -1,7 +1,7 @@
 # Stash design
 
 Stash 8 is a notes app for one person: minimal, fast, worked from the keyboard. One screen does the
-work: a search field across the top, the sidebar with the folders and the open one's notes, and the open note beside it.
+work: the sidebar with the search field, the folders and the open one's notes, and the open note beside it.
 The look follows Aster loosely (`~/dev/aster`): ink ground, one accent, Funnel Sans for text and
 Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/app8/app.css`.
 
@@ -27,17 +27,17 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 
 ## The screen
 
-- **Top bar** (52px, drags the window in the Mac app): traffic lights, `stash`, the sidebar button,
-  then the search field in the window's middle, 520px at most (a phone's takes the rest), with an ✕ to
-  clear it. The bar on both sides of it is for dragging; its right end says Offline when it is. `⌘F` (also `⌘/`) jumps to it from anywhere.
-- **Search**: only searches, and always every note. Every word typed has to be in the title, the folder or
+- **Top bar** (52px, drags the window in the Mac app): traffic lights, `stash`, the sidebar button.
+  The rest of it is for dragging; its right end says Offline when it is.
+- **Search**: the field at the top of the sidebar, over New (a phone's is in the top bar), with an ✕ to clear it. `⌘F` (also `⌘/`) jumps to it
+  from anywhere and opens a closed sidebar for it, and so does the rail's Search. Only searches, and always every note. Every word typed has to be in the title, the folder or
   the text, in any order; notes named by it come first. A result shows the
   line it was found on, the words marked; accents don't matter, and `#ta` finds `#tag`. ↑↓ moves, Enter opens, at the
   line that was found, its words marked until you type. The last row makes a note of the words.
 - **New** (first in the sidebar, "New in kova"; a phone has it over its list too): makes an empty note at once, in
   the folder open in the sidebar, with the cursor in its title. No box, nothing to choose first: the Folder
   chip under the title moves it. A folder's + makes one in that folder. Left empty, it is gone again.
-- **Sidebar**: Inbox (notes without a folder) right under New, then every folder, always, a sub-folder
+- **Sidebar**: Inbox (notes without a folder) right under Search and New, then every folder, always, a sub-folder
   indented under its parent, each with its count. A click on a folder opens its notes right under it, `todo` and `ideas`
   first and the rest by title, and closes the one that was open: one at a time, so the list stays short
   and nothing needs a way back. In a folder with a `todo`, the first line
@@ -46,7 +46,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   or deletes it, and so does a right-click; a double-click renames. An empty folder opens on "New note". Drag a note
   onto a folder to move it, a folder to reorder it. At the foot: Clipboard, Writing and Agents (Mac app), Bot
   (the owner), Subscriptions, Trash, Settings.
-- **Rail**: closing the sidebar (`⌘\`) lets the page slide over it and leaves 60px of icons: New,
+- **Rail**: closing the sidebar (`⌘\`) lets the page slide over it and leaves 60px of icons: Search, New,
   Inbox, Folders and Tags on top (the last three open a menu beside their icon; Folders lists the notes too), and at
   the foot the same pages as the sidebar's, each icon the same size and at the
   same spot as in the sidebar, so nothing moves or grows when it closes.
@@ -103,6 +103,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   before, "1 of 2" for the next. Fixing by hand is the point, since that is how it is learned; Fix is the small way out, and changes only those words. The ✕ drops it for this
   message. `⌥⌘E` checks the whole field or the selection: the text once with every change in it; a click reads the rule, another keeps your own words, Replace makes the rest.
   In a note the editor draws the same underlines (`english.ts`), only for what is typed there, not for headings, code, links or shorthand; pointing at one opens the same window, and Fix is one ⌘Z away.
+  A note that names a password or key anywhere is not checked while it is open, and in other apps neither that sentence nor the next one is.
   Settings lists what was called no mistake, each to be flagged again.
   A sentence is asked about half a second after a pause, several side by side, and an edit elsewhere in it keeps its hints until the new answer.
 - **Bot** (`bots.tsx`, its words in `src/lib/bots.ts`; only for the owner's account, which `/api/bot` answers; every device): the one paper trading bot,

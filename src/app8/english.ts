@@ -2,7 +2,7 @@
  *  typed, the underlines come back, and pointing at one says what is wrong. */
 import { StateEffect, StateField, type Extension } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, hoverTooltip, type DecorationSet, type ViewUpdate } from '@codemirror/view'
-import { prose } from '../lib/writing.ts'
+import { names, prose } from '../lib/writing.ts'
 import { noteDrop, noteLeft, noteText, type NoteHint } from './mac.ts'
 
 const setFx = StateEffect.define<NoteHint[]>()
@@ -60,19 +60,22 @@ function all(view: EditorView): NoteHint[] {
 export const english = (id: string, typed: () => boolean): Extension => [marks, pointed, ViewPlugin.fromClass(class {
   n = 0
   timer = 0
+  held = false
   view: EditorView
   constructor(view: EditorView) {
     this.view = view
     this.send(false)
     addEventListener('stash:hints', this.got)
   }
-  send(typed: boolean) { clearTimeout(this.timer); this.timer = 0; noteText(id, prose(this.view.state.doc.toString()), this.n, typed) }
+  /** Once a note has named a password it stays unchecked while open: without the name, its old lines would look like new ones. */
+  text(doc: string) { this.held ||= names(doc); return this.held ? doc.replace(/[^\n]/g, ' ') : prose(doc) }
+  send(typed: boolean) { clearTimeout(this.timer); this.timer = 0; noteText(id, this.text(this.view.state.doc.toString()), this.n, typed) }
   update(u: ViewUpdate) {
     if (!u.docChanged) return
     // one that came by itself goes at once, and what was typed just before it goes first
     // by hand is typed, deleted or undone; what is pasted or dropped in was written elsewhere
     const hand = typed() && u.transactions.every((t) => !t.docChanged || ['input.type', 'delete', 'undo', 'redo'].some((e) => t.isUserEvent(e)))
-    if (!hand) { if (this.timer) { clearTimeout(this.timer); noteText(id, prose(u.startState.doc.toString()), this.n, true) } this.n++; this.send(false); return }
+    if (!hand) { if (this.timer) { clearTimeout(this.timer); noteText(id, this.text(u.startState.doc.toString()), this.n, true) } this.n++; this.send(false); return }
     this.n++
     if (!this.timer) this.timer = window.setTimeout(() => this.send(true), 200)
   }

@@ -7,7 +7,7 @@ import './app.css'
 import App from './app.tsx'
 import { startSync } from './sync.ts'
 import { registerSW } from 'virtual:pwa-register'
-import { checkUpdate, leave, reload, reloadHook } from './store.ts'
+import { checkUpdate, leave, reload, reloadHook, toSearch } from './store.ts'
 
 import { RESTARTED, startMac } from './mac.ts'
 
@@ -31,7 +31,7 @@ reloadHook.fn = () => void (async () => {
   location.reload()
 })()
 
-startMac(() => { const s = document.querySelector<HTMLInputElement>('.search input'); s?.focus(); s?.select() })
+startMac(toSearch)
 // restarted into a new Mac app: its page too, at once and without asking. No answer: the offline copy stays
 if (localStorage.getItem(RESTARTED)) {
   localStorage.removeItem(RESTARTED)

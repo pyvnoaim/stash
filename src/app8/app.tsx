@@ -18,8 +18,7 @@ import { WritingSheet } from './writing.tsx'
 import {
   addFolder, addTo, isTodo, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, removeFolder, renameFolder, create, ago, dayLabel, folderPath, getState, live, move,
   linkMention, relinkAll, remove, removeTag, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
-  useStore, visibleNotes, type Note, type State,
-} from './store.ts'
+  useStore, visibleNotes, type Note, type State, searchShown, toSearch } from './store.ts'
 
 /* ---------- icons: Lucide, one outline set, the stroke matched to the text beside it ---------- */
 const P = {
@@ -89,7 +88,7 @@ function TodoLine({ id, indent }: { id: string, indent: number }) {
   )
 }
 
-function Sidebar({ s, off, dragging, act, cur, place, setPlace, into }: { place: string | null, setPlace: (p: string | null) => void, into: string | null, s: State, off: boolean, dragging: string | null, act: RowActions, cur?: string }) {
+function Sidebar({ s, off, dragging, act, cur, place, setPlace, into, field }: { place: string | null, setPlace: (p: string | null) => void, into: string | null, s: State, off: boolean, dragging: string | null, act: RowActions, cur?: string, field: React.ReactNode }) {
   const bots = useHasBots(s.auth)
   const waiting = useNeedYou()
   const [over, setOver] = useState<string | null>(null)
@@ -209,6 +208,7 @@ function Sidebar({ s, off, dragging, act, cur, place, setPlace, into }: { place:
   }
   return (
     <nav aria-label="Sidebar" aria-hidden={off} className={'side scroll' + (off ? ' off' : '')}>
+      {field}
       {rows.map(row)}
       <div style={{ flex: 1, minHeight: 16 }} />
       {bottom.map((b) => row({ ...b, both: true }))}
@@ -237,7 +237,7 @@ function Sidebar({ s, off, dragging, act, cur, place, setPlace, into }: { place:
   )
 }
 
-function Rail({ s, off, act, into }: { into: string | null, s: State, off: boolean, act: RowActions }) {
+function Rail({ s, off, act, into, onSearch }: { onSearch: () => void, into: string | null, s: State, off: boolean, act: RowActions }) {
   const bots = useHasBots(s.auth)
   const [pop, setPop] = useState<{ kind: 'inbox' | 'folders' | 'tags', x: number, y: number } | null>(null)
   // beside the icon it belongs to; the mousedown stops here, or the menu closes and the click opens it again
@@ -263,6 +263,8 @@ function Rail({ s, off, act, into }: { into: string | null, s: State, off: boole
   if (pop?.kind === 'tags') [...new Set(live(s.doc).flatMap((n) => factsOf(n).tags))].sort().forEach((t) => rows.push({ k: t, label: t, d: P.tag, go: () => setView({ kind: 'notes', folder: null, tag: t }) }))
   return (
     <nav aria-label="Sidebar" aria-hidden={off} className={'rail' + (off ? ' off' : '')}>
+      {btn('Search', P.search, !!s.q, onSearch)}
+      <div style={{ height: 6 }} />
       {btn('New note', Plus, false, () => act.add(into))}
       <div style={{ height: 8 }} />
       {opens('inbox', 'Inbox', Inbox, v.kind === 'notes' && v.only === 'inbox')}
@@ -1014,7 +1016,7 @@ export default function App() {
       const typing = (e.target as HTMLElement).closest('input, textarea, select, .cm-editor')
       /* ⌘F, what most Mac apps use; ⌘/ still works, by the character and by the key that types it where
          "/" is shifted (⇧7 on a German keyboard, which reaches the page as "7" once ⌘ is held). */
-      if (mod && (e.key.toLowerCase() === 'f' || e.key === '/' || (e.shiftKey && e.code === 'Digit7'))) { e.preventDefault(); search.current?.focus(); search.current?.select() }
+      if (mod && (e.key.toLowerCase() === 'f' || e.key === '/' || (e.shiftKey && e.code === 'Digit7'))) { e.preventDefault(); toSearch() }
       else if (mod && e.key === '\\') { e.preventDefault(); setUi({ sidebar: !getState().ui.sidebar }) }
       else if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); rowAct.add(into) }
       else if (mod && e.key.toLowerCase() === 'd' && !e.shiftKey) {
@@ -1026,7 +1028,7 @@ export default function App() {
         setTimeout(() => document.querySelector<HTMLElement>('.cm-content')?.focus())
       }
       else if (mod && e.key === 'Backspace' && !typing && cur) { e.preventDefault(); remove(cur.id) }
-      else if (e.key === 'Escape' && (e.target as HTMLElement).closest('.cm-editor, .title')) { e.preventDefault(); search.current?.focus() }
+      else if (e.key === 'Escape' && (e.target as HTMLElement).closest('.cm-editor, .title')) { e.preventDefault(); if (searchShown()) search.current?.focus(); else (e.target as HTMLElement).blur() }
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
@@ -1049,12 +1051,25 @@ export default function App() {
     else if (e.key === 'Escape') setQuery('')
   }
 
+  // closing the sidebar takes the cursor out of its field, or what is typed next searches unseen
+  useEffect(() => { if (!narrow && !s.ui.sidebar && document.activeElement === search.current) search.current?.blur() }, [narrow, s.ui.sidebar])
+
   const v = s.view
   const listTitle = v.kind === 'notes' ? (q ? 'Results' : v.only === 'inbox' ? 'Inbox' : v.folder ? folderPath(s.doc, v.folder) : v.tag ? '#' + v.tag : 'Notes') : ''
 
   // the whole window, no bar above it: the form sits in the true middle (the Mac app's own strip still drags it)
   if (s.auth === false) return <div className="app"><SignIn /></div>
 
+  // at the top of the sidebar; on a phone, where that is a drawer, in the top bar
+  const field = (
+    <label className="search">
+      <Icon d={P.search} />
+      <input ref={search} type="text" aria-label={v.kind === 'clips' ? 'Search clipboard' : 'Search notes'} placeholder={v.kind === 'clips' ? 'Search clipboard' : 'Search notes'} value={s.q}
+        onChange={(e) => { setQuery(e.target.value); setReading(false) /* a phone: the results, not the note over them */ }} onKeyDown={onSearchKey} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} />
+      <span className="hint">{!s.q && !focus && <kbd className="cap">⌘F</kbd>}</span>
+      {s.q && <button type="button" className="icon" aria-label="Clear the search" onMouseDown={(e) => e.preventDefault()} onClick={() => { setQuery(''); search.current?.focus() }}><Icon d={X} size={14} /></button>}
+    </label>
+  )
   return (
     <div className={'app' + (narrow ? ' small' : '')}>
       <header className="top">
@@ -1062,20 +1077,14 @@ export default function App() {
           <span className="lockup"><Mark /><span className="wordmark">stash</span></span>
           <button type="button" className="icon" aria-label="Show or hide the sidebar" title="Sidebar ⌘\" onClick={() => (narrow ? setDrawer(!drawer) : setUi({ sidebar: !s.ui.sidebar }))}><Icon d={P.side} size={17} /></button>
         </div>
-        <label className="search">
-          <Icon d={P.search} />
-          <input ref={search} type="text" aria-label={v.kind === 'clips' ? 'Search clipboard' : 'Search notes'} placeholder={v.kind === 'clips' ? 'Search clipboard' : 'Search notes'} value={s.q}
-            onChange={(e) => { setQuery(e.target.value); setReading(false) /* a phone: the results, not the note over them */ }} onKeyDown={onSearchKey} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} />
-          <span className="hint">{!s.q && !focus && <kbd className="cap">⌘F</kbd>}</span>
-          {s.q && <button type="button" className="icon" aria-label="Clear the search" onMouseDown={(e) => e.preventDefault()} onClick={() => { setQuery(''); search.current?.focus() }}><Icon d={X} size={14} /></button>}
-        </label>
+        {narrow && field}
         {s.sync === 'offline' && <span className="muted" style={{ flex: 'none', fontSize: 12, padding: '0 6px', justifySelf: 'end' }} title="Changes are kept on this device and go up when the server answers again">Offline</span>}
       </header>
 
       <div className="body">
         {narrow && drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
-        <Sidebar s={s} off={narrow ? !drawer : !s.ui.sidebar} dragging={dragging} act={rowAct} cur={cur?.id} place={place} setPlace={setPlace} into={into} />
-        {!narrow && <Rail s={s} off={s.ui.sidebar} act={rowAct} into={into} />}
+        <Sidebar s={s} off={narrow ? !drawer : !s.ui.sidebar} dragging={dragging} act={rowAct} cur={cur?.id} place={place} setPlace={setPlace} into={into} field={!narrow && field} />
+        {!narrow && <Rail s={s} off={s.ui.sidebar} act={rowAct} into={into} onSearch={toSearch} />}
         <div className={'page' + (s.ui.sidebar ? '' : ' narrow') + (reading && cur ? ' reading' : '')}>
           {v.kind === 'notes' && (
             <>
