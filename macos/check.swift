@@ -7,6 +7,92 @@ let t0 = Date(timeIntervalSince1970: 0)
 func at(_ s: Double) -> Date { t0.addingTimeInterval(s) }
 func expect(_ ok: Bool, _ what: String, line: Int = #line) { if !ok { print("FAILED line \(line): \(what)"); exit(1) } }
 
+// Allow and Deny on a notification: what is offered, Claude Code's settings, and who may answer
+do {
+  func t(_ tool: String, _ input: [String: Any]) -> (title: String, text: String, allow: Bool)? { Asks.text(tool, input) }
+  expect(t("Bash", ["command": "npm test", "description": "Say hello"])! == ("Wants to run a command", "npm test", true), "the command, not what Claude calls it")
+  expect(t("Bash", ["command": "ls\nrm -rf ~"])!.text == "ls⏎ rm -rf ~" && t("Bash", ["command": "ls \u{202E}x\u{200B}é"])!.text == "ls \\u{202E}x\\u{200B}\\u{00E9}", "nothing hides in it")
+  let long = t("Bash", ["command": "ls " + String(repeating: " ", count: 200) + "; rm -rf ~"])!
+  expect(!long.allow && long.text.hasSuffix("…"), "too long to show whole: no Allow")
+  expect(!t("Bash", ["command": "ls", "dangerouslyDisableSandbox": true])!.allow, "something set that is not shown: no Allow")
+  expect(!t("Edit", ["file_path": "/a/b.txt", "old_string": "x", "new_string": "y"])!.allow && !t("Write", ["file_path": "/a", "content": "x"])!.allow, "a change that is not shown: no Allow")
+  expect(t("Read", ["file_path": "/a/b.txt"])!.allow && !t("Read", ["file_path": "/" + String(repeating: "a", count: 130)])!.allow, "a file to read by its whole path")
+  expect(t("AskUserQuestion", ["questions": []]) == nil && t("ExitPlanMode", [:]) == nil && t("mcp__x__y", ["a": 1]) == nil && t("Bash", [:]) == nil, "the rest is the terminal's")
+  expect(Asks.reply("") == nil && Asks.reply("yes") == nil && String(decoding: Asks.reply("allow")!, as: UTF8.self).contains("\"behavior\":\"allow\""), "only two answers")
+
+  let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("a" + UUID().uuidString.prefix(6)), fm = FileManager.default
+  try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+  defer { try? fm.removeItem(at: dir) }
+  let real = dir.appendingPathComponent("real.json"), link = dir.appendingPathComponent("settings.json"), app = "/Applications/Stash.app/Contents/MacOS/Stash"
+  func now() -> String { try! String(contentsOf: real, encoding: .utf8) }
+  let was = """
+    {
+      "model": "opus",
+      "b": 0.7,
+      "a": 1.5,
+      "hooks": {
+        "Stop": [],
+        "PermissionRequest": [
+          {
+            "matcher": "Bash",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "other"
+              }
+            ]
+          }
+        ]
+      }
+    }
+
+    """
+  try! Data(was.utf8).write(to: real)
+  chmod(real.path, 0o600)
+  try! fm.createSymbolicLink(at: link, withDestinationURL: real)
+  Asks.set(true, link, app: app); Asks.set(true, link, app: app)
+  expect(Asks.on(link, app: app) && now().components(separatedBy: "--ask").count == 2 && now().contains("\"b\": 0.7"), "added once, beside the others")
+  expect((try! fm.attributesOfItem(atPath: real.path)[.posixPermissions] as! Int) == 0o600 && (try? fm.destinationOfSymbolicLink(atPath: link.path)) != nil, "the file stays as private, and a link a link")
+  expect((try? String(contentsOf: real.appendingPathExtension("before-stash"), encoding: .utf8)) == was, "as it was, beside it")
+  expect(Asks.stale(link, app: "/other/Stash") && !Asks.on(link, app: "/other/Stash"), "one for a Stash elsewhere is not on")
+  Asks.set(true, link, app: "/other/Stash"); expect(Asks.on(link, app: "/other/Stash") && now().components(separatedBy: "--ask").count == 2, "and is put right")
+  Asks.set(false, link, app: app)
+  expect(now() == was, "taken out, the rest to the letter as it was: \(now())")
+  // someone else's hook in the same group stays
+  Asks.set(true, link, app: app)
+  try! Data(now().replacingOccurrences(of: "--ask\",", with: "--ask\" }, { \"command\": \"mine\",").utf8).write(to: real)
+  Asks.set(false, link, app: app); expect(!now().contains("--ask") && now().contains("mine") && now().contains("other"), "only its own goes")
+  for bad in ["{ not json", "[1]", "{\"hooks\": []}", "{\"hooks\": {\"PermissionRequest\": {}}}"] { try! Data(bad.utf8).write(to: real); Asks.set(true, link, app: app); expect(now() == bad, "left alone: \(bad)") }
+  let new = dir.appendingPathComponent("new.json"); Asks.set(true, new, app: app); expect(Asks.on(new, app: app), "none yet: made")
+
+  // a wait told of, or not yet
+  func live(_ state: String) -> [Sessions.Live] { [Sessions.Live(id: "a", project: "p", name: "", state: state, since: 1)] }
+  var w = Sessions.Watch()
+  _ = w.news(live("busy"), now: 0); _ = w.news(live("waiting"), now: 1)
+  expect(w.news(live("waiting"), now: 2).count == 1 && w.news(live("waiting"), now: 3).isEmpty, "once")
+  w.told("a", false); expect(w.news(live("waiting"), now: 4).count == 1, "again after one with buttons went unanswered")
+  w.told("a", false); w.told("a", true); expect(w.news(live("waiting"), now: 5).isEmpty, "not when it was answered there")
+
+  final class Heard: @unchecked Sendable { let lock = NSLock(); var got: [Asks.Ask] = [], gone: [String] = [], word = "allow" }
+  let h = Heard(), at = dir.appendingPathComponent("s").path
+  expect(Asks.listen(at: at, got: { a, c in h.lock.withLock { h.got.append(a) }; if !h.word.isEmpty { c.reply(h.word); c.reply("deny") } }, gone: { id in h.lock.withLock { h.gone.append(id) } }), "listens")
+  func ask(_ allow: Bool = true) -> Asks.Ask { Asks.Ask(id: UUID().uuidString, session: UUID().uuidString, title: "t", text: "ls", allow: allow) }
+  let one = ask()
+  expect(Asks.answer(one, at: at) == "allow" && h.got == [one], "asked and answered, the first answer only")
+  expect(Asks.answer(ask(false), at: at) == "", "never allowed when it was not offered")
+  h.word = ""
+  let left = ask(), start = Date()
+  expect(Asks.answer(left, at: at, wait: 1) == "" && Date().timeIntervalSince(start) < 3, "nobody answers: the terminal's")
+  usleep(200_000); expect(h.lock.withLock { h.gone.contains(left.id) }, "and the notification hears that it is over")
+  // another program at either end
+  func nc(_ args: [String], _ say: Data) -> Process { let p = Process(), i = Pipe(); p.executableURL = URL(fileURLWithPath: "/usr/bin/nc"); p.arguments = args; p.standardInput = i; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; try! p.run(); i.fileHandleForWriting.write(say); return p }
+  let n = h.got.count, stranger = nc(["-U", at], try! JSONEncoder().encode(ask()) + Data("\n".utf8))
+  usleep(500_000); expect(h.lock.withLock { h.got.count } == n, "a stranger cannot ask"); stranger.terminate()
+  let fake = dir.appendingPathComponent("f").path, liar = nc(["-lU", fake], Data("allow\n".utf8))
+  usleep(300_000); expect(fm.fileExists(atPath: fake) && Asks.answer(ask(), at: fake, wait: 2) == "", "nor answer"); liar.terminate()
+  expect(Asks.answer(ask(), at: dir.appendingPathComponent("none").path) == "", "no app")
+}
+
 if let i = CommandLine.arguments.firstIndex(of: "--pictures") {
   for n in [true, false] { try! Sessions.picture(needs: n)!.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]).appendingPathComponent("\(n ? "needs" : "done").png")) }
   exit(0)

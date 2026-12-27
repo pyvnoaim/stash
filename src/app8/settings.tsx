@@ -117,6 +117,7 @@ function Agents({ cost }: { cost: boolean }) {
         {n.denied && <Row name="Notifications are off for Stash" small="Allow them in System Settings, under Notifications, or none of these is shown." />}
         <Row name="Notify when a session needs you" small="A question or a permission, unless its window is in front."><Switch label="Notify when a session needs you" on={n.needs} set={(needs) => set({ needs })} /></Row>
         {n.needs && <Row name="With a sound"><Switch label="With a sound" on={n.sound} set={(sound) => set({ sound })} /></Row>}
+        {n.needs && n.asks !== undefined && <Row name="Allow and Deny on the notification" small="Adds a hook to Claude Code's settings. File changes and long commands can only be denied there."><Switch label="Allow and Deny on the notification" on={n.asks} set={(asks) => void notifying({ asks }).then((v) => { if (!v) return; setN(v); if (v.asks !== asks) toast("Claude Code's settings could not be changed") })} /></Row>}
         <Row name="Notify when a session is done" small="Only after it worked this long, or always. No sound."><Seg label="Notify when a session is done" at={n.done} of={[[-1, 'Never'], [5, '5 min'], [1, '1 min'], [0, 'Always']]} set={(done) => set({ done })} /></Row>
         <Row name="Show cost" small="What the tokens would cost at API prices. On a plan you pay the plan."><Switch label="Show cost" on={cost} set={(v) => setUi({ cost: v })} /></Row>
       </div>

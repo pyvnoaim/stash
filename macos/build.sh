@@ -46,6 +46,7 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>To go to the Ghostty tab a Claude Code session runs in.</string>
   <key>StashUpdateKey</key><string>$pub</string>
 </dict></plist>
 EOF
@@ -58,11 +59,13 @@ EOF
 # By its SHA-1, pinned: macOS ties the permission to exactly this certificate, so another one, even of
 # the same name, would reset it all the same (and the name alone is ambiguous after a second import).
 # Self-signed, so `find-identity -v` hides it as untrusted; codesign signs with it regardless.
+# Hardened (--options runtime): no other code can be loaded into it, since Stash's signature is what lets it answer
+# Claude's permission requests (Asks). The one entitlement is for going to a Ghostty tab.
 # No certificate here: stop, since an ad-hoc zip would go out to every Mac and reset Accessibility on
 # each; STASH_ADHOC=1 builds one anyway, for a local try only.
 id=3977AC172FC305BD67F03E17021B75F9A8F9C5F2
 if security find-identity -p codesigning | grep -q "$id"; then
-  codesign --force --sign "$id" "$app"
+  codesign --force --options runtime --entitlements Stash.entitlements --sign "$id" "$app"
 elif [ "$STASH_ADHOC" = 1 ]; then
   echo "no Stash Local Signing certificate: signing ad-hoc, do not ship this zip"
   codesign --force --sign - "$app"

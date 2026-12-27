@@ -139,8 +139,9 @@ export const readSpent = async (): Promise<{ today: Used[], week: Used[] } | nul
 export const jumpTo = async (id: string) => {
   if (!await handler?.postMessage({ op: 'jump', id }).catch(() => false)) toast('Its window was not found')
 }
-/** What the Mac announces. `done`: after how many minutes of work, -1 for never; `denied`: macOS has them off for Stash. */
-export type Notify = { needs: boolean, done: number, sound: boolean, denied: boolean }
+/** What the Mac announces. `done`: after how many minutes of work, -1 for never; `denied`: macOS has them off for Stash;
+ *  `asks`: with Allow and Deny on them, missing from an app that cannot yet. */
+export type Notify = { needs: boolean, done: number, sound: boolean, denied: boolean, asks?: boolean }
 /** How the notifications stand; given some of it, sets that first. */
 export const notifying = async (set: Partial<Omit<Notify, 'denied'>> = {}): Promise<Notify | null> => {
   try { return JSON.parse(String(await handler?.postMessage({ op: 'notify', ...set }))) } catch { return null }

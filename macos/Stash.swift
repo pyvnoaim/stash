@@ -8,6 +8,7 @@ import NaturalLanguage
 import AppKit
 import Carbon.HIToolbox
 import CryptoKit
+import JavaScriptCore
 import ServiceManagement
 import SwiftUI
 import UserNotifications
@@ -657,6 +658,7 @@ final class DragStrip: NSView {
   }
 }
 
+if CommandLine.arguments.contains("--ask") { Asks.hook(); exit(0) }
 MainActor.assumeIsolated {
   let delegate = App()
   NSApplication.shared.delegate = delegate
@@ -1013,6 +1015,8 @@ enum Sessions {
       was = next
       return out
     }
+    /// Whether a wait was told of: not yet, so it is news again while it lasts, or yes, as you answered it or went there.
+    mutating func told(_ id: String, _ yes: Bool) { was[id]?.told = yes }
   }
 
   static func json(_ claude: URL) -> String {
@@ -1046,12 +1050,53 @@ enum Sessions {
 @MainActor
 final class Herald: NSObject, UNUserNotificationCenterDelegate {
   nonisolated static let claude = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
+  nonisolated static let settings = claude.appendingPathComponent("settings.json")
+  private var asks: [String: (ask: Asks.Ask, caller: Asks.Caller)] = [:], listening = false   // by the request's id
+  private var ended: [String: Date] = [:]   // by session: when its last one was over
+  private static let app = Bundle.main.executablePath ?? ""
+
+  private func listen() {
+    if listening { return }
+    listening = Asks.listen(at: Asks.socketFile, got: { a, c in Task { @MainActor in await self.asked(a, c) } }, gone: { id in Task { @MainActor in self.finish(id, "") } })
+  }
+  /// Ends one, with an answer or without: then it is the terminal's alone. False when it was over already.
+  /// `seen`: you went to the session, so it is not announced once more.
+  @discardableResult private func finish(_ id: String, _ word: String, seen: Bool = false) -> Bool {
+    guard let a = asks.removeValue(forKey: id) else { return false }
+    ended[a.ask.session] = Date()
+    if (seen || !word.isEmpty) && !asks.values.contains(where: { $0.ask.session == a.ask.session }) { watch.told(a.ask.session, true) }
+    a.caller.reply(word)
+    UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
+    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
+    return true
+  }
+  private func asked(_ a: Asks.Ask, _ caller: Asks.Caller) async {
+    asks[a.id] = (a, caller)
+    let center = UNUserNotificationCenter.current(), want = prefs
+    guard want.needs, Asks.on(Self.settings, app: Self.app), let s = Sessions.open(Self.claude).first(where: { $0.live.id == a.session })?.live, !inFront(s),
+          await center.notificationSettings().authorizationStatus == .authorized else { finish(a.id, ""); return }
+    let c = UNMutableNotificationContent()
+    c.title = "\(s.project) needs you"
+    c.subtitle = a.title
+    c.body = a.text
+    c.threadIdentifier = a.session
+    c.categoryIdentifier = a.allow ? "ask" : "ask-long"
+    if want.sound { c.sound = .default }
+    guard asks[a.id] != nil else { return }
+    do { try await center.add(UNNotificationRequest(identifier: a.id, content: c, trigger: nil)) } catch { finish(a.id, ""); return }
+    // over while it was being shown
+    if asks[a.id] == nil { center.removeDeliveredNotifications(withIdentifiers: [a.id]) }
+  }
   private var watch = Sessions.Watch(), looking = false
   private var shown: [String: String] = [:]   // what stands in Notification Center: by session, what it told of
   private func mark(_ s: Sessions.Live) -> String { s.state == "waiting" ? "waiting \(s.since)" : s.state }
 
   /// Over a restart for an update: what was seen stays seen, and what a session has worked so far still counts.
-  func keep() { UserDefaults.standard.set(try? JSONEncoder().encode(watch), forKey: "agentsWatch"); UserDefaults.standard.set(shown, forKey: "agentsShown") }
+  /// One with buttons cannot: it goes, and is told of the plain way afterwards.
+  func keep() {
+    for a in asks.values { finish(a.ask.id, ""); watch.told(a.ask.session, false) }
+    UserDefaults.standard.set(try? JSONEncoder().encode(watch), forKey: "agentsWatch"); UserDefaults.standard.set(shown, forKey: "agentsShown")
+  }
 
   func start() {
     let d = UserDefaults.standard
@@ -1060,13 +1105,20 @@ final class Herald: NSObject, UNUserNotificationCenterDelegate {
     if let was = d.data(forKey: "agentsWatch").flatMap({ try? JSONDecoder().decode(Sessions.Watch.self, from: $0) }) { watch = was }
     d.removeObject(forKey: "agentsWatch")
     UNUserNotificationCenter.current().delegate = self
+    // not from a locked screen
+    let deny = UNNotificationAction(identifier: "deny", title: "Deny"), allow = UNNotificationAction(identifier: "allow", title: "Allow", options: .authenticationRequired)
+    UNUserNotificationCenter.current().setNotificationCategories([
+      UNNotificationCategory(identifier: "ask", actions: [deny, allow], intentIdentifiers: []), UNNotificationCategory(identifier: "ask-long", actions: [deny], intentIdentifiers: [])])
+    if Asks.stale(Self.settings, app: Self.app) { Asks.set(true, Self.settings, app: Self.app) }
+    if Asks.on(Self.settings, app: Self.app) { listen() }
     let t = Timer(timeInterval: 3, repeats: true) { _ in Task { @MainActor in await self.look() } }
     t.tolerance = 1
     RunLoop.main.add(t, forMode: .common)
   }
 
   /// What to announce, as set in Stash's Settings. `done`: after how many minutes of work, -1 for never.
-  struct Prefs: Codable { var needs = true, done = 1, sound = true, denied = false }
+  /// `asks`: with Allow and Deny on it, by a hook in Claude Code's settings.
+  struct Prefs: Codable { var needs = true, done = 1, sound = true, denied = false, asks = false }
   private var prefs: Prefs {
     let d = UserDefaults.standard
     return Prefs(needs: d.object(forKey: "agentsNeeds") as? Bool ?? true, done: d.object(forKey: "agentsDone") as? Int ?? 1, sound: d.object(forKey: "agentsSound") as? Bool ?? true)
@@ -1077,23 +1129,34 @@ final class Herald: NSObject, UNUserNotificationCenterDelegate {
     if let v = body["needs"] as? Bool { d.set(v, forKey: "agentsNeeds") }
     if let v = body["done"] as? Int { d.set(v, forKey: "agentsDone") }
     if let v = body["sound"] as? Bool { d.set(v, forKey: "agentsSound") }
+    if let v = body["asks"] as? Bool { Asks.set(v, Self.settings, app: Self.app) }
     var p = prefs
+    p.asks = Asks.on(Self.settings, app: Self.app)
+    if p.asks { listen() } else { for id in asks.keys { finish(id, "") } }
     if body["needs"] as? Bool == true || body["done"] as? Int ?? -1 >= 0 { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
     p.denied = await center.notificationSettings().authorizationStatus == .denied
     return (try? JSONEncoder().encode(p)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
   }
 
   private func look() async {
+    // you went there yourself, and it asks there too
+    for a in asks.values { if let s = Sessions.open(Self.claude).first(where: { $0.live.id == a.ask.session })?.live, inFront(s) { finish(a.ask.id, "") } }
     let want = prefs
     // switched off, it forgets: on again, what ended meanwhile is no news
     guard want.needs || want.done >= 0 else { watch = Sessions.Watch(); return }
     guard !looking else { return }
     looking = true; defer { looking = false }
+    let from = Date()
     let list = await Task.detached(priority: .utility) { Sessions.all(Self.claude, brief: true) }.value
     // answered, or sent on with something new: what was said about it is over
     let over = shown.filter { s in list.first { $0.id == s.key }.map(mark) != s.value }.map(\.key)
     if !over.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: over); over.forEach { shown[$0] = nil } }
-    for n in watch.news(list, now: Date().timeIntervalSince1970 * 1000) where (n.needs ? want.needs : want.done >= 0 && n.worked >= Double(want.done) * 60_000) && !inFront(n.session) {
+    var news = watch.news(list, now: Date().timeIntervalSince1970 * 1000)
+    // one with buttons stands, or was over only after the list was read: later, if it still waits then
+    let asking = Set(asks.values.map(\.ask.session)).union(ended.filter { $0.value > from }.keys)
+    for n in news where n.needs && asking.contains(n.session.id) { watch.told(n.session.id, false) }
+    news.removeAll { $0.needs && asking.contains($0.session.id) }
+    for n in news where (n.needs ? want.needs : want.done >= 0 && n.worked >= Double(want.done) * 60_000) && !inFront(n.session) {
       let center = UNUserNotificationCenter.current()
       // asked with the first one to show, not at launch
       guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
@@ -1140,6 +1203,24 @@ final class Herald: NSObject, UNUserNotificationCenterDelegate {
     return Sessions.window([get(w as! AXUIElement, kAXTitleAttribute) as? String ?? ""], Sessions.folders(p.cwd), s.name) != nil
   }
 
+  /// The terminal a process runs in, as Ghostty names it: /dev/ttys002.
+  nonisolated static func tty(_ pid: pid_t) -> String? {
+    var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride, mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+    guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0, let name = devname(info.kp_eproc.e_tdev, S_IFCHR) else { return nil }
+    let s = String(cString: name)
+    return s.hasPrefix("tty") ? "/dev/" + s : nil
+  }
+  /// Ghostty goes to the very tab or split. macOS asks once whether Stash may control it; told no, or an older
+  /// Ghostty, it is its window, as with any other app.
+  private static func tab(_ pid: pid_t) {
+    guard let tty = tty(pid) else { return }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+    p.arguments = ["-e", "on run argv", "-e", "tell application id \"com.mitchellh.ghostty\" to focus (first terminal whose tty is (item 1 of argv))", "-e", "end run", tty]
+    p.standardError = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice
+    try? p.run()
+  }
+
   /// False when the session has ended or runs in no app's window (tmux, ssh).
   func jump(_ id: String) -> Bool {
     guard let p = Sessions.open(Self.claude).first(where: { $0.live.id == id }), let app = host(p.pid) else { return false }
@@ -1153,6 +1234,7 @@ final class Herald: NSObject, UNUserNotificationCenterDelegate {
       NSWorkspace.shared.open([URL(fileURLWithPath: Sessions.root(p.cwd))], withApplicationAt: at, configuration: NSWorkspace.OpenConfiguration())
       return true
     }
+    if app.bundleIdentifier == "com.mitchellh.ghostty" { Self.tab(p.pid) }
     NSApp.yieldActivation(to: app)
     // refused, as it can be while another app is in front: opening it does the same, as a click in the Dock would
     if !app.activate(), let at = app.bundleURL { NSWorkspace.shared.openApplication(at: at, configuration: NSWorkspace.OpenConfiguration()) }
@@ -1160,8 +1242,11 @@ final class Herald: NSObject, UNUserNotificationCenterDelegate {
   }
 
   nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
-    let id = r.notification.request.identifier
-    await go(id)
+    let id = r.notification.request.identifier, session = r.notification.request.content.threadIdentifier, word = r.actionIdentifier
+    let answer = word == "allow" || word == "deny"
+    // one that was over already takes you there too, or it would look answered
+    if await finish(id, answer ? word : "", seen: true), answer { return }
+    await go(session)
   }
   /// While a click on a notification is under way to the session's window: Stash's own stays where it is.
   var leaving: Bool { going > 0 }
@@ -1185,6 +1270,192 @@ final class Herald: NSObject, UNUserNotificationCenterDelegate {
   // Stash in front is no reason to keep quiet: you are in your notes
   nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
 }
+
+// MARK: asks core
+
+/// Allow and Deny on a notification. Claude Code starts `Stash --ask` for a permission request (its PermissionRequest hook);
+/// that asks the running app over a socket and waits. The terminal asks at the same time, and Claude ends this when it is answered there.
+/// No answer, no app, or anything else odd: it says nothing, and the terminal's question stands.
+/// Both ends insist that the other is Stash by its signature, or any program could answer for it.
+enum Asks {
+  struct Ask: Codable, Equatable { let id, session, title, text: String; let allow: Bool }
+  static let wait = 3600, limit = 120   // seconds; characters
+  static let socketFile = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/xyz.pyvno.stash/ask.sock").path
+
+  /// As it will run, in plain characters: nothing invisible, turned around or on a line further down can hide in it.
+  static func visible(_ s: String) -> String {
+    s.unicodeScalars.map { $0 == "\n" ? "⏎ " : (0x20...0x7E).contains($0.value) ? String($0) : String(format: "\\u{%04X}", $0.value) }.joined()
+  }
+  /// What is asked, or nil for what only the terminal can ask. Allow is offered only when all of it is shown.
+  static func text(_ tool: String, _ input: [String: Any]) -> (title: String, text: String, allow: Bool)? {
+    let title: String, all: String?, known: Set<String>   // what may be set without being shown, and what is shown
+    switch tool {
+    // anything else set on a command, such as leaving the sandbox, would not be seen
+    case "Bash": (title, all, known) = ("Wants to run a command", input["command"] as? String, ["command", "description", "timeout", "run_in_background"])
+    // what would change in it is not shown, so these are never allowed here
+    case "Edit", "Write": (title, all, known) = ("Wants to change a file", input["file_path"] as? String, [])
+    case "NotebookEdit": (title, all, known) = ("Wants to change a file", input["notebook_path"] as? String, [])
+    case "Read": (title, all, known) = ("Wants to read a file", input["file_path"] as? String, ["file_path", "offset", "limit", "pages"])
+    // its `prompt` is only what Claude then looks for on the page
+    case "WebFetch": (title, all, known) = ("Wants to read a page", input["url"] as? String, ["url", "prompt"])
+    default: return nil
+    }
+    guard let all, !all.isEmpty else { return nil }
+    let v = visible(all), whole = v.count <= limit
+    return (title, whole ? v : v.prefix(limit) + "…", whole && known.isSuperset(of: input.keys))
+  }
+  static func reply(_ word: String) -> Data? {
+    let decision: [String: Any]
+    switch word {
+    case "allow": decision = ["behavior": "allow"]
+    case "deny": decision = ["behavior": "deny", "message": "Denied from the notification in Stash."]
+    default: return nil
+    }
+    return try? JSONSerialization.data(withJSONObject: ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": decision]])
+  }
+
+  /// `Stash --ask`: the request on stdin, the answer, if there is one, on stdout.
+  static func hook() {
+    guard let o = (try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile())) as? [String: Any],
+          let session = o["session_id"] as? String, UUID(uuidString: session) != nil,
+          let t = text(o["tool_name"] as? String ?? "", o["tool_input"] as? [String: Any] ?? [:]) else { return }
+    let ask = Ask(id: UUID().uuidString, session: session, title: t.title, text: t.text, allow: t.allow)
+    if let d = reply(answer(ask, at: socketFile)) { FileHandle.standardOutput.write(d) }
+  }
+
+  // MARK: its hook in Claude Code's settings
+
+  // with Stash gone from this Mac it does nothing, instead of failing each time; exec, so that ending the hook ends Stash's part
+  private static func command(_ app: String) -> String { "[ ! -x '\(app)' ] || exec '\(app)' --ask" }
+  /// By JavaScript, as Claude Code writes the file itself: the order and the numbers stay as they are, which JSONSerialization would not keep.
+  /// `want`: the hook's command, or empty to take it out. Answers with the new text, or null when the file is not as expected.
+  private static let edit = """
+    (text, want, wait) => {
+      const all = JSON.parse(text), ours = (h) => typeof h?.command === 'string' && h.command.endsWith("/Stash' --ask"), plain = (x) => x && typeof x === 'object' && !Array.isArray(x)
+      if (!plain(all) || (all.hooks !== undefined && !plain(all.hooks))) return null
+      const hooks = all.hooks ?? {}, was = hooks.PermissionRequest ?? []
+      if (!Array.isArray(was)) return null
+      const groups = was.map((g) => Array.isArray(g?.hooks) && g.hooks.some(ours) ? { ...g, hooks: g.hooks.filter((h) => !ours(h)) } : g).filter((g, i) => g === was[i] || g.hooks.length)
+      if (want) groups.push({ hooks: [{ type: 'command', command: want, timeout: wait }] })
+      if (groups.length) hooks.PermissionRequest = groups; else delete hooks.PermissionRequest
+      if (Object.keys(hooks).length) all.hooks = hooks; else delete all.hooks
+      return JSON.stringify(all, null, 2) + '\\n'
+    }
+    """
+  private static func commands(_ file: URL) -> [String] {
+    let all = (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+    let groups = (all?["hooks"] as? [String: Any])?["PermissionRequest"] as? [Any] ?? []
+    return groups.flatMap { ($0 as? [String: Any])?["hooks"] as? [[String: Any]] ?? [] }.compactMap { $0["command"] as? String }.filter { $0.hasSuffix("/Stash' --ask") }
+  }
+  /// Whether it is there and starts this very app.
+  static func on(_ file: URL, app: String) -> Bool { commands(file) == [command(app)] }
+  /// There, but for a Stash that was somewhere else.
+  static func stale(_ file: URL, app: String) -> Bool { !commands(file).isEmpty && !on(file, app: app) }
+  /// Adds or takes out the hook, and nothing else; before it is added the file as it was goes beside it. One that cannot be read is left alone.
+  static func set(_ on: Bool, _ link: URL, app: String) {
+    let file = link.resolvingSymlinksInPath(), fm = FileManager.default, there = fm.fileExists(atPath: file.path)
+    guard !app.contains("'"), on ? !self.on(file, app: app) : !commands(file).isEmpty,
+          let text = there ? try? String(contentsOf: file, encoding: .utf8) : "{}",
+          let out = JSContext()?.evaluateScript("(\(edit))")?.call(withArguments: [text, on ? command(app) : "", wait + 10]), out.isString, let new = out.toString() else { return }
+    if there && on {
+      let was = file.appendingPathExtension("before-stash")
+      try? fm.removeItem(at: was)
+      guard (try? fm.copyItem(at: file, to: was)) != nil else { return }
+    }
+    try? Data(new.utf8).write(to: file, options: .atomic)
+  }
+
+  // MARK: the socket
+
+  /// What this program's signature says it is; the other end has to be the same.
+  private static let same: SecRequirement? = {
+    var me: SecCode?, still: SecStaticCode?, r: SecRequirement?
+    guard SecCodeCopySelf([], &me) == errSecSuccess, let me, SecCodeCopyStaticCode(me, [], &still) == errSecSuccess, let still,
+          SecCodeCopyDesignatedRequirement(still, [], &r) == errSecSuccess else { return nil }
+    return r
+  }()
+  /// Whether nothing else can be loaded into it (the hardened runtime). An older Stash has the same signature without that.
+  private static func hardened(_ code: SecCode) -> Bool {
+    var still: SecStaticCode?, info: CFDictionary?
+    guard SecCodeCopyStaticCode(code, [], &still) == errSecSuccess, let still,
+          SecCodeCopySigningInformation(still, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess else { return false }
+    return ((info as? [String: Any])?[kSecCodeInfoFlags as String] as? UInt32 ?? 0) & SecCodeSignatureFlags.runtime.rawValue != 0
+  }
+  private static let needsHardened: Bool = { var me: SecCode?; return SecCodeCopySelf([], &me) == errSecSuccess && me.map(hardened) ?? false }()
+  /// By the kernel's own word for who is at the other end, not by a pid, which can be used again.
+  private static func trusted(_ fd: Int32) -> Bool {
+    var token = audit_token_t(), size = socklen_t(MemoryLayout<audit_token_t>.size), code: SecCode?
+    guard let same, getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &size) == 0 else { return false }
+    let who = [kSecGuestAttributeAudit: withUnsafeBytes(of: &token) { Data($0) }] as CFDictionary
+    return SecCodeCopyGuestWithAttributes(nil, who, [], &code) == errSecSuccess && code.map { SecCodeCheckValidity($0, [], same) == errSecSuccess && (!needsHardened || hardened($0)) } ?? false
+  }
+  private static func address<T>(_ path: String, _ use: (UnsafePointer<sockaddr>, socklen_t) -> T) -> T? {
+    var a = sockaddr_un()
+    a.sun_family = sa_family_t(AF_UNIX)
+    guard path.utf8.count < MemoryLayout.size(ofValue: a.sun_path) else { return nil }
+    withUnsafeMutableBytes(of: &a.sun_path) { $0.copyBytes(from: path.utf8) }
+    return withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { use($0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+  }
+  private static func set(_ fd: Int32, wait: Int) {
+    var t = timeval(tv_sec: wait, tv_usec: 0), one: Int32 = 1
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, socklen_t(MemoryLayout<timeval>.size))
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+  }
+  /// Up to the end of a line; nil when the other end left or took too long.
+  private static func line(_ fd: Int32) -> Data? {
+    var out = Data(), b: UInt8 = 0
+    while out.count < 10_000, Darwin.read(fd, &b, 1) == 1 { if b == 10 { return out }; out.append(b) }
+    return nil
+  }
+  private static func send(_ fd: Int32, _ d: Data) { _ = (d + [10]).withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) } }
+
+  /// The hook's end: allow, deny, or nothing.
+  static func answer(_ ask: Ask, at path: String, wait: Int = wait) -> String {
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else { return "" }
+    defer { close(fd) }
+    guard address(path, { connect(fd, $0, $1) }) == 0, trusted(fd), let d = try? JSONEncoder().encode(ask) else { return "" }
+    set(fd, wait: wait)
+    send(fd, d)
+    let word = line(fd).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    return word == "deny" || (word == "allow" && ask.allow) ? word : ""
+  }
+
+  /// One hook waiting. Its answer is for this request alone, and only the first counts.
+  final class Caller: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fd: Int32
+    init(_ fd: Int32) { self.fd = fd }
+    func reply(_ word: String) { lock.withLock { if fd >= 0 { Asks.send(fd, Data(word.utf8)); shutdown(fd, SHUT_RDWR) } } }
+    fileprivate func over() { lock.withLock { close(fd); fd = -1 } }
+  }
+  /// The app's end. `got` hears of a request, `gone` that its hook no longer waits; both on a thread of their own.
+  static func listen(at path: String, got: @escaping @Sendable (Ask, Caller) -> Void, gone: @escaping @Sendable (String) -> Void) -> Bool {
+    try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    unlink(path)
+    guard fd >= 0, address(path, { bind(fd, $0, $1) }) == 0, chmod(path, 0o600) == 0, Darwin.listen(fd, 8) == 0 else { close(fd); return false }
+    Thread.detachNewThread {
+      while true {
+        let c = accept(fd, nil, nil)
+        guard c >= 0 else { if errno == EINTR || errno == ECONNABORTED { continue }; sleep(1); continue }
+        Thread.detachNewThread {
+          let caller = Caller(c)
+          defer { caller.over() }
+          set(c, wait: 2)
+          guard trusted(c), let d = line(c), let ask = try? JSONDecoder().decode(Ask.self, from: d) else { return }
+          set(c, wait: Asks.wait + 10)
+          got(ask, caller)
+          _ = line(c)   // it says no more: this ends when it leaves
+          gone(ask.id)
+        }
+      }
+    }
+    return true
+  }
+}
+
+// MARK: asks core end
 
 // MARK: clipboard core
 

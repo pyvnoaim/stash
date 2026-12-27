@@ -124,8 +124,9 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   its window (VS Code, Ghostty, any terminal), where it is answered. A session that needs you is a coral bar across the top, the one loud thing here, and the
   sidebar's number is how many do. The Mac says when one needs you and what for ("Wants to run: …", by the call that is open, or just that it asks when several are), or is done after a minute's work or more
   and how long it took, with the creature beside it, and takes that back once it is answered,
-  unless its window is in front; a click on that goes there too. Settings → Agents has the choices.
-  Motion only while something works, and what never rests moves in steps (`steps()`) but for the light on the arm, which glides, never a shape as large as the wheel: that is what costs. The creatures' colours are marks only, like the Bot's; the coral is Claude's.
+  unless its window is in front; a click on that goes there too, in Ghostty to the very tab. With the switch for it on, a permission can be answered there: the whole command as it will run, Deny left and Allow right,
+  no Allow for a file change, whose text is not shown, or for a command too long to show; the terminal asks at the same time, and answering in one place ends the other. Settings → Agents has the choices.
+  Motion only while something works, always smooth, never in steps; no shape as large as the wheel moves: that is what costs. The creatures' colours are marks only, like the Bot's; the coral is Claude's.
 - **The icon** (`public/favicon.svg`): a circle cut in half, its halves shifted along the cut into an S. Black and white, nothing else, never tilted or coloured.
   The PNGs are drawn from it: the phone's fills its square, the Mac's (`macos/icon.png`) has the Dock's margin.
   In the app the S (`mark.tsx`) stands in two places only: beside the name at the top left, and larger on the sign-in page. There it starts as a whole circle, a cut runs through, and the
