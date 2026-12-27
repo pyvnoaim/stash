@@ -89,9 +89,10 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   and colour (`kindOf`), a card when nothing fits. A charge stands on its own day, weekends too.
 - **Clipboard** (Mac app only): a list beside a sheet, like search. Newest first, by day, with filter
   chips; the search field filters it. `⌥⌘V` opens it from any app but the Finder (where that moves
-  files), and pressed again goes back. ↑↓ move and Enter copies, while searching too; P pins, ⌫ removes.
-  1000 texts and 200 pictures are kept. What looks like a code or a key stays hidden until asked for,
-  and goes after an hour unless pinned.
+  files), and pressed again goes back. ↑↓ move and Enter, or Paste, goes back and pastes into the app
+  `⌥⌘V` was pressed in; without one (opened from the sidebar), or without Accessibility, Enter copies. Both work while searching too; P pins, ⌫ removes.
+  1000 texts and 200 pictures are kept. What looks like a code or a key, or has one in it (a command, an .env file), stays hidden until asked for,
+  and goes after an hour unless pinned. Remove takes one away with Undo in the message; Clear all stands over the list, since it is about the list, and asks first.
 - **Writing** (Mac app only, under Clipboard): the fixes kept from checking English (⌥⌘E, or the
   underlines in a field as you type, unless set to Quiet: orange under a misspelled word, citron under words to change;
   the first fix opens under its words by itself, with the rule behind it and how often the same

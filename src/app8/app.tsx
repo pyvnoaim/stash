@@ -13,7 +13,7 @@ import { SubsSheet } from './subs.tsx'
 import { Mark } from './mark.tsx'
 import { SettingsSheet } from './settings.tsx'
 import { TrashSheet } from './trash.tsx'
-import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingMode, type Clip, type WritingMode } from './mac.ts'
+import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, keepClip, leftClips, pasteClip, pasteTo, readClips, readWriting, removeClip, removing, thumbUrl, writingMode, type Clip, type WritingMode } from './mac.ts'
 import { patterns, type Kept, drills, sameSentence } from '../lib/writing.ts'
 import {
   addFolder, addTo, isTodo, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, removeFolder, renameFolder, create, ago, dayLabel, folderPath, getState, live, move,
@@ -768,19 +768,25 @@ function WritingSheet() {
   )
 }
 
-const copyBack = async (c: Clip) => { toast(await copyClip(c.id) ? (c.kind === 'image' ? 'Picture copied' : 'Copied') : c.kind === 'file' ? `Not copied: ${c.paths ? 'one of these files' : 'the file'} was moved or deleted` : 'Not copied: it is no longer there') }
+const notCopied = (c: Clip) => toast(c.kind === 'file' ? `Not copied: ${c.paths ? 'one of these files' : 'the file'} was moved or deleted` : 'Not copied: it is no longer there')
+const copyBack = async (c: Clip) => { if (await copyClip(c.id)) toast(c.kind === 'image' ? 'Picture copied' : 'Copied'); else notCopied(c) }
+const pasteBack = async (c: Clip) => {
+  const did = await pasteClip(c.id)
+  if (did === 'copied') toast('Copied')
+  else if (!did) notCopied(c)
+}
 /** One row, memoised on its clip: an arrow key redraws two of up to 1200, not all of them. */
-const ClipRow = memo(function ClipRow({ c, on, secret, pick }: { c: Clip, on: boolean, secret: boolean, pick: (id: string) => void }) {
+const ClipRow = memo(function ClipRow({ c, on, secret, pick, enter }: { c: Clip, on: boolean, secret: boolean, pick: (id: string) => void, enter: (c: Clip) => Promise<void> }) {
   const k = kindOf(c)
   const host = k === 'link' ? URL.parse(c.text)?.hostname.replace(/^www\./, '') : null
   return (
-    <button type="button" className={'item clip-row' + (on ? ' on' : '')} onClick={() => pick(c.id)} onFocus={() => pick(c.id)} onDoubleClick={() => void copyBack(c)}>
+    <button type="button" className={'item clip-row' + (on ? ' on' : '')} onClick={() => pick(c.id)} onFocus={() => pick(c.id)} onDoubleClick={() => void enter(c)}>
       {secret ? <span className="clip-icon"><Icon d={Lock} size={15} /></span>
         : thumbUrl(c) ? <img className="clip-thumb" src={thumbUrl(c)!} alt="" loading="lazy" />
         : k === 'color' ? <span className="clip-icon" style={{ background: c.text.trim() }} />
         : <span className="clip-icon"><Icon d={CLIP_ICON[k]} size={15} /></span>}
       <span className="clip-body">
-        <span className={'clip-line' + (k === 'code' && !secret ? ' mono' : '')}>{secret ? 'Hidden: looks like a code or a key' : k === 'image' ? 'Picture' : k === 'link' ? (c.title || host || c.text) : c.text}</span>
+        <span className={'clip-line' + (k === 'code' && !secret ? ' mono' : '')}>{secret ? 'Hidden: a code or a key' : k === 'image' ? 'Picture' : k === 'link' ? (c.title || host || c.text) : c.text}</span>
         <small className="muted clip-meta">
           {c.pinned && <Icon d={Pin} size={11} />}
           <AppIcon bundle={c.bundle} size={12} />
@@ -808,7 +814,8 @@ function ClipsView({ q }: { q: string }) {
   const needle = q.trim().toLowerCase()
   const reveal = (id: string) => setShown_(new Set([...shown_, id]))
   const hidden = (c: Clip) => !!c.secret && !shown_.has(c.id)
-  const shown = (clips ?? []).filter((c) => (filter === 'all' || filterOf(kindOf(c)) === filter)
+  const [, redraw] = useState(0)
+  const shown = (clips ?? []).filter((c) => !removing.has(c.id) && (filter === 'all' || filterOf(kindOf(c)) === filter)
     && (!needle || c.text.toLowerCase().includes(needle) || (c.title ?? '').toLowerCase().includes(needle) || (c.app ?? '').toLowerCase().includes(needle)))
   // pinned first, then newest first by day
   const pinned = shown.filter((c) => c.pinned), rest = shown.filter((c) => !c.pinned)
@@ -822,13 +829,20 @@ function ClipsView({ q }: { q: string }) {
   for (const c of rest) { const l = day(c.date); if (groups.at(-1)?.label !== l) groups.push({ label: l, clips: [] }); groups.at(-1)!.clips.push(c) }
   const order = groups.flatMap((g) => g.clips)
   const cur = order.find((c) => c.id === sel) ?? order[0]
-  const remove = (c: Clip) => { const i = order.indexOf(c); setSel(order[i + 1]?.id ?? order[i - 1]?.id ?? null); void removeClip(c.id) }
+  const remove = (c: Clip) => { const i = order.indexOf(c); setSel(order[i + 1]?.id ?? order[i - 1]?.id ?? null); removeClip(c.id); redraw((n) => n + 1)
+    toast('Removed', () => { keepClip(c.id); setSel(c.id); redraw((n) => n + 1); closeToast() })
+  }
 
-  // ⌥⌘V (mac.ts) starts at the newest, whatever was picked last time
+  // ⌥⌘V (mac.ts) starts at the newest, whatever was picked last time, and Enter pastes into the app it was pressed in
+  const [to, setTo] = useState('')
+  const enter = to ? pasteBack : copyBack
   useEffect(() => {
-    const top = (e: Event) => { if ((e as CustomEvent).detail === 'clips') setSel(null) }
+    const ask = () => void pasteTo().then(setTo)
+    ask()
+    const top = (e: Event) => { if ((e as CustomEvent).detail === 'clips') { setSel(null); ask() } }
+    addEventListener('focus', ask)
     addEventListener('stash:menu', top)
-    return () => removeEventListener('stash:menu', top)
+    return () => { removeEventListener('stash:menu', top); removeEventListener('focus', ask); leftClips() }
   }, [])
   // the keyboard: ↑↓ move and Enter copies, from the search field too; while nothing is being typed, ⌫ removes and P pins
   useEffect(() => {
@@ -841,7 +855,7 @@ function ClipsView({ q }: { q: string }) {
       const i = order.indexOf(cur)
       if (e.key === 'ArrowDown' && order[i + 1]) { e.preventDefault(); setSel(order[i + 1].id) }
       else if (e.key === 'ArrowUp' && i > 0) { e.preventDefault(); setSel(order[i - 1].id) }
-      else if (e.key === 'Enter') { e.preventDefault(); void copyBack(cur) }
+      else if (e.key === 'Enter') { e.preventDefault(); void enter(cur) }
       else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); remove(cur) }
       else if (e.key.toLowerCase() === 'p') { e.preventDefault(); void pinClip(cur.id, !cur.pinned) }
     }
@@ -854,7 +868,8 @@ function ClipsView({ q }: { q: string }) {
   return (
     <>
       <section className="list" aria-label="Clipboard">
-        <div className="list-head"><b>Clipboard</b><span className="muted" style={{ fontSize: 13 }}>{shown.length}</span></div>
+        <div className="list-head"><b>Clipboard</b><span className="muted" style={{ fontSize: 13 }}>{shown.length}</span>
+          {!!clips?.length && filter === 'all' && !needle && <button type="button" className={'btn' + (arm ? ' del' : '')} onClick={() => { if (arm) { void clearClips(); setArm(false) } else setArm(true) }}>{arm ? 'All but pinned?' : 'Clear all'}</button>}</div>
         <div className="chips" role="group" aria-label="Show">
           {FILTERS.map(([k, label]) => <button key={k} type="button" aria-pressed={filter === k} className={'fchip' + (filter === k ? ' on' : '')} onClick={() => setFilter(k)}>{label}</button>)}
         </div>
@@ -863,19 +878,19 @@ function ClipsView({ q }: { q: string }) {
           {groups.map((g) => (
             <div key={g.label}>
               <div className="clip-day">{g.label}</div>
-              {g.clips.map((c) => <ClipRow key={c.id} c={c} on={c.id === cur?.id} secret={hidden(c)} pick={setSel} />)}
+              {g.clips.map((c) => <ClipRow key={c.id} c={c} on={c.id === cur?.id} secret={hidden(c)} pick={setSel} enter={enter} />)}
             </div>
           ))}
         </div>
-        <div className="keys on"><span><b>⌥⌘V</b> from any app, and back</span><span><b>↑↓</b> move</span><span><b>⏎</b> copy</span><span><b>P</b> pin</span><span><b>⌫</b> remove</span></div>
+        <div className="keys on"><span><b>⌥⌘V</b> from any app, and back</span><span><b>↑↓</b> move</span><span><b>⏎</b> {to ? 'paste' : 'copy'}</span><span><b>P</b> pin</span><span><b>⌫</b> remove</span></div>
       </section>
-      {cur ? <ClipPreview c={cur} hidden={hidden(cur)} onReveal={() => reveal(cur.id)} onCopy={() => void copyBack(cur)} onRemove={() => remove(cur)} arm={arm} onClear={() => { if (arm) { void clearClips(); setArm(false) } else setArm(true) }} />
+      {cur ? <ClipPreview c={cur} hidden={hidden(cur)} onReveal={() => reveal(cur.id)} onCopy={() => void copyBack(cur)} to={to} onPaste={() => void pasteBack(cur)} onRemove={() => remove(cur)} />
         : <section className="sheet"><div className="plain"><div><h1>Clipboard</h1><p>What you copy on this Mac shows up here. It stays on this Mac and never syncs.</p></div></div></section>}
     </>
   )
 }
 
-function ClipPreview({ c, hidden, onReveal, onCopy, onRemove, arm, onClear }: { c: Clip, hidden: boolean, onReveal: () => void, onCopy: () => void, onRemove: () => void, arm: boolean, onClear: () => void }) {
+function ClipPreview({ c, hidden, onReveal, onCopy, to, onPaste, onRemove }: { c: Clip, hidden: boolean, onReveal: () => void, onCopy: () => void, to: string, onPaste: () => void, onRemove: () => void }) {
   const k = kindOf(c)
   // a picture comes off disk at full size; a copied image file is asked for, since it lives elsewhere
   const [full, setFull] = useState<string | null>(null)
@@ -893,12 +908,12 @@ function ClipPreview({ c, hidden, onReveal, onCopy, onRemove, arm, onClear }: { 
       <div className="clip-bar">
         <span className="muted clip-meta" style={{ fontSize: 13 }}><AppIcon bundle={c.bundle} size={16} />{c.app ?? 'Copied'} · {when}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-          <button type="button" className="btn" onClick={onClear} style={arm ? { color: 'var(--red)' } : undefined}>{arm ? 'Clear all but pinned?' : 'Clear all'}</button>
           <button type="button" className="btn" onClick={() => void pinClip(c.id, !c.pinned)}><Icon d={c.pinned ? PinOff : Pin} size={14} /> {c.pinned ? 'Unpin' : 'Pin'}</button>
           {k === 'link' && <a className="btn" href={c.text} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, textDecoration: 'none' }}><Icon d={ExternalLink} size={14} /> Open</a>}
           {k === 'email' && <a className="btn" href={'mailto:' + c.text.trim()} style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>Write</a>}
           <button type="button" className="btn" aria-label="Remove" title="Remove" onClick={onRemove}><Icon d={Trash2} size={14} /></button>
-          <button type="button" className="btn primary" style={{ height: 32, marginTop: 0 }} onClick={onCopy}>Copy</button>
+          <button type="button" className={'btn' + (to ? '' : ' primary')} style={to ? undefined : { height: 32, marginTop: 0 }} onClick={onCopy}>Copy</button>
+          {to && <button type="button" className="btn primary" style={{ height: 32, marginTop: 0 }} title={`Paste into ${to}`} onClick={onPaste}>Paste</button>}
         </span>
       </div>
       <div className="sheet-scroll scroll">
@@ -906,7 +921,7 @@ function ClipPreview({ c, hidden, onReveal, onCopy, onRemove, arm, onClear }: { 
           {hidden ? (
             <div className="clip-secret">
               <Icon d={Lock} size={20} />
-              <p>This looks like a one-time code or a key, so it is hidden. It is kept on this Mac only, and removed after an hour unless you pin it.</p>
+              <p>This looks like a one-time code or a key, or has one in it, so it is hidden. It is kept on this Mac only, and removed after an hour unless you pin it.</p>
               <button type="button" className="btn" onClick={onReveal}>Show</button>
             </div>
           ) : k === 'image' || (k === 'file' && c.thumb && !c.paths) ? <img className="clip-full" src={k === 'image' ? imageUrl(c) ?? thumbUrl(c) ?? '' : full ?? thumbUrl(c) ?? ''} alt={c.text || 'Copied picture'} />

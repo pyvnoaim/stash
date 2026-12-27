@@ -452,6 +452,16 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       return (json, nil)
     case "copyClip":
       return (clipboard.copy(body["id"] as? String ?? ""), nil)
+    case "pasteTo":
+      return (pasteTo?.localizedName ?? "", nil)
+    case "pasteClip":
+      return (await paste(body["id"] as? String ?? ""), nil)
+    case "leftClips":
+      from = nil
+      return (true, nil)
+    case "removing":
+      removing = body["ids"] as? [String] ?? []
+      return (true, nil)
     case "removeClip":
       clipboard.remove(body["id"] as? String ?? "")
       return (true, nil)
@@ -515,11 +525,52 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   func clips() {
     touched = true
     if NSApp.isActive && window.isKeyWindow { return tell("clips-again") }
+    if let front = NSWorkspace.shared.frontmostApplication, front != .current { from = Self.typing(in: front) ? front : nil }
     if window.isMiniaturized { window.deminiaturize(nil) }
     NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
     window.makeFirstResponder(web)
     tell("clips")
+  }
+
+  /// The app ⌥⌘V was pressed in, to paste into, until Stash or its Clipboard is left.
+  var from: NSRunningApplication?
+  func applicationDidResignActive(_ note: Notification) { from = nil }
+  /// Whether the keyboard is that app's: Spotlight and other panels take it without coming to the front, and a paste
+  /// would land in the app under them. Taken as yes when macOS does not say.
+  static func typing(in app: NSRunningApplication) -> Bool {
+    let all = AXUIElementCreateSystemWide()
+    // set on this one it is every request's limit, so it goes back to the default after
+    AXUIElementSetMessagingTimeout(all, 0.5); defer { AXUIElementSetMessagingTimeout(all, 0) }
+    var out: CFTypeRef?, pid: pid_t = 0
+    guard AXUIElementCopyAttributeValue(all, kAXFocusedApplicationAttribute as CFString, &out) == .success,
+          let out, AXUIElementGetPid(out as! AXUIElement, &pid) == .success else { return true }
+    return pid == app.processIdentifier
+  }
+  /// Clips whose "Removed, Undo" still stands: gone for good if the app quits first.
+  var removing: [String] = []
+  func applicationWillTerminate(_ note: Notification) { for id in removing { clipboard.remove(id) } }
+  /// Where a paste would go; nil without an app to go back to, or without Accessibility, which typing ⌘V needs.
+  var pasteTo: NSRunningApplication? { from.flatMap { !$0.isTerminated && AXIsProcessTrusted() ? $0 : nil } }
+  /// Copies a clip, goes back to that app and presses ⌘V there. Says what came of it: pasted, copied, or nothing.
+  func paste(_ id: String) async -> String {
+    let to = pasteTo
+    guard clipboard.copy(id) else { return "" }
+    guard let to else { return "copied" }
+    // Enter let go first: held, it would repeat in the other app, and send a message there
+    func held() -> Bool { [kVK_Return, kVK_ANSI_KeypadEnter].contains { CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0)) } }
+    for _ in 0..<50 where held() { try? await Task.sleep(for: .milliseconds(20)) }
+    guard !held() else { return "copied" }
+    NSApp.hide(nil)
+    to.activate()
+    func there() -> Bool { NSWorkspace.shared.frontmostApplication == to }
+    for _ in 0..<50 where !there() { try? await Task.sleep(for: .milliseconds(20)) }
+    await Writing.modifiersUp()
+    try? await Task.sleep(for: .milliseconds(120))   // the field has its focus back
+    // another app came in front meanwhile: nothing is typed into it, and the clip is on the clipboard
+    guard there() else { return "copied" }
+    Writing.press(UInt16(kVK_ANSI_V))
+    return "pasted"
   }
 
   func menu() -> NSMenu {
@@ -1134,6 +1185,33 @@ enum ClipRules {
     text.isEmpty || png && text.hasPrefix("http") && !text.contains(where: \.isWhitespace)
   }
 
+  /// Looks like something not to show on screen: a one-time code, an API key or token, a private key, or a text with a key in it.
+  static func secret(_ s: String) -> Bool {
+    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    if t.range(of: "^\\d{6,8}$", options: .regularExpression) != nil { return true }
+    if t.contains("PRIVATE KEY-----") { return true }
+    let prefixes = ["sk-", "sk_live_", "sk_test_", "rk_live_", "ghp_", "gho_", "ghs_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "xoxa-", "AKIA", "AIza", "stk_", "npm_", "pypi-", "eyJ"]
+    if !t.contains(where: \.isWhitespace) && t.count >= 20 && prefixes.contains(where: { t.hasPrefix($0) }) { return true }
+    // one long run of letters and digits mixed, no spaces: a key or token by its look
+    if !t.contains(where: \.isWhitespace), t.count >= 32, t.count <= 512, !t.hasPrefix("http"),
+       t.range(of: "^[A-Za-z0-9_\\-+/=.]+$", options: .regularExpression) != nil,
+       t.contains(where: \.isNumber), t.contains(where: \.isLetter) { return true }
+    // or one inside something longer, as in a command or an .env file. Not in a long text: hidden and gone after an hour
+    // is too much for a whole document with an example key in it
+    guard t.count <= 5000 else { return false }
+    // each by a key's real shape, so a link with base64 in it, a class name or a variable is not taken for one
+    let digit = "(?=[A-Za-z+/=_-]*[0-9])"
+    var shapes = [
+      "(?<![A-Za-z0-9_-])(?:sk_live_|sk_test_|rk_live_|ghp_|gho_|ghs_|github_pat_|glpat-|xoxb-|xoxp-|xoxa-|AKIA|AIza|stk_|pypi-Ag)\(digit)[A-Za-z0-9_-]{16,}",
+      "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]*?(?=[A-Za-z_]*[0-9])[A-Za-z0-9_]{16,}", "\\bnpm_[A-Za-z0-9]{36}\\b",
+      "\\beyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{16,}",
+      "\\b(?:Bearer|Basic) +(?=[A-Za-z+/=._-]*[0-9])[A-Za-z0-9+/=._-]{16,}",
+    ]
+    // or a long value after a name that says so; not in a link, where a token is often only a page number
+    if !t.hasPrefix("http") { shapes.append("(?i)(?:secret|token|password|passwd|api[_-]?key|access[_-]?key)[\"']?\\s*[=:]\\s*[\"']?\(digit)[A-Za-z0-9+/=_-]{16,}") }
+    return shapes.contains { t.range(of: $0, options: .regularExpression) != nil }
+  }
+
   static func name(_ files: [String]) -> String {
     let first = files.first.map { ($0 as NSString).lastPathComponent } ?? ""
     return files.count > 1 ? "\(first) and \(files.count - 1) more" : first
@@ -1146,8 +1224,8 @@ enum ClipRules {
  * clipboard app does (0.7s, with slack so the system can batch it, and not at all while the screen
  * is locked or asleep). Newest first, 1000 texts and 200 pictures kept plus whatever is pinned; the
  * same text copied again moves to the top. Nothing is kept from what a password manager marks as concealed, or while a
- * password manager is in front; what looks like a code or a key is flagged secret, and
- * goes after an hour.
+ * password manager is in front; what looks like a code or a key, or has one in it, is flagged
+ * secret, and goes after an hour.
  *
  * On disk, in Application Support/Stash/clips: `index.json` (the list, small: no picture data),
  * and one file per picture, preview and rich copy. The page is told each change as it happens
@@ -1273,7 +1351,7 @@ final class Clipboard {
       if let w = was { drop(w.id, keepFiles: false) }
       var c = Clip(id: id, kind: link ? "link" : "text", text: s, app: app, bundle: bundle, date: now, pinned: was?.pinned, title: was?.title)
       c.cut = cut
-      c.secret = Self.secret(s) ? true : nil
+      c.secret = ClipRules.secret(s) ? true : nil
       // the page it came from, where the browser says (Chromium-family browsers do)
       c.source = pb.string(forType: .init("org.chromium.source-url")).flatMap { $0.hasPrefix("http") ? $0 : nil }
       // the formatted copy, kept beside the text so copying it back pastes formatted
@@ -1299,20 +1377,6 @@ final class Clipboard {
           let out = CGImageDestinationCreateWithURL(dest as CFURL, "public.jpeg" as CFString, 1, nil) else { return false }
     CGImageDestinationAddImage(out, img, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
     return CGImageDestinationFinalize(out)
-  }
-
-  /// Looks like something not to show on screen: a one-time code, an API key or token, a private key.
-  static func secret(_ s: String) -> Bool {
-    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-    if t.range(of: "^\\d{6,8}$", options: .regularExpression) != nil { return true }
-    if t.contains("PRIVATE KEY-----") { return true }
-    let prefixes = ["sk-", "sk_live_", "sk_test_", "rk_live_", "ghp_", "gho_", "ghs_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "xoxa-", "AKIA", "AIza", "stk_", "npm_", "pypi-", "eyJ"]
-    if !t.contains(where: \.isWhitespace) && t.count >= 20 && prefixes.contains(where: { t.hasPrefix($0) }) { return true }
-    // one long run of letters and digits mixed, no spaces: a key or token by its look
-    if !t.contains(where: \.isWhitespace), t.count >= 32, t.count <= 512, !t.hasPrefix("http"),
-       t.range(of: "^[A-Za-z0-9_\\-+/=.]+$", options: .regularExpression) != nil,
-       t.contains(where: \.isNumber), t.contains(where: \.isLetter) { return true }
-    return false
   }
 
   private func add(_ c: Clip) {

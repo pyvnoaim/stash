@@ -9,7 +9,7 @@ import { getState, leave, setApp, setUi, setView, toast, type MacUpdate } from '
 
 export type WritingMode = 'on' | 'quiet' | 'off'
 type Op = { op: 'relaunch' } | { op: 'update', check?: boolean } | { op: 'hide' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number, free: number[][] }
-  | { op: 'clips' } | { op: 'copyClip', id: string } | { op: 'removeClip', id: string } | { op: 'clearClips' }
+  | { op: 'clips' } | { op: 'copyClip', id: string } | { op: 'pasteTo' } | { op: 'leftClips' } | { op: 'removing', ids: string[] } | { op: 'pasteClip', id: string } | { op: 'removeClip', id: string } | { op: 'clearClips' }
   | { op: 'pinClip', id: string, on: boolean } | { op: 'clipImage', id: string } | { op: 'appIcon', bundle: string } | { op: 'writing' }
   | { op: 'writingMode', mode?: WritingMode } | { op: 'writingAuto' } | { op: 'sessions' } | { op: 'spent' } | { op: 'jump', id: string } | { op: 'notify', needs?: boolean, done?: number, sound?: boolean } | { op: 'login', on?: boolean }
 const handler = (window as { webkit?: { messageHandlers?: { stash?: { postMessage(m: Op): Promise<unknown> } } } }).webkit?.messageHandlers?.stash
@@ -54,7 +54,20 @@ export const readClips = async (): Promise<Clip[]> => {
   try { return JSON.parse(String(await handler.postMessage({ op: 'clips' }))) } catch { return [] }
 }
 export const copyClip = (id: string) => handler?.postMessage({ op: 'copyClip', id }).catch(() => false)
-export const removeClip = (id: string) => handler?.postMessage({ op: 'removeClip', id }).catch(() => {})
+/** The app ⌥⌘V was pressed in, which a paste goes to; '' when there is none (or the app is an older one). */
+export const pasteTo = async () => (handler ? String(await handler.postMessage({ op: 'pasteTo' }).catch(() => '') || '') : '')
+/** 'pasted', 'copied' when it could only be copied, '' when not even that. */
+export const pasteClip = async (id: string) => (handler ? String(await handler.postMessage({ op: 'pasteClip', id }).catch(() => '') || '') : '')
+/** Clipboard was left: opened again from the sidebar, it only copies. */
+export const leftClips = () => native({ op: 'leftClips' })
+/* Removed ones wait as long as their message with Undo stands; the app lets go of them only then, or when
+   the page goes or the app quits, which is why it is told which ones wait. */
+export const removing = new Map<string, number>()
+const waiting = () => native({ op: 'removing', ids: [...removing.keys()] })
+const gone = (id: string) => { if (removing.has(id)) void handler?.postMessage({ op: 'removeClip', id }).catch(() => {}).then(() => { removing.delete(id); waiting() }) }
+addEventListener('pagehide', () => { for (const id of removing.keys()) gone(id) })
+export const removeClip = (id: string) => { removing.set(id, window.setTimeout(() => gone(id), 5000)); waiting() }
+export const keepClip = (id: string) => { clearTimeout(removing.get(id)); removing.delete(id); waiting() }
 export const clearClips = () => handler?.postMessage({ op: 'clearClips' }).catch(() => {})
 export const pinClip = (id: string, on: boolean) => handler?.postMessage({ op: 'pinClip', id, on }).catch(() => {})
 export const clipImage = async (id: string) => (handler ? String(await handler.postMessage({ op: 'clipImage', id }).catch(() => '')) || null : null)
