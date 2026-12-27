@@ -8,6 +8,7 @@ import NaturalLanguage
 import AppKit
 import Carbon.HIToolbox
 import CryptoKit
+import ServiceManagement
 import SwiftUI
 import UserNotifications
 import WebKit
@@ -103,7 +104,10 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       window.center()
     }
     // restarted by itself for an update while the window was closed: it stays closed
-    if CommandLine.arguments.contains("--quiet") { closed = true } else { window.makeKeyAndOrderFront(nil) }
+    // opened by macOS at login: for the Clipboard, Writing and notifications, so without its window
+    let event = NSAppleEventManager.shared().currentAppleEvent
+    let login = event?.eventID == AEEventID(kAEOpenApplication) && event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
+    if login || CommandLine.arguments.contains("--quiet") { closed = true } else { window.makeKeyAndOrderFront(nil) }
     placeButtons()
     watchButtons()
     NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] e in
@@ -473,6 +477,11 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     case "notify":
       // Settings' switches: what is given is set, and answered with how they all stand
       return (await herald.notify(body), nil)
+    case "login":
+      // Settings' switch: set when `on` is given, and answered with how it stands either way
+      let me = SMAppService.mainApp
+      if let on = body["on"] as? Bool { do { if on { try me.register() } else { try await me.unregister() } } catch { NSLog("login item: %@", error.localizedDescription) } }
+      return (me.status == .enabled ? "on" : me.status == .requiresApproval ? "ask" : "off", nil)
     case "appIcon":
       return (Clipboard.icon(body["bundle"] as? String ?? ""), nil)
     default:
@@ -619,10 +628,20 @@ enum Sessions {
     private let lock = NSLock()
     private var at: [String: UInt64] = [:]                 // how far each file has been read
     private var replies: [String: [String: Used]] = [:]    // by session, then reply
+    private var did: [String: [Step]] = [:]                // a session's own last steps, its helpers' not
+    /// The page's log and last hour: a transcript's end holds only a few, since one line can be megabytes.
+    static let keep = 1000
+    /// All of the last hour, and 150 whatever their age.
+    func steps(_ id: String, now: Date) -> [Step] {
+      lock.lock(); defer { lock.unlock() }
+      let all = did[id] ?? [], hour = (now.timeIntervalSince1970 - 3600) * 1000
+      return all.suffix(max(150, all.count - (all.firstIndex { $0.t >= hour } ?? all.count)))
+    }
 
+    /// `files`: the session's own transcript first, then its helpers'.
     func used(_ id: String, _ files: [URL]) -> [Used] {
       lock.lock(); defer { lock.unlock() }
-      for f in files { read(f, id) }
+      for (i, f) in files.enumerated() { read(f, id, own: i == 0) }
       var sum: [String: Used] = [:]
       for u in (replies[id] ?? [:]).values {
         let key = "\(u.model) \(u.fast) \(u.long) \(u.us)"
@@ -633,11 +652,11 @@ enum Sessions {
       return sum.sorted { $0.key < $1.key }.map(\.value)
     }
 
-    private func read(_ url: URL, _ id: String) {
+    private func read(_ url: URL, _ id: String, own: Bool) {
       guard let f = try? FileHandle(forReadingFrom: url), let size = try? f.seekToEnd() else { return }
       defer { try? f.close() }
       var from = at[url.path] ?? 0
-      if from > size { from = 0 }
+      if from > size { from = 0; if own { did[id] = nil } }
       guard from < size, (try? f.seek(toOffset: from)) != nil else { return }
       var rest = Data()
       // a pool per piece: what parsing leaves behind goes at once, not after the whole file
@@ -646,7 +665,7 @@ enum Sessions {
         rest.append(part)
         // the last line may still be being written: it waits for the next look
         guard let end = rest.lastIndex(of: 10) else { return true }
-        for line in rest[...end].split(separator: 10) { count(line, id) }
+        for line in rest[...end].split(separator: 10) { count(line, id, own: own) }
         from += UInt64(rest.distance(from: rest.startIndex, to: end) + 1)
         rest = Data(rest[rest.index(after: end)...])
         return true
@@ -655,10 +674,11 @@ enum Sessions {
     }
 
     /// A reply is logged a line per part, each with the reply's count so far: the last one stands.
-    private func count(_ line: Data, _ id: String) {
+    private func count(_ line: Data, _ id: String, own: Bool) {
       guard line.range(of: Data("\"usage\"".utf8)) != nil, let o = object(Data(line)), o["type"] as? String == "assistant",
             let m = o["message"] as? [String: Any], let reply = m["id"] as? String, let model = m["model"] as? String,
             let u = m["usage"] as? [String: Any] else { return }
+      if own, o["isSidechain"] as? Bool != true { did[id] = ((did[id] ?? []) + Sessions.steps(o, m)).suffix(Self.keep) }
       let n = { (k: String) in u[k] as? Int ?? 0 }
       let split = u["cache_creation"] as? [String: Any], hour = split?["ephemeral_1h_input_tokens"] as? Int ?? 0
       let written = n("cache_creation_input_tokens"), prompt = n("input_tokens") + n("cache_read_input_tokens") + written
@@ -698,6 +718,14 @@ enum Sessions {
     let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
   }()
 
+  /// The steps in one line of a transcript.
+  static func steps(_ o: [String: Any], _ m: [String: Any]) -> [Step] {
+    let uses = (m["content"] as? [[String: Any]] ?? []).filter { $0["type"] as? String == "tool_use" }
+    guard !uses.isEmpty else { return [] }
+    let t = (o["timestamp"] as? String).flatMap(clock.date(from:)).map { $0.timeIntervalSince1970 * 1000 } ?? 0
+    return uses.compactMap { p in (p["name"] as? String).map { Step(t: t, tool: String($0.prefix(120)), what: what($0, p["input"] as? [String: Any] ?? [:])) } }
+  }
+
   /// The last steps in a transcript's end, and whether the newest is a question nobody has answered yet.
   static func steps(_ tail: Data, keep: Int = 6) -> (steps: [Step], asking: Bool) {
     var out: [Step] = [], asked = Set<String>(), asker: String?
@@ -710,10 +738,9 @@ enum Sessions {
       let id = m["id"] as? String, parts = m["content"] as? [[String: Any]] ?? []
       // the talk went on without an answer: asked by a session that was closed then, and resumed since
       if o["type"] as? String == "assistant" ? id != asker : !parts.contains(where: { $0["type"] as? String == "tool_result" }) { asked = [] }
-      let t = (o["timestamp"] as? String).flatMap(clock.date(from:)).map { $0.timeIntervalSince1970 * 1000 } ?? 0
+      out += steps(o, m)
       for p in parts {
         if p["type"] as? String == "tool_use", let tool = p["name"] as? String {
-          out.append(Step(t: t, tool: String(tool.prefix(120)), what: what(tool, p["input"] as? [String: Any] ?? [:])))
           if ["AskUserQuestion", "ExitPlanMode"].contains(tool), let q = p["id"] as? String { asked.insert(q); asker = id }
         } else if p["type"] as? String == "tool_result", let id = p["tool_use_id"] as? String { asked.remove(id) }
       }
@@ -773,6 +800,8 @@ enum Sessions {
       s.helpers = helpers(folder, now: now)
       let theirs = (fm.enumerator(at: folder, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "jsonl" }
       s.used = meter.used(s.id, [own] + theirs)
+      let all = meter.steps(s.id, now: now)
+      if all.count > s.steps.count { s.steps = all }
       return s
     }
   }

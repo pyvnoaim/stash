@@ -17,6 +17,8 @@ export type View = { kind: 'notes', folder: string | null, tag: string | null, /
 export interface Ui {
   theme: 'system' | 'light' | 'dark'
   sidebar: boolean
+  /** how large a note's text is; normal when not set */
+  text?: 'small' | 'normal' | 'large'
   /** the Agents page's cost; shown unless switched off */
   cost?: boolean
 }
@@ -521,4 +523,17 @@ export async function uploadPicture(file: Blob): Promise<string> {
   const j = await r.json().catch(() => ({})) as { id?: string, error?: string }
   if (!r.ok || !j.id) throw new Error(j.error ?? 'upload failed')
   return `/api/blob/${j.id}`
+}
+
+/** How long ago, in a word or two. */
+export const ago = (t: number) => {
+  const m = Math.round((Date.now() - t) / 60_000)
+  if (m < 1) return 'Just now'
+  if (m < 60) return `${m} min ago`
+  if (m < 60 * 24) return `${Math.round(m / 60)}h ago`
+  const d = new Date(t)
+  const y = new Date(); y.setDate(y.getDate() - 1)
+  if (d.toDateString() === y.toDateString()) return 'Yesterday'
+  if (Date.now() - t < 6 * 864e5) return d.toLocaleDateString(undefined, { weekday: 'short' })
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.getFullYear() === y.getFullYear() ? undefined : 'numeric' })
 }

@@ -11,7 +11,7 @@ export type WritingMode = 'on' | 'quiet' | 'off'
 type Op = { op: 'relaunch' } | { op: 'update', check?: boolean } | { op: 'hide' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number, free: number[][] }
   | { op: 'clips' } | { op: 'copyClip', id: string } | { op: 'removeClip', id: string } | { op: 'clearClips' }
   | { op: 'pinClip', id: string, on: boolean } | { op: 'clipImage', id: string } | { op: 'appIcon', bundle: string } | { op: 'writing' }
-  | { op: 'writingMode', mode?: WritingMode } | { op: 'writingAuto' } | { op: 'sessions' } | { op: 'jump', id: string } | { op: 'notify', needs?: boolean, done?: number, sound?: boolean }
+  | { op: 'writingMode', mode?: WritingMode } | { op: 'writingAuto' } | { op: 'sessions' } | { op: 'jump', id: string } | { op: 'notify', needs?: boolean, done?: number, sound?: boolean } | { op: 'login', on?: boolean }
 const handler = (window as { webkit?: { messageHandlers?: { stash?: { postMessage(m: Op): Promise<unknown> } } } }).webkit?.messageHandlers?.stash
 export const mac = !!handler
 const native = (m: Op) => void handler?.postMessage(m).catch(() => {})
@@ -107,6 +107,12 @@ export type Notify = { needs: boolean, done: number, sound: boolean, denied: boo
 /** How the notifications stand; given some of it, sets that first. */
 export const notifying = async (set: Partial<Omit<Notify, 'denied'>> = {}): Promise<Notify | null> => {
   try { return JSON.parse(String(await handler?.postMessage({ op: 'notify', ...set }))) } catch { return null }
+}
+
+/** Whether Stash opens when you sign in to the Mac; given `on`, sets that first. `ask`: macOS wants it allowed in System
+ *  Settings. null from an app that does not know it yet. */
+export const atLogin = async (on?: boolean): Promise<'on' | 'off' | 'ask' | null> => {
+  try { return ((await handler?.postMessage({ op: 'login', on })) ?? null) as 'on' | 'off' | 'ask' | null } catch { return null }
 }
 
 export function startMac(focusSearch: () => void) {

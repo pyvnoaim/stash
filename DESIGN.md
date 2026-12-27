@@ -109,16 +109,21 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   live log sits beside them. Strategy colours are marks only, like folder colours; profit green, loss `--red`.
 - **Updates** of the Mac app (`update()` in Stash.swift, `askApp` in `mac.ts`): it asks the site at launch, on coming to the front and every
   quarter hour, and installs on its own. With the window closed and the Mac at rest for a minute, or in the first seconds after opening, it restarts by
-  itself, a closed window staying closed, unless something here is not saved yet. Otherwise a message offers Restart, and so do Settings → About, which also says what went wrong, and Agents when the app is too old for it.
+  itself, a closed window staying closed, unless something here is not saved yet. Otherwise a message offers Restart, and so do the top of Settings, which also says what went wrong, and Agents when the app is too old for it.
 - **Agents** (Mac app only; `agents.tsx`, its words in `src/lib/agents.ts`): the Claude Code sessions open on this Mac, from the terminal
   and the desktop app's Code tab, read every three seconds from `~/.claude` (Stash.swift, Sessions). Nothing of it leaves the Mac;
-  the page gets names, states, short labels and token counts, never a command, a message or a file's text. A card per session: a pixel creature
-  that stays the project's own, its helpers at work around it, the state and for how long, the last six steps, and what its tokens would cost at API prices (`PRICES` in `src/lib/agents.ts`, to update when Anthropic's change; a model without a price shows none). Who needs you comes first and waves
-  ("Needs you"), then who works, then who is done ("Your turn"). The sidebar's number is how many need you. A click on a card goes to
-  the session's window (VS Code, Ghostty, any terminal), where it is answered. The Mac says when one needs you, or is done after a minute's work or more,
-  unless its window is in front; a click on that goes there too. Settings → Agents has the choices: either notification, how long the work
-  must have been, the sound, and whether cost shows.
-  The creatures' colours are marks only, like the bots'.
+  the page gets names, states, short labels and token counts, never a command, a message or a file's text. On top the cost at API prices in large
+  figures (`PRICES` in `src/lib/agents.ts`, to update when Anthropic's change; a model without a price shows none). Then the wheel: eight pixel creatures,
+  one for each kind of work (`roleOf`: by the tool, for a command by the words of its label), lit and joined to the middle while a session does it; the
+  ring in the middle is the share of sessions at work, and the line under it the newest step. Beside it the log of everything they did, newest first, and
+  under both the last hour, a bar per session in the creatures' colours. A click on a session's name shows only that one; Open window goes to
+  its window (VS Code, Ghostty, any terminal), where it is answered. A session that needs you is a coral bar across the top, the one loud thing here, and the
+  sidebar's number is how many do. The Mac says when one needs you, or is done after a minute's work or more,
+  unless its window is in front; a click on that goes there too. Settings → Agents has the choices.
+  Motion only while something works. The creatures' colours are marks only, like the bots'; the coral is Claude's.
+- **Settings** (`settings.tsx`): on top the icon, both versions, how updates stand and the one button for it, if any. Then Appearance (the themes as small windows
+  in their own colours, the notes' text size), This Mac (open at login, checking English) and Agents in the Mac app, Claude, Account and Backup. On and off is a
+  switch, ink when on, never the accent; more than two choices are a segmented control. A row says in one line what it does.
 - **Trash**: each note with when it was deleted and the days it has left; Restore and Delete now
   show on hover.
 - **Narrow windows and phones** (760px and under): one thing at a time. The list, or the note with "‹ Notes"; the

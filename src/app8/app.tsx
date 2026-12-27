@@ -6,16 +6,17 @@ import {
 import { Editor, type ChipClick, type LinesMove } from './editor.tsx'
 import { linker, mentionIn, resolveDay } from '../lib/notes.ts'
 import { clearTicked, found, snippet } from '../lib/format.ts'
-import { sending, signIn, unsent } from './sync.ts'
-import { AgentsSetting, AgentsSheet, useNeedYou } from './agents.tsx'
+import { signIn } from './sync.ts'
+import { AgentsSheet, useNeedYou } from './agents.tsx'
 import { BotsSheet, useHasBots } from './bots.tsx'
 import { SubsSheet } from './subs.tsx'
-import { appIcon, applyClip, askApp, restartApp, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingMode, type Clip, type WritingMode } from './mac.ts'
+import { SettingsSheet } from './settings.tsx'
+import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingMode, type Clip, type WritingMode } from './mac.ts'
 import { patterns, type Kept, drills, sameSentence } from '../lib/writing.ts'
 import {
-  addFolder, addTo, isTodo, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, flushDoc, purge, toast, TODAY, bucket, closeToast, reload, removeFolder, renameFolder, create, dayLabel, folderPath, getState, importDoc, readBackup, live, move,
+  addFolder, addTo, isTodo, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, removeFolder, renameFolder, create, ago, dayLabel, folderPath, getState, live, move,
   linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
-  useStore, visibleNotes, type Doc, type MacUpdate, type Note, type State,
+  useStore, visibleNotes, type Note, type State,
 } from './store.ts'
 
 /* ---------- icons: Lucide, one outline set, the stroke matched to the text beside it ---------- */
@@ -26,17 +27,6 @@ const P = {
 const Icon = ({ d: I, size = 16, w = 1.5, style }: { d: LucideIcon, size?: number, w?: number, style?: React.CSSProperties }) => (
   <I size={size} strokeWidth={w} aria-hidden="true" style={style} />
 )
-const ago = (t: number) => {
-  const m = Math.round((Date.now() - t) / 60_000)
-  if (m < 1) return 'Just now'
-  if (m < 60) return `${m} min ago`
-  if (m < 60 * 24) return `${Math.round(m / 60)}h ago`
-  const d = new Date(t)
-  const y = new Date(); y.setDate(y.getDate() - 1)
-  if (d.toDateString() === y.toDateString()) return 'Yesterday'
-  if (Date.now() - t < 6 * 864e5) return d.toLocaleDateString(undefined, { weekday: 'short' })
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.getFullYear() === y.getFullYear() ? undefined : 'numeric' })
-}
 /** One row of the note list. Memoised on the note itself: typing in one note redraws its row and
  *  no other, instead of every row in the list on every keystroke. */
 /** A text with the words of the search marked in it. */
@@ -947,233 +937,23 @@ function ClipPreview({ c, hidden, onReveal, onCopy, onRemove, arm, onClear }: { 
   )
 }
 
-/** A button for what cannot be taken back: the first click asks, a second within four seconds does it. */
-function Sure({ label, ask, del, act }: { label: string, ask: string, del?: boolean, act: () => void }) {
-  const [on, setOn] = useState(false)
-  useEffect(() => { if (!on) return; const t = setTimeout(() => setOn(false), 4000); return () => clearTimeout(t) }, [on])
-  return <button type="button" className={'btn' + (del || on ? ' del' : '')} onClick={() => { setOn(!on); if (on) act() }}>{on ? ask : label}</button>
-}
-
-function OtherSheet({ s }: { s: State }) {
-  const file = useRef<HTMLInputElement>(null)
-  // a backup that was picked, until it is put in place or not
-  const [backup, setBackup] = useState<Doc | null>(null)
-  // the way back from an import, for as long as this page is open: a toast is gone too soon for it
-  const [undo, setUndo] = useState<(() => void) | null>(null)
-  const settled = () => { if (s.sync === 'idle' && !sending()) return true; toast('Still syncing with the server. Try again in a moment.'); return false }
-  if (s.view.kind === 'trash') {
-    const gone = s.doc.notes.filter((n) => n.deletedAt).sort((a, b) => b.deletedAt! - a.deletedAt!)
-    return (
-      <section className="sheet"><div className="sheet-scroll scroll"><div className="tasks">
-        <div><h1>Trash</h1><p className="muted" style={{ margin: '6px 0 0' }}>Deleted notes wait here for 14 days.</p></div>
-        <div className="gone-list">{gone.map((n) => {
-          const days = Math.floor((Date.now() - n.deletedAt!) / 864e5)
-          return (
-            <div key={n.id} className="gone">
-              <span className="gt"><span className="one">{titleOf(n) || 'Untitled'}</span>
-                <small>{days < 1 ? 'Deleted today' : `Deleted ${days} day${days === 1 ? '' : 's'} ago`} · {Math.max(0, 14 - days)} days left</small></span>
-              <button type="button" className="src" onClick={() => restore(n.id)}>Restore</button>
-              <button type="button" className="src del" onClick={() => purge(n.id)}>Delete now</button>
-            </div>
-          )
-        })}{!gone.length && <p className="muted">Trash is empty.</p>}</div>
-      </div></div></section>
-    )
-  }
-  if (s.view.kind === 'subs') return <SubsSheet s={s} />
-  const exportDoc = () => {
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(s.doc, null, 2)], { type: 'application/json' }))
-    a.download = `stash-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
-    URL.revokeObjectURL(a.href)
-  }
-  const n = live(s.doc).length
-  const pics = s.doc.notes.some((x) => x.body.includes('](/api/blob/'))
+function TrashSheet({ s }: { s: State }) {
+  const gone = s.doc.notes.filter((n) => n.deletedAt).sort((a, b) => b.deletedAt! - a.deletedAt!)
   return (
-    <section className="sheet" aria-label="Settings"><div className="sheet-scroll scroll">
-      <div className="set">
-        <h1>Settings</h1>
-        <section>
-          <h2>Appearance</h2>
-          <div className="group">
-            <div className="srow">
-              <div className="lbl">Theme<small>System follows this device.</small></div>
-              <div className="seg" role="group" aria-label="Theme">
-                {(['system', 'light', 'dark'] as const).map((t) => (
-                  <button key={t} type="button" aria-pressed={s.ui.theme === t} className={s.ui.theme === t ? 'on' : ''} onClick={() => setUi({ theme: t })}>{t[0].toUpperCase() + t.slice(1)}</button>
-                ))}
-              </div>
-            </div>
+    <section className="sheet"><div className="sheet-scroll scroll"><div className="tasks">
+      <div><h1>Trash</h1><p className="muted" style={{ margin: '6px 0 0' }}>Deleted notes wait here for 14 days.</p></div>
+      <div className="gone-list">{gone.map((n) => {
+        const days = Math.floor((Date.now() - n.deletedAt!) / 864e5)
+        return (
+          <div key={n.id} className="gone">
+            <span className="gt"><span className="one">{titleOf(n) || 'Untitled'}</span>
+              <small>{days < 1 ? 'Deleted today' : `Deleted ${days} day${days === 1 ? '' : 's'} ago`} · {Math.max(0, 14 - days)} days left</small></span>
+            <button type="button" className="src" onClick={() => restore(n.id)}>Restore</button>
+            <button type="button" className="src del" onClick={() => purge(n.id)}>Delete now</button>
           </div>
-        </section>
-        <section>
-          <h2>Data</h2>
-          <div className="group">
-            <div className="srow">
-              <div className="lbl">Export backup<small>{n} {n === 1 ? 'note' : 'notes'}, {s.doc.folders.length} {s.doc.folders.length === 1 ? 'folder' : 'folders'} and your subscriptions, as one file.{pics && ' Pictures stay on the server.'}</small></div>
-              <button type="button" className="btn" onClick={exportDoc}>Export</button>
-            </div>
-            <div className="srow">
-              {backup ? <>
-                <div className="lbl">Replace everything here?<small>{n} {n === 1 ? 'note' : 'notes'} here and on your other devices make way for the {live(backup).length} in this file.</small></div>
-                <button type="button" className="btn" onClick={() => setBackup(null)}>Cancel</button>
-                <button type="button" className="btn del" onClick={() => { if (!settled()) return; const back = importDoc(backup); setUndo(() => back); setBackup(null) }}>Replace</button>
-              </> : <>
-                <div className="lbl">Import backup<small>Replaces what is here, after asking. A Stash 7 file is converted, finished tasks left out.</small></div>
-                {undo && <button type="button" className="btn" onClick={() => { if (settled()) { undo(); setUndo(null) } }}>Undo import</button>}
-                <button type="button" className="btn" onClick={() => file.current?.click()}>Import…</button>
-              </>}
-              <input ref={file} type="file" accept="application/json" hidden onChange={async (e) => {
-                const f = e.target.files?.[0]
-                if (f) { const d = readBackup(await f.text()); if (d) setBackup(d); else toast('That is not a Stash backup, or it has no notes. Nothing was changed.') }
-                e.target.value = ''
-              }} />
-            </div>
-          </div>
-        </section>
-        {mac && <WritingSetting />}
-        {mac && <AgentsSetting cost={s.ui.cost !== false} />}
-        <Account />
-        <section>
-          <h2>About</h2>
-          <div className="group">
-            <div className="srow">
-              <div className="lbl">Version<small>{s.update === 'new' ? 'A newer version is ready.' : s.update === 'current' ? 'Up to date. Stash checks on its own.' : 'Stash checks for updates on its own.'}</small></div>
-              <span className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>{__BUILD__}</span>
-              {s.update === 'new' && <button type="button" className="btn" onClick={reload}>Reload</button>}
-            </div>
-            {mac && <AppVersion app={s.app} />}
-            {!mac && /Macintosh/.test(navigator.userAgent) && !navigator.maxTouchPoints && <div className="srow">
-              <div className="lbl">Stash for Mac<small>Adds the Clipboard, Writing, Agents and a menu bar icon. It updates itself.</small></div>
-              <a className="btn" href="/Stash.zip" download>Download</a>
-            </div>}
-          </div>
-        </section>
-      </div>
-    </div></section>
-  )
-}
-
-/* ---------- Settings: the Mac app's own version, beside the site's ---------- */
-function AppVersion({ app }: { app: MacUpdate | null }) {
-  useEffect(() => { void askApp(true) }, [])
-  const how = !app ? 'It installs updates on its own. Restart to get the newest one.'
-    : app.ready ? `${app.ready} is installed. Restart to use it.`
-    : app.problem === 'place' ? 'An update could not be put in place. Move Stash to the Applications folder and open it there.'
-    : app.problem === 'bad' ? 'An update did not pass its check, so it was not installed. Stash tries again on its own.'
-    : app.problem === 'offline' ? 'The server did not answer. Stash tries again on its own.'
-    : 'Up to date. It updates on its own, and restarts when you are not using it.'
-  return (
-    <div className="srow">
-      <div className="lbl">Stash for Mac<small role="status">{how}</small></div>
-      {app?.version && <span className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>{app.version}</span>}
-      {(!app || app.ready) && <button type="button" className="btn" onClick={restartApp}>Restart</button>}
-    </div>
-  )
-}
-
-/* ---------- Settings: checking English while typing (Mac app only) ---------- */
-function WritingSetting() {
-  const [on, setOn] = useState<WritingMode | null>(null)
-  useEffect(() => { void writingMode().then(setOn) }, [])
-  return (
-    <section>
-      <h2>Writing</h2>
-      <div className="group">
-        <div className="srow">
-          <div className="lbl">Check English while typing<small>On underlines what to fix in any app on this Mac and says why. Quiet shows nothing while you type and keeps the mistakes for the Writing page. ⌥⌘E checks either way.</small></div>
-          <div className="seg" role="group" aria-label="Check English while typing">
-            {([['on', 'On'], ['quiet', 'Quiet'], ['off', 'Off']] as const).map(([v, label]) => (
-              <button key={v} type="button" aria-pressed={on === v} className={on === v ? 'on' : ''} onClick={() => void writingMode(v).then(setOn)}>{label}</button>
-            ))}
-          </div>
-        </div>
-      </div>
-    </section>
-  )
-}
-
-/* ---------- Settings: who is signed in, and Claude's way in ---------- */
-/** A key just for Claude: shown once when made, replaceable, revocable, never your password. */
-function ClaudeKey() {
-  const [key, setKey] = useState<{ created: number, used: number | null } | null | undefined>(undefined)
-  const [token, setToken] = useState<string | null>(null)
-  const api = (method: string) => fetch('/api/claude-key', { method, credentials: 'same-origin' }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json() })
-  const failed = () => toast('The server did not answer, so the key is as it was.')
-  useEffect(() => { void api('GET').then((j) => setKey(j.key)).catch(() => {}) }, [])
-  if (key === undefined) return null
-  const make = () => void api('POST').then((j) => { setToken(j.token); setKey(j.key) }).catch(failed)
-  const cmd = token && `claude mcp add --transport http stash ${location.origin}/mcp --header "Authorization: Bearer ${token}"`
-  const when = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
-  return (
-    <section>
-      <h2>Claude</h2>
-      <div className="group">
-        {cmd ? (
-          <div className="srow" style={{ flexWrap: 'wrap' }}>
-            <div className="lbl">Your new Claude key<small>Run this once in a terminal. The key is shown only now; copy it before you leave this page.</small></div>
-            <code className="cmd" onClick={(e) => getSelection()?.selectAllChildren(e.currentTarget)}>{cmd}</code>
-            <button type="button" className="btn primary" style={{ height: 32, marginTop: 0 }} onClick={() => { void navigator.clipboard?.writeText(cmd); toast('Command copied') }}>Copy</button>
-          </div>
-        ) : (
-          <div className="srow">
-            <div className="lbl">Connect Claude Code
-              <small>{key ? `Key made ${when(key.created)}, ${key.used ? 'last used ' + ago(key.used).toLowerCase() : 'not used yet'}.` : 'Make a key and Claude can search, write and tick off notes here. It is not your password, and you can revoke it any time.'}</small>
-            </div>
-            {key && <Sure label="Revoke" ask="Cut Claude off?" del act={() => void api('DELETE').then(() => { setKey(null); toast('Claude key revoked') }).catch(failed)} />}
-            {key ? <Sure label="Replace key" ask="Old one stops. Sure?" act={make} /> : <button type="button" className="btn" onClick={make}>Make a key</button>}
-          </div>
-        )}
-      </div>
-    </section>
-  )
-}
-
-function Account() {
-  const [user, setUser] = useState<string | null>(null)
-  useEffect(() => {
-    void fetch('/api/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((j) => setUser(j?.user ?? null)).catch(() => {})
-  }, [])
-  const [others, setOthers] = useState<{ device: string | null, seen: number, current: boolean }[]>([])
-  useEffect(() => {
-    void fetch('/api/sessions', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((j) => setOthers(j?.sessions ?? [])).catch(() => {})
-  }, [])
-  if (!user) return null
-  const out = async (path: string) => {
-    const left = unsent()
-    if (left.length || getState().sync !== 'idle') {
-      const n = getState().doc.notes.find((x) => left.includes('note:' + x.id))
-      toast(`${n ? `“${titleOf(n) || 'Untitled'}” has` : 'Some changes here have'} not reached the server yet, and signing out would lose ${n ? 'it' : 'them'}.`)
-      return
-    }
-    const r = await fetch(path, { method: 'POST', credentials: 'same-origin' }).catch(() => null)
-    if (!r?.ok) { toast('The server did not answer, so you are still signed in.'); return }
-    // this device's copy goes too: a signed-out Mac should not keep showing the notes
-    flushDoc()   // nothing left to write on the way out, which would bring it back
-    for (const k of ['stash8', 'stash8-sync']) localStorage.removeItem(k)
-    location.reload()
-  }
-  // newest first from the server: each kind of device once, with when it was last here
-  const seen = new Map<string, number>()
-  for (const o of others) if (!o.current && !seen.has(o.device ?? 'Unknown device')) seen.set(o.device ?? 'Unknown device', o.seen)
-  return (
-    <>
-      <ClaudeKey />
-      <section>
-        <h2>Account</h2>
-        <div className="group">
-          <div className="srow">
-            <div className="lbl">Signed in as {user}<small>Signing out here keeps your notes on the server; this device forgets them until you sign in again.</small></div>
-            <button type="button" className="btn" onClick={() => void out('/api/logout')}>Sign out</button>
-          </div>
-          {seen.size > 0 && <div className="srow">
-            <div className="lbl">Also signed in<small>{[...seen].map(([d, t]) => `${d}, ${ago(t).toLowerCase()}`).join(' · ')}. Signing out everywhere takes this device and the Claude key too. A lost device gets nothing new, but keeps the notes it already has.</small></div>
-            <Sure label="Sign out everywhere" ask="Every device. Sure?" act={() => void out('/api/logout-all')} />
-          </div>}
-        </div>
-      </section>
-    </>
+        )
+      })}{!gone.length && <p className="muted">Trash is empty.</p>}</div>
+    </div></div></section>
   )
 }
 
@@ -1300,6 +1080,8 @@ export default function App() {
     m.addEventListener('change', apply)
     return () => m.removeEventListener('change', apply)
   }, [s.ui.theme])
+  // Settings' text size, for the notes (--text in app.css)
+  useEffect(() => { document.documentElement.style.setProperty('--text', { small: '0.88', normal: '1', large: '1.14' }[s.ui.text ?? 'normal']) }, [s.ui.text])
 
   // keys that work everywhere
   useEffect(() => {
@@ -1388,7 +1170,9 @@ export default function App() {
                 : <section className="sheet"><div className="plain"><div><h1>No note open</h1><p><button type="button" className="btn" onClick={() => rowAct.add(into)}>New note</button></p></div></div></section>}
             </>
           )}
-          {(v.kind === 'trash' || v.kind === 'subs' || v.kind === 'settings') && <OtherSheet s={s} />}
+          {v.kind === 'subs' && <SubsSheet s={s} />}
+          {v.kind === 'trash' && <TrashSheet s={s} />}
+          {v.kind === 'settings' && <SettingsSheet s={s} />}
           {v.kind === 'clips' && <ClipsView q={s.q} />}
           {v.kind === 'writing' && <WritingSheet />}
           {v.kind === 'agents' && <AgentsSheet cost={s.ui.cost !== false} />}

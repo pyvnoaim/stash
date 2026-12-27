@@ -1,10 +1,10 @@
-/* Agents: the Claude Code sessions open on this Mac, a creature each, its helpers around it. Mac app only: it reads
-   what Claude Code keeps on this Mac (Stash.swift, Sessions) and nothing of it goes to the server. A click on a
-   card goes to the session's window; answering happens there. */
-import { memo, useEffect, useState, useSyncExternalStore } from 'react'
-import { costOf, inOrder, lasted, looks, needYou, stepText, type Helper, type Session } from '../lib/agents.ts'
-import { jumpTo, mac, notifying, restartApp, readSessions, type Notify } from './mac.ts'
-import { setUi } from './store.ts'
+/* Agents: the Claude Code sessions open on this Mac. A wheel of eight creatures, one for each kind of work, lit while a
+   session does it; beside it everything they did, under it the last hour. Mac app only: it reads what Claude Code keeps on
+   this Mac (Stash.swift, Sessions) and nothing of it goes to the server. Answering happens in the session's own window. */
+import { memo, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { ClipboardList, FlaskConical, Globe, Hammer, Package, Plug, Search, Users, type LucideIcon } from 'lucide-react'
+import { allSteps, costOf, inOrder, lasted, needYou, nowOf, ROLES, spans, stepText, tokens, type Role, type Session } from '../lib/agents.ts'
+import { jumpTo, mac, restartApp, readSessions } from './mac.ts'
 
 /* One reader for the page and the sidebar's count. null: not read yet; 'old': an app from before this page. */
 type Read = Session[] | 'old' | null
@@ -31,50 +31,59 @@ type Box = [x: number, y: number, w: number, h: number]
 const Px = ({ c, r }: { c: string, r: Box[] }) => <>{r.map(([x, y, w, h]) => <rect key={`${x},${y}`} x={x} y={y} width={w} height={h} fill={c} />)}</>
 const CLAY = '#d97757'
 
-/** the creatures: a colour and what each wears */
-const CAST: { color: string, wears: React.ReactNode }[] = [
-  { color: '#8a55e0', wears: <><Px c="#6b5444" r={[[-24, -20, 48, 5], [-14, -32, 28, 12]]} /><Px c="#8a55e0" r={[[-14, -23, 28, 4]]} /></> },
-  { color: '#6d7889', wears: <Px c="#7c2622" r={[[-15, -12, 12, 3], [-15, -1, 12, 3], [-15, -9, 3, 8], [-6, -9, 3, 8], [3, -12, 12, 3], [3, -1, 12, 3], [3, -9, 3, 8], [12, -9, 3, 8], [-3, -8, 6, 3]]} /> },
-  { color: '#d9642b', wears: <><Px c="#f0b429" r={[[-25, -20, 50, 5], [-18, -31, 36, 11]]} /><Px c="#c98a12" r={[[-3, -35, 6, 15]]} /></> },
-  { color: '#21935f', wears: <><Px c="#b9c2cc" r={[[-23, -24, 46, 14]]} /><Px c="#6cc6e0" r={[[-19, -21, 15, 8], [4, -21, 15, 8]]} /></> },
-  { color: '#a9770f', wears: <Px c="#cfc7b6" r={[[-24, -24, 48, 9], [-28, -17, 9, 22], [19, -17, 9, 22], [-16, -30, 32, 7]]} /> },
-  { color: '#3b74ea', wears: <><Px c="#2a4da8" r={[[-20, -30, 40, 10]]} /><Px c="#172f6b" r={[[-24, -20, 48, 5]]} /><Px c="#f0c419" r={[[-4, -29, 8, 8]]} /></> },
-  { color: '#cb4596', wears: <Px c="#cb4596" r={[[-24, -21, 42, 6], [-20, -28, 32, 8], [-6, -33, 5, 5]]} /> },
-  { color: '#12889a', wears: <Px c="#5c6675" r={[[-22, -25, 44, 5], [-27, -22, 6, 8], [21, -22, 6, 8], [-30, -14, 9, 14], [21, -14, 9, 14]]} /> },
-]
+/** the creatures: what each is called, its colour, its badge and what it wears */
+const CAST: Record<Role, { name: string, color: string, icon: LucideIcon, wears: React.ReactNode }> = {
+  explorer: { name: 'Explorer', color: '#8a55e0', icon: Search, wears: <><Px c="#6b5444" r={[[-24, -20, 48, 5], [-14, -32, 28, 12]]} /><Px c="#8a55e0" r={[[-14, -23, 28, 4]]} /></> },
+  planner: { name: 'Planner', color: '#6d7889', icon: ClipboardList, wears: <Px c="#7c2622" r={[[-15, -12, 12, 3], [-15, -1, 12, 3], [-15, -9, 3, 8], [-6, -9, 3, 8], [3, -12, 12, 3], [3, -1, 12, 3], [3, -9, 3, 8], [12, -9, 3, 8], [-3, -8, 6, 3]]} /> },
+  builder: { name: 'Builder', color: '#d9642b', icon: Hammer, wears: <><Px c="#f0b429" r={[[-25, -20, 50, 5], [-18, -31, 36, 11]]} /><Px c="#c98a12" r={[[-3, -35, 6, 15]]} /></> },
+  tester: { name: 'Tester', color: '#21935f', icon: FlaskConical, wears: <><Px c="#b9c2cc" r={[[-23, -24, 46, 14]]} /><Px c="#6cc6e0" r={[[-19, -21, 15, 8], [4, -21, 15, 8]]} /></> },
+  researcher: { name: 'Researcher', color: '#a9770f', icon: Globe, wears: <Px c="#cfc7b6" r={[[-24, -24, 48, 9], [-28, -17, 9, 22], [19, -17, 9, 22], [-16, -30, 32, 7]]} /> },
+  operator: { name: 'Operator', color: '#3b74ea', icon: Plug, wears: <><Px c="#2a4da8" r={[[-20, -30, 40, 10]]} /><Px c="#172f6b" r={[[-24, -20, 48, 5]]} /><Px c="#f0c419" r={[[-4, -29, 8, 8]]} /></> },
+  helper: { name: 'Helper', color: '#cb4596', icon: Users, wears: <Px c="#cb4596" r={[[-24, -21, 42, 6], [-20, -28, 32, 8], [-6, -33, 5, 5]]} /> },
+  shipper: { name: 'Shipper', color: '#12889a', icon: Package, wears: <Px c="#5c6675" r={[[-22, -25, 44, 5], [-27, -22, 6, 8], [21, -22, 6, 8], [-30, -14, 9, 14], [21, -14, 9, 14]]} /> },
+}
 
-const Creature = memo(function Creature({ n }: { n: number }) {
+/** The bare one, in the middle, wears nothing. */
+const Creature = memo(function Creature({ r }: { r?: Role }) {
   return (
     <>
       <Px c={CLAY} r={[[-20, -15, 40, 25], [-27, -4, 7, 8], [-17, 10, 5, 8], [-8, 10, 5, 8], [3, 10, 5, 8], [12, 10, 5, 8]]} />
       <Px c="#1c1412" r={[[-12, -7, 4, 8], [8, -7, 4, 8]]} />
       <g className="ag-arm"><Px c={CLAY} r={[[20, -4, 7, 8]]} /></g>
-      {CAST[n].wears}
+      {r && CAST[r].wears}
     </>
   )
 })
-const TICKS = Array.from({ length: 60 }, (_, i) => <path key={i} d={`M0 ${i % 5 ? -88 : -93}V-82`} stroke="var(--c)" strokeWidth="2" transform={`rotate(${i * 6})`} />)
+const Face = ({ r }: { r?: Role }) => <svg viewBox="-34 -38 68 62" aria-hidden="true"><Creature r={r} /></svg>
+const TICKS = Array.from({ length: 60 }, (_, i) => <path key={i} d={`M0 ${i % 5 ? -104 : -109}V-98`} transform={`rotate(${i * 6})`} />)
 
-/** The session in the middle, up to eight helpers at work around it. */
-const Ring = memo(function Ring({ n, state, helpers }: { n: number, state: Session['state'], helpers: Helper[] }) {
-  const some = helpers.slice(0, 8)
+/** `lit`: whose turn it is; `ask`: a question is open, so the planner waves; `share`: how many of the sessions work. */
+const Wheel = memo(function Wheel({ lit, ask, share, label }: { lit: string, ask: boolean, share: number, label: string }) {
+  const on = lit.split(' ')
   return (
-    <svg className={`ag-ring ${state}`} viewBox="-230 -150 460 300" aria-hidden="true">
-      {some.map((h, i) => {
-        // spread along a wide oval, the first one on the right
-        const a = (i / some.length) * Math.PI * 2, x = Math.cos(a) * 178, y = Math.sin(a) * 112
+    <svg className={'ag-wheel' + (lit ? ' live' : '')} viewBox="-282 -280 564 584" role="img" aria-label={on[0] ? `At work: ${on.map((r) => CAST[r as Role].name).join(', ')}` : 'Nobody is at work'}>
+      <circle r="272" className="ag-wash" />
+      <circle r="218" className="ag-orbit" />
+      {ROLES.map((r, i) => <g key={r} transform={`rotate(${i * 45 - 90})`} className={'ag-beam' + (on.includes(r) ? ' on' : '')} style={{ '--c': CAST[r].color } as React.CSSProperties}><path d="M114 0H170" /><circle cx="116" r="8" /></g>)}
+      <circle r="112" className="ag-glow" />
+      <g className="ag-ticks">{TICKS}</g>
+      <circle r="90" className="ag-hub" />
+      <circle r="90" className="ag-share" pathLength="100" strokeDasharray={`${share * 100} 101`} transform="rotate(-90)" />
+      <g transform="translate(0 -8) scale(2.1)"><g className="ag-lead"><Creature /></g></g>
+      <text y="62" className="ag-hubname">{label}</text>
+      {ROLES.map((r, i) => {
+        const a = (i / 8) * Math.PI * 2 - Math.PI / 2, { name, color, icon: I } = CAST[r]
         return (
-          <g key={h.id}>
-            <line x1={x * 0.5} y1={y * 0.5} x2={x} y2={y} className="ag-beam" />
-            <g transform={`translate(${x} ${y})`}><circle r="32" className="ag-disc" /><g transform="scale(.72)"><g className="ag-bob" style={{ animationDelay: `${i * -170}ms` }}><Creature n={(n + 1 + i) % CAST.length} /></g></g></g>
+          <g key={r} transform={`translate(${Math.cos(a) * 218} ${Math.sin(a) * 218})`} style={{ '--c': color } as React.CSSProperties}>
+            <g className={'ag-node' + (on.includes(r) ? ' on' : '') + (ask && r === 'planner' ? ' ask' : '')}>
+              <circle r="62" className="ag-halo" /><circle r="46" className="ag-disc" /><g className="ag-fig"><Creature r={r} /></g>
+              <g transform="translate(35 29)"><circle r="16" className="ag-badge" /><I x={-9} y={-9} size={18} color="#fff" strokeWidth={2.2} /></g>
+              {ask && r === 'planner' && <g transform="translate(-35 -33)"><circle r="17" fill="var(--fg)" /><text y="7" className="ag-q">?</text></g>}
+              <text y="70">{name}</text>
+            </g>
           </g>
         )
       })}
-      <circle r="96" className="ag-halo" />
-      <g className="ag-ticks">{TICKS}</g>
-      <circle r="74" className="ag-disc main" />
-      <g transform="translate(0 4) scale(1.7)"><g className="ag-bob"><Creature n={n} /></g></g>
-      {state === 'waiting' && <g transform="translate(-58 -56)"><circle r="19" fill="var(--fg)" /><text y="8" className="ag-q">?</text></g>}
     </svg>
   )
 })
@@ -82,67 +91,71 @@ const Ring = memo(function Ring({ n, state, helpers }: { n: number, state: Sessi
 const WORDS = { waiting: 'Needs you', busy: 'Working', idle: 'Your turn' }
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
-
-function Card({ s, n, at, money }: { s: Session, n: number, at: number, money: boolean }) {
-  const steps = [...s.steps].reverse(), cost = money ? costOf(s.used) : null
-  return (
-    <article className={`ag-card ${s.state}`} style={{ '--c': CAST[n].color } as React.CSSProperties}>
-      <Ring n={n} state={s.state} helpers={s.helpers} />
-      <div className="ag-t"><h2 className="one"><button type="button" title="Go to its window" onClick={() => void jumpTo(s.id)}>{s.project}</button></h2><span className="ag-state">{WORDS[s.state]}{s.since > 0 && <> · {lasted(at - s.since)}</>}</span></div>
-      {s.name && <p className="muted one" title={s.name}>{s.name}</p>}
-      {s.helpers.length > 0 && <p className="ag-help"><b>{s.helpers.length === 1 ? '1 helper' : `${s.helpers.length} helpers`}</b> {s.helpers.map((h) => h.what || h.type).join(', ')}</p>}
-      <ol>
-        {steps.map((x, i) => <li key={`${x.t}${i}${x.what}`}><time>{x.t ? clock(x.t) : ''}</time><span className="one">{stepText(x)}</span></li>)}
-        {!steps.length && <li className="muted">Nothing done yet.</li>}
-      </ol>
-      {!!cost && <p className="ag-cost" title="What its tokens would cost on the API, its helpers' too. On a plan you pay the plan.">≈ {usd.format(cost)} at API prices</p>}
-    </article>
-  )
-}
-
-/** Settings' part for this page (Mac app only). An app from before it shows nothing here. */
-export function AgentsSetting({ cost }: { cost: boolean }) {
-  const [n, setN] = useState<Notify | null>(null)
-  useEffect(() => { void notifying().then(setN) }, [])
-  if (!n) return null
-  const set = (p: Parameters<typeof notifying>[0]) => void notifying(p).then((v) => v && setN(v))
-  const pick = <T,>(label: string, at: T, of: [T, string][], go: (v: T) => void) => (
-    <div className="seg" role="group" aria-label={label}>
-      {of.map(([v, text]) => <button key={text} type="button" aria-pressed={at === v} className={at === v ? 'on' : ''} onClick={() => go(v)}>{text}</button>)}
-    </div>
-  )
-  const onOff: [boolean, string][] = [[true, 'On'], [false, 'Off']]
-  return (
-    <section>
-      <h2>Agents</h2>
-      <div className="group ag-set">
-        {n.denied && <div className="srow"><div className="lbl">Notifications are off for Stash<small>Allow them in System Settings, under Notifications, or nothing below is shown.</small></div></div>}
-        <div className="srow"><div className="lbl">Notify when a session needs you<small>A question or a permission it waits for, unless its window is in front.</small></div>{pick('Notify when a session needs you', n.needs, onOff, (needs) => set({ needs }))}</div>
-        <div className="srow"><div className="lbl">Notify when a session is done<small>Always, or only when it worked for at least this long.</small></div>{pick('Notify when a session is done', n.done, [[0, 'Always'], [1, '1 min'], [5, '5 min'], [-1, 'Never']], (done) => set({ done }))}</div>
-        <div className="srow"><div className="lbl">Sound<small>Only when a session needs you. Done is always silent.</small></div>{pick('Sound', n.sound, onOff, (sound) => set({ sound }))}</div>
-        <div className="srow"><div className="lbl">Show cost<small>What a session's tokens would cost at API prices. On a plan you pay the plan.</small></div>{pick('Show cost', cost, onOff, (v) => setUi({ cost: v }))}</div>
-      </div>
-    </section>
-  )
-}
+const HOUR = 3600_000
 
 export function AgentsSheet({ cost }: { cost: boolean }) {
   const got = useSessions()
   const [at, setAt] = useState(() => Date.now())
   useEffect(() => { const t = setInterval(() => setAt(Date.now()), 1000); return () => clearInterval(t) }, [])
+  // one session on its own: its work on the wheel, its steps in the log
+  const [only, setOnly] = useState<string | null>(null)
+  const list = useMemo(() => (Array.isArray(got) ? inOrder(got) : []), [got])
+  const picked = list.find((s) => s.id === only), seen = useMemo(() => (picked ? [picked] : list), [picked, list])
+  const did = useMemo(() => allSteps(seen).slice(0, 120), [seen])
   if (!Array.isArray(got) || !got.length) {
     return <section className="sheet" aria-label="Agents"><div className="plain"><div><h1>Agents</h1>
       <p>{got === null ? 'Looking for sessions…' : got === 'old' ? 'This needs the newest Mac app. Restart Stash to get it, and once more if this still shows.' : 'No Claude Code session is open on this Mac. Start one and it shows here.'}</p>
       {got === 'old' && <button type="button" className="btn" style={{ marginTop: 16 }} onClick={restartApp}>Restart</button>}</div></div></section>
   }
-  const list = inOrder(got), look = looks(got.map((s) => s.project), CAST.length)
-  const count = (k: Session['state']) => got.filter((s) => s.state === k).length
-  const costs = got.map((s) => costOf(s.used)), total = costs.includes(null) ? 0 : costs.reduce<number>((n, c) => n + c!, 0)
-  const facts = [count('waiting') && `${count('waiting')} ${count('waiting') === 1 ? 'needs' : 'need'} you`, count('busy') && `${count('busy')} working`, count('idle') && `${count('idle')} done, your turn`, cost && got.length > 1 && total > 0 && `≈ ${usd.format(total)} in all`].filter(Boolean)
+  const busy = seen.filter((s) => s.state === 'busy'), ask = list.filter((s) => s.state === 'waiting')
+  const helpers = seen.flatMap((s) => s.helpers), costs = seen.map((s) => costOf(s.used)), total = costs.includes(null) ? null : costs.reduce<number>((n, c) => n + c!, 0)
+  const lit = [...new Set([...seen.map(nowOf), helpers.length ? 'helper' : null])].filter(Boolean).join(' ')
+  // the headline: what is being done now, else the last thing that was
+  const top = did.find((x) => x.s.state === 'busy') ?? did[0], start = at - HOUR
+  const names = seen.length === 1 ? seen[0].project : seen.length === 2 ? `${seen[0].project} and ${seen[1].project}` : `${seen.length} sessions`
   return (
     <section className="sheet" aria-label="Agents"><div className="sheet-scroll scroll"><div className="ag">
-      <div><h1>Agents</h1><p className="muted">{facts.join(' · ')}</p></div>
-      <div className="ag-cards">{list.map((s) => <Card key={s.id} s={s} n={look.get(s.project)!} at={at} money={cost} />)}</div>
+      {ask.map((s) => (
+        <div key={s.id} className="ag-ask" role="status">
+          <span className="ag-node ask"><Face r="planner" /></span>
+          <div><b>{s.project} needs you</b><p>{s.steps.length ? stepText(s.steps[s.steps.length - 1]) : s.name}{s.since > 0 && ` · ${lasted(at - s.since)}`}</p></div>
+          <button type="button" onClick={() => void jumpTo(s.id)}>Go to its window</button>
+        </div>
+      ))}
+      <header className="ag-head">
+        <div><h1>Agents</h1><p className="muted one">{names}{picked?.name && ` · ${picked.name}`}</p></div>
+        <dl>
+          {cost && !!total && <div className="big"><dt title="What the tokens would cost on the API, helpers' too. On a plan you pay the plan.">Cost at API prices</dt><dd>{usd.format(total)}</dd></div>}
+          <div><dt>Tokens</dt><dd>{tokens(seen)}</dd></div>
+          <div><dt>Helpers</dt><dd>{helpers.length}</dd></div>
+        </dl>
+      </header>
+      <div className="ag-two">
+        <section className="ag-box" aria-label="Who is working">
+          <div className="ag-bar"><h2>Who is working</h2><span>{busy.length ? `${busy.length} of ${seen.length} at work` : seen.some((s) => s.state === 'waiting') ? 'Waiting for you' : 'All done, your turn'}</span></div>
+          <Wheel lit={lit} ask={seen.some((s) => s.state === 'waiting')} share={busy.length / seen.length} label={picked?.project ?? 'Claude'} />
+          {top && <div className="ag-now"><div key={top.key}><Face r={top.role} /><p><b className="one" title={stepText(top)}>{stepText(top)}</b><small>{top.s.state === 'busy' ? `${CAST[top.role].name} is on it, ${top.s.project}` : `The last step in ${top.s.project}`}</small></p></div></div>}
+          {helpers.length > 0 && <p className="ag-help"><b>{helpers.length === 1 ? '1 helper' : `${helpers.length} helpers`}</b> {helpers.map((h) => h.what || h.type).join(', ')}</p>}
+        </section>
+        <section className="ag-box ag-logs" aria-label="Everything they did">
+          <div className="ag-bar"><h2>{picked ? `What ${picked.project} did` : 'Everything they did'}</h2>{picked && <button type="button" className="btn" onClick={() => setOnly(null)}>Show all</button>}</div>
+          <ol className="scroll" tabIndex={0} aria-label="Newest first">
+            {did.map((x) => <li key={x.key}><time>{x.t ? clock(x.t) : ''}</time><i style={{ background: CAST[x.role].color }}>{CAST[x.role].name}</i><span><span title={stepText(x)}>{stepText(x)}</span><small>{x.s.project}</small></span></li>)}
+            {!did.length && <li className="muted">Nothing done yet.</li>}
+          </ol>
+        </section>
+      </div>
+      <section className="ag-box" aria-label="The last hour">
+        <div className="ag-bar"><h2>The last hour</h2></div>
+        {list.map((s) => (
+          <div key={s.id} className={'ag-lane ' + s.state}>
+            <button type="button" className="ag-pick" aria-pressed={only === s.id} title={only === s.id ? 'Show all' : `Only ${s.project}`} onClick={() => setOnly(only === s.id ? null : s.id)}><b className="one">{s.project}</b><span className="one">{WORDS[s.state]}{s.since > 0 && ` · ${lasted(at - s.since)}`}</span></button>
+            <div className="ag-track" aria-hidden="true">{spans(s, start, at).map((x) => <u key={x.from + x.role} title={CAST[x.role].name} style={{ left: `${(x.from - start) / HOUR * 100}%`, width: `${(x.to - x.from) / HOUR * 100}%`, background: CAST[x.role].color }} />)}</div>
+            <button type="button" className="btn" onClick={() => void jumpTo(s.id)}>Open window</button>
+          </div>
+        ))}
+        <div className="ag-lane ag-times" aria-hidden="true"><span /><div>{[60, 45, 30, 15, 0].map((m) => <span key={m}>{m ? clock(at - m * 60_000) : 'Now'}</span>)}</div><span className="btn">Open window</span></div>
+      </section>
     </div></div></section>
   )
 }

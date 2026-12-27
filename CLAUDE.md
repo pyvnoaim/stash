@@ -44,13 +44,13 @@ Which part to move:
 ### Why it matters
 
 The version is the only way to tell what a deployment is actually running. `vite.config.ts` reads
-it out of `package.json` into `__BUILD__`, which Settings → About shows, and into `/version.json`.
+it out of `package.json` into `__BUILD__`, which the top of Settings shows, and into `/version.json`.
 The app reads no commit sha (only the image tag has one), so leave the version alone and two
 different builds both claim to be the same one.
 
 That also makes it the way to check a deploy landed: `curl -s https://stash.pyvno.xyz/version.json`
 is what the server is serving. If the workflow went green but it still names the old version,
-Dokploy did not pull the new image. Settings → About can lag behind it: it shows the build that tab
+Dokploy did not pull the new image. The top of Settings can lag behind it: it shows the build that tab
 is running until it is reloaded.
 
 ## Don't commit lockfile churn

@@ -79,6 +79,14 @@ do {
   w = try! JSONDecoder().decode(Sessions.Watch.self, from: JSONEncoder().encode(w))
   expect(live("idle", 1090) == [90_000], "over a restart, the work so far counts")
 
+  // the log: the last 150 steps of the session's own, not its helpers'
+  func done(_ n: Int) -> String { #"{"type":"assistant","timestamp":"2026-12-27T00:00:00.000Z","message":{"id":"d\#(n)","model":"m","content":[{"type":"tool_use","id":"d\#(n)","name":"Read","input":{"file_path":"/x/\#(n).ts"}}],"usage":{"output_tokens":1}}}"# + "\n" }
+  put(first + ".jsonl", (0..<160).map(done).joined()); put(first + "/subagents/agent-1.jsonl", done(999))
+  let midnight = Sessions.clock.date(from: "2026-12-27T00:00:00.000Z")!
+  func log(_ hours: Double) -> [Sessions.Step] { Sessions.all(root, now: midnight + hours * 3600, meter: Sessions.Meter(), alive: { $0 == 1 })[0].steps }
+  expect(log(3).count == 150 && log(3).last?.what == "159.ts" && log(3).first?.t != 0, "the last 150 steps: \(log(3).count)")
+  expect(log(0.5).count == 160, "all of the last hour: \(log(0.5).count)")
+
   // tokens: a reply's lines count once, a line still being written waits, and a helper's are its session's
   func reply(_ id: String, _ out: Int, _ more: String = "") -> String { #"{"type":"assistant","message":{"id":"\#(id)","model":"m","content":[],"usage":{"input_tokens":1,"output_tokens":\#(out),"cache_read_input_tokens":10,"cache_creation_input_tokens":7,"cache_creation":{"ephemeral_1h_input_tokens":5}\#(more)}}}"# + "\n" }
   let meter = Sessions.Meter(), half = String(reply("r3", 100).dropLast(20))

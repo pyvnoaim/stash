@@ -48,15 +48,57 @@ const RANK = { waiting: 0, busy: 1, idle: 2 }
 export const inOrder = (list: Session[]) => [...list].sort((a, b) => RANK[a.state] - RANK[b.state] || a.project.localeCompare(b.project) || a.id.localeCompare(b.id))
 export const needYou = (list: Session[]) => list.filter((s) => s.state === 'waiting').length
 
-/** Each project keeps its creature; two open at once never share one while there are enough. */
-export function looks(projects: string[], n: number): Map<string, number> {
-  const out = new Map<string, number>(), taken = new Set<number>()
-  for (const p of [...new Set(projects)].sort()) {
-    let i = [...p].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % n
-    while (taken.has(i) && taken.size < n) i = (i + 1) % n
-    taken.add(i); out.set(p, i)
-  }
+/** The eight of the wheel: who does a step, by its tool, and for a command by the words of its label. */
+export const ROLES = ['explorer', 'planner', 'builder', 'tester', 'researcher', 'operator', 'helper', 'shipper'] as const
+export type Role = (typeof ROLES)[number]
+const DOES: Record<string, Role> = {
+  Read: 'explorer', Grep: 'explorer', Glob: 'explorer', ToolSearch: 'explorer', LSP: 'explorer', Edit: 'builder', Write: 'builder', NotebookEdit: 'builder',
+  AskUserQuestion: 'planner', ExitPlanMode: 'planner', EnterPlanMode: 'planner', TodoWrite: 'planner', TaskCreate: 'planner', TaskUpdate: 'planner',
+  WebSearch: 'researcher', WebFetch: 'researcher', Agent: 'helper', Task: 'helper', Workflow: 'helper',
+}
+export function roleOf({ tool, what }: Pick<Step, 'tool' | 'what'>): Role {
+  if (tool !== 'Bash') return DOES[tool] ?? (/chrome|browser/i.test(tool) ? 'researcher' : 'operator')
+  const w = what.toLowerCase()
+  return /\b(push|commit|deploy|release|publish|pull request)/.test(w) ? 'shipper'
+    : /^(read|look|find|see|list|search|show|inspect|locate|get|view|print)\b/.test(w) ? 'explorer'
+    : /^(add|fix|build|write|change|replace|remove|update|move|make|create|rename|apply|install|set|draw)\b/.test(w) ? 'builder' : 'tester'
+}
+
+/** What a session is doing now: its newest step's role while it works, the planner while it asks. */
+export const nowOf = (s: Session): Role | null => (s.state === 'waiting' ? 'planner' : s.state === 'busy' && s.steps.length ? roleOf(s.steps[s.steps.length - 1]) : null)
+
+export type Did = Step & { s: Session, role: Role, key: string }
+/** Every step of these sessions, newest first. Two calls in one message are alike to the letter, so a key counts them. */
+export const allSteps = (list: Session[]): Did[] => list.flatMap((s) => {
+  const seen = new Map<string, number>()
+  return s.steps.map((x) => {
+    const k = `${s.id} ${x.t} ${x.tool} ${x.what}`, n = seen.get(k) ?? 0
+    seen.set(k, n + 1)
+    return { ...x, s, role: roleOf(x), key: `${k} ${n}` }
+  })
+}).sort((a, b) => b.t - a.t)
+
+export type Span = { role: Role, from: number, to: number }
+/** A session's steps as bars on a line, each until the next one: at most three minutes, since what comes after may be a
+ *  rest. The newest runs up to now while its turn goes on, else until the session stopped. */
+export function spans(s: Session, start: number, now: number): Span[] {
+  const out: Span[] = []
+  s.steps.forEach((x, i) => {
+    if (!x.t) return
+    const next = s.steps[i + 1]?.t, on = s.state === 'busy' && x.t >= s.since   // not a step of the turn before
+    const end = next === undefined && on ? now : Math.min(next ?? (s.since > x.t ? s.since : x.t), x.t + 180_000)
+    const to = Math.min(now, Math.max(x.t + 4000, end))
+    if (to <= start) return
+    const role = roleOf(x), from = Math.max(start, x.t), last = out.at(-1)
+    if (last && last.role === role && from - last.to < 2000) last.to = Math.max(last.to, to)
+    else out.push({ role, from, to })
+  })
   return out
+}
+/** Tokens in short: 940K, 91.2M. */
+export function tokens(list: Session[]): string {
+  const n = list.reduce((a, s) => a + s.used.reduce((b, u) => b + u.input + u.output + u.read + u.write5m + u.write1h, 0), 0)
+  return n >= 1e6 ? `${(n / 1e6).toFixed(n < 1e8 ? 1 : 0)}M` : `${Math.round(n / 1000)}K`
 }
 
 export function lasted(ms: number): string {

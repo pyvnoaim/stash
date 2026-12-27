@@ -1,6 +1,6 @@
-// npm test — the Agents page: a step in words, who comes first, and which creature a project gets
+// npm test — the Agents page: a step in words, who comes first, and what the wheel and the timeline show
 import assert from 'node:assert/strict'
-import { costOf, inOrder, lasted, looks, needYou, stepText, type Session, type Used } from './agents.ts'
+import { allSteps, costOf, inOrder, lasted, needYou, nowOf, roleOf, spans, stepText, tokens, type Session, type Used } from './agents.ts'
 
 assert.equal(stepText({ tool: 'Edit', what: 'app.tsx' }), 'Edited app.tsx')
 assert.equal(stepText({ tool: 'Bash', what: 'Run the tests' }), 'Run the tests')
@@ -22,7 +22,19 @@ assert.equal(costOf([u({ model: 'claude-haiku-5-5-20261001', output: 1e6 }), u({
 assert.equal(costOf([u({ output: 1e6 }), u({ model: 'claude-next', output: 1 })]), null)
 assert.equal(costOf([]), 0)
 
-const names = Array.from({ length: 8 }, (_, i) => `p${i}`)
-assert.equal(new Set(looks(names, 8).values()).size, 8)
-assert.equal(looks([...names, 'more'], 8).size, 9)                 // more projects than creatures still ends
+// the wheel: who does what
+const role = (tool: string, what = '') => roleOf({ tool, what })
+assert.deepEqual([role('Read'), role('Write'), role('Bash', 'Run the tests'), role('Bash', 'Read the page rules'), role('Bash', 'Fix the lint finding'), role('Bash', 'Run checks, then commit and push'), role('Bash')],
+  ['explorer', 'builder', 'tester', 'explorer', 'builder', 'shipper', 'tester'])
+assert.deepEqual([role('mcp__claude-in-chrome__computer'), role('mcp__stash__stash_read'), role('Agent'), role('AskUserQuestion')], ['researcher', 'operator', 'helper', 'planner'])
+const M = 60_000, run = { ...s('kova', 'busy'), steps: [{ t: 0, tool: 'Read', what: '' }, { t: 70 * M, tool: 'Read', what: 'a' }, { t: 71 * M, tool: 'Read', what: 'b' }, { t: 72 * M, tool: 'Edit', what: 'c' }, { t: 90 * M, tool: 'Bash', what: 'Run it' }] }
+assert.equal(nowOf(run), 'tester'); assert.equal(nowOf({ ...run, state: 'idle' }), null); assert.equal(nowOf({ ...run, state: 'waiting' }), 'planner')
+assert.deepEqual(spans(run, 60 * M, 100 * M), [{ role: 'explorer', from: 70 * M, to: 72 * M }, { role: 'builder', from: 72 * M, to: 75 * M }, { role: 'tester', from: 90 * M, to: 100 * M }])
+assert.equal(spans({ ...run, state: 'idle', since: 92 * M }, 60 * M, 100 * M).at(-1)!.to, 92 * M)                 // until it stopped
+assert.equal(spans({ ...run, state: 'busy', since: 99 * M }, 60 * M, 100 * M).at(-1)!.to, 93 * M)                 // a new turn: the rest before it is no work
+const twice = { t: 1, tool: 'mcp__a__b', what: '' }
+assert.equal(new Set(allSteps([{ ...run, steps: [twice, twice] }]).map((x) => x.key)).size, 2)
+assert.deepEqual(allSteps([run, { ...s('stash', 'idle'), steps: [{ t: 80 * M, tool: 'Read', what: '' }] }]).slice(0, 2).map((x) => x.s.project), ['kova', 'stash'])
+assert.equal(tokens([{ ...run, used: [u({ read: 91_200_000 })] }]), '91.2M'); assert.equal(tokens([{ ...run, used: [u({ output: 940_000 })] }]), '940K')
+
 assert.equal(lasted(59_000), '59 s'); assert.equal(lasted(61 * 60_000), '1h 1m'); assert.equal(lasted(25 * 36e5), '1d 1h')
