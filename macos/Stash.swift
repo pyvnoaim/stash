@@ -30,6 +30,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   var clipboard: Clipboard!
   var writing: Writing!
   let herald = Herald()
+  lazy var bar = Bar(self)
 
   func applicationDidFinishLaunching(_ note: Notification) {
     let config = WKWebViewConfiguration()
@@ -127,6 +128,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     // not after a restart by itself: nobody has seen them yet
     if !CommandLine.arguments.contains("--quiet") { center.removeAllDeliveredNotifications() }
     herald.start()
+    bar.on = UserDefaults.standard.object(forKey: "menuBar") as? Bool ?? true
     web.load(URLRequest(url: home))
     clipboard.changed = { [weak self] change in self?.send("stash:clips", change) }
     writing = Writing(clipboard: clipboard)
@@ -249,6 +251,13 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
                       Bundle.main.bundleURL.path, String(ProcessInfo.processInfo.processIdentifier)]
     try? wait.run()
     NSApp.terminate(nil)
+  }
+
+  /// A line from the menu bar as a note in the Inbox. False when the page could not take it: signed out, still loading, not reached.
+  func jot(_ text: String) async -> Bool {
+    guard let u = web.url, u.scheme == home.scheme, u.host == home.host, u.port == home.port else { return false }
+    let said = try? await web.callAsyncJavaScript("return typeof stashJot === 'function' && stashJot(text)", arguments: ["text": text], in: nil, contentWorld: .page)
+    return said as? Bool == true
   }
 
   /// An event on the page's window (see src/lib/mac.ts). Arguments, not interpolation, so a detail
@@ -518,6 +527,10 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       let me = SMAppService.mainApp
       if let on = body["on"] as? Bool { do { if on { try me.register() } else { try await me.unregister() } } catch { NSLog("login item: %@", error.localizedDescription) } }
       return (me.status == .enabled ? "on" : me.status == .requiresApproval ? "ask" : "off", nil)
+    case "menuBar":
+      // Settings' switch: set when `on` is given, and answered with how it stands either way
+      if let on = body["on"] as? Bool { UserDefaults.standard.set(on, forKey: "menuBar"); bar.on = on }
+      return (bar.on, nil)
     case "appIcon":
       return (Clipboard.icon(body["bundle"] as? String ?? ""), nil)
     default:
@@ -546,9 +559,10 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   }
   /// ⌥⌘V: the Clipboard, over whatever is in front. Pressed again there, the page asks to hide, and
   /// the app you came from is back.
-  func clips() {
+  /// `again`: the key pressed there hides it; the menu bar's Clipboard only ever shows it.
+  func clips(again: Bool = true) {
     touched = true
-    if NSApp.isActive && window.isKeyWindow { return tell("clips-again") }
+    if again && NSApp.isActive && window.isKeyWindow { return tell("clips-again") }
     if let app = NSWorkspace.shared.frontmostApplication, app != .current { from = Self.typing(in: app) ? app : nil }
     front()
     window.makeFirstResponder(web)
@@ -658,6 +672,266 @@ final class DragStrip: NSView {
   }
 }
 
+// MARK: menu bar
+
+/// The S in the menu bar: dim when nothing runs, its halves apart with a number when a Claude session needs you, a dot when one
+/// is done. It moves once when that changes and then stands still. A click opens a small menu under it (BarView).
+@MainActor
+final class Bar: NSObject {
+  unowned let app: App
+  let model = BarModel()
+  private var item: NSStatusItem?, panel: WritingPanel?, badge = Sessions.Badge(), apart: CGFloat = 0, moving: Timer?
+  init(_ app: App) { self.app = app }
+
+  var on = false {
+    didSet {
+      guard on != oldValue else { return }
+      if on {
+        let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        i.button?.target = self; i.button?.action = #selector(toggle); i.button?.sendAction(on: .leftMouseDown)
+        i.button?.imagePosition = .imageLeading
+        item = i
+        app.herald.asking = { [weak self] in self?.asks($0) }
+        app.herald.looked = { [weak self] list, seen in
+          guard let self else { return }
+          self.badge.look(list, seen: seen)
+          if self.panel != nil { self.badge.opened() }
+          self.model.now = Date().timeIntervalSince1970 * 1000
+          if self.model.list != list { self.model.list = list }
+          self.draw(); self.place()
+        }
+        draw()
+      } else {
+        close()
+        if let item { NSStatusBar.system.removeStatusItem(item) }
+        item = nil; app.herald.looked = nil; app.herald.asking = nil; asks([]); badge = .init()
+      }
+    }
+  }
+
+  /// One more or fewer moves the buttons under the pointer: for a moment they take no click, or it could allow what was not read.
+  private func asks(_ all: [Asks.Ask]) {
+    guard model.asks != all else { return }
+    model.asks = all; model.still = false; place()
+    model.settle?.cancel()
+    let w = DispatchWorkItem { [weak self] in self?.model.still = true }
+    model.settle = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: w)
+  }
+
+  private func draw() {
+    guard let b = item?.button else { return }
+    let to: CGFloat = badge.needs > 0 ? 1 : 0
+    if to != apart && moving == nil {
+      if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { apart = to } else {
+        let from = apart, began = Date()
+        let t = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] t in
+          MainActor.assumeIsolated {
+            guard let self else { return t.invalidate() }
+            let p = min(1, Date().timeIntervalSince(began) / 0.45)
+            self.apart = from + (to - from) * (1 - pow(1 - p, 3))
+            if p == 1 { t.invalidate(); self.moving = nil }
+            self.draw()
+          }
+        }
+        RunLoop.main.add(t, forMode: .common); moving = t
+      }
+    }
+    b.image = Self.icon(apart: apart, dim: badge.needs == 0 && !badge.done && !badge.working, dot: badge.done)
+    b.attributedTitle = badge.needs == 0 ? NSAttributedString() : NSAttributedString(string: " \(badge.needs)", attributes: [
+      .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold), .foregroundColor: Self.coral])
+    b.setAccessibilityLabel("Stash, " + (badge.needs > 0 ? "\(badge.needs) \(badge.needs == 1 ? "session needs" : "sessions need") you" : badge.done ? "a session is done" : badge.working ? "Claude is working" : "nothing running"))
+  }
+  static let coral = NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    ? NSColor(srgbRed: 0xf0 / 255, green: 0xa1 / 255, blue: 0x84 / 255, alpha: 1) : NSColor(srgbRed: 0xb0 / 255, green: 0x4a / 255, blue: 0x26 / 255, alpha: 1) }
+
+  /// The mark of public/favicon.svg, on its grid: a circle cut in half, the halves shifted along the cut. A template, so macOS colours it.
+  static func icon(apart: CGFloat, dim: Bool, dot: Bool) -> NSImage {
+    let img = NSImage(size: NSSize(width: dot ? 26 : 20, height: 20), flipped: true) { _ in
+      guard let c = NSGraphicsContext.current?.cgContext else { return false }
+      c.setFillColor(CGColor(gray: 0, alpha: dim ? 0.42 : 1))
+      if dot { c.fillEllipse(in: CGRect(x: 20.5, y: 7.5, width: 5, height: 5)) }
+      c.translateBy(x: 10, y: 10); c.scaleBy(x: 0.25, y: 0.25); c.rotate(by: -.pi / 4)
+      for _ in 0..<2 {
+        c.saveGState()
+        c.translateBy(x: 9 + 8 * apart, y: 0)
+        c.clip(to: CGRect(x: -30, y: -30, width: 60, height: 27.75))
+        c.fillEllipse(in: CGRect(x: -27, y: -27, width: 54, height: 54))
+        c.restoreGState()
+        c.rotate(by: .pi)
+      }
+      return true
+    }
+    img.isTemplate = true
+    return img
+  }
+
+  // MARK: its menu
+
+  @objc private func toggle() {
+    if panel != nil { return close() }
+    badge.opened(); draw()
+    model.now = Date().timeIntervalSince1970 * 1000; model.said = ""
+    model.act = { [weak self] in self?.act($0) }
+    let p = WritingPanel(view: BarView(model: model), level: .popUpMenu)
+    panel = p
+    NotificationCenter.default.addObserver(self, selector: #selector(left), name: NSWindow.didResignKeyNotification, object: p)
+    item?.button?.highlight(true)
+    place()
+  }
+  @objc private func left() { close() }
+  func close() {
+    guard let p = panel else { return }
+    panel = nil
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: p)
+    p.orderOut(nil)
+    item?.button?.highlight(false)
+  }
+  private func place() {
+    guard panel != nil else { return }
+    // after SwiftUI has laid it out
+    DispatchQueue.main.async { [weak self] in
+      guard let self, let p = self.panel, let view = p.contentView, let b = self.item?.button, let w = b.window else { return }
+      let size = view.fittingSize, at = w.convertToScreen(b.convert(b.bounds, to: nil)), vis = (w.screen ?? NSScreen.main!).visibleFrame
+      p.setFrame(NSRect(x: max(vis.minX + 8, min(at.minX - 12, vis.maxX - size.width - 8)), y: at.minY - 6 - size.height, width: size.width, height: size.height), display: true)
+      if !p.isVisible { p.makeKeyAndOrderFront(nil) }
+    }
+  }
+
+  private func act(_ a: BarModel.Act) {
+    switch a {
+    case .answer(let id, let word): if model.still { app.herald.answer(id, word) }
+    case .go(let id): close(); if !app.herald.jump(id) { app.front() }
+    case .new: close(); app.front(); app.window.makeFirstResponder(app.web); app.tell("new")
+    // the keyboard is back in the app it goes to first: that is where a clip would be pasted
+    case .clips: close(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [app] in app.clips(again: false) }
+    case .open: close(); app.front()
+    case .close: close()
+    case .jot:
+      let text = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !text.isEmpty, !model.saving else { return }
+      let sent = model.draft
+      model.saving = true
+      Task {
+        let ok = await app.jot(text)
+        model.saving = false
+        // what was typed meanwhile stays: the next line, or this one with more to it
+        if ok { model.draft = model.draft.hasPrefix(sent) ? String(model.draft.dropFirst(sent.count)) : model.draft }
+        model.said = ok ? "Saved to your Inbox" : "Not saved. Open Stash and try again."
+        place()
+      }
+    }
+  }
+}
+
+@MainActor
+final class BarModel: ObservableObject {
+  enum Act { case answer(String, String), go(String), new, clips, open, close, jot }
+  @Published var list: [Sessions.Live] = []
+  @Published var asks: [Asks.Ask] = []
+  @Published var now = 0.0
+  // kept over a restart: it is not a note yet, and nowhere else
+  @Published var draft = UserDefaults.standard.string(forKey: "barDraft") ?? "" { didSet { UserDefaults.standard.set(draft, forKey: "barDraft") } }
+  @Published var said = ""
+  @Published var still = true
+  var saving = false
+  var settle: DispatchWorkItem?
+  var act: (Act) -> Void = { _ in }
+}
+
+struct BarView: View {
+  @ObservedObject var model: BarModel
+  @FocusState private var typing: Bool
+  static let tint = WritingView.both(0xfbeae3, 0x3a2a25), code = WritingView.both(0xffffff, 0x201a19)
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      TextField("Quick note, Enter saves it", text: $model.draft)
+        .textFieldStyle(.plain).font(.system(size: 14)).focused($typing).onSubmit { model.act(.jot) }
+        .padding(.horizontal, 12).frame(height: 38)
+        .background(WritingView.fg.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+        .accessibilityLabel("Quick note")
+      if !model.said.isEmpty { Text(model.said).font(.system(size: 12)).foregroundStyle(WritingView.muted).padding(.horizontal, 12).padding(.top, 6) }
+      ForEach(model.asks, id: \.id) { ask($0) }
+      VStack(spacing: 0) {
+        let rest = model.list.filter { s in !model.asks.contains { $0.session == s.id } }
+        if model.list.isEmpty { Text("No Claude session is open").font(.system(size: 13)).foregroundStyle(WritingView.muted).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 8) }
+        ForEach(rest.sorted { (Self.rank($0), $0.project, $0.id) < (Self.rank($1), $1.project, $1.id) }, id: \.id) { s in
+          BarRow(act: { model.act(.go(s.id)) }) {
+            Creature(needs: s.state == "waiting").opacity(s.state == "idle" ? 0.5 : 1)
+            VStack(alignment: .leading, spacing: 1) {
+              Text(s.project).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
+              Text(Sessions.line(s, now: model.now)).font(.system(size: 12)).foregroundStyle(WritingView.muted).lineLimit(1)
+            }
+          }
+        }
+      }.padding(.top, 6)
+      Rectangle().fill(WritingView.line).frame(height: 1).padding(.horizontal, 12).padding(.vertical, 6)
+      BarRow(act: { model.act(.new) }) { Text("New note") }
+      BarRow(act: { model.act(.clips) }) { Text("Clipboard"); Spacer(); Text("⌥⌘V").foregroundStyle(WritingView.muted) }
+      BarRow(act: { model.act(.open) }) { Text("Open Stash") }
+    }
+    .font(.system(size: 13.5))
+    .padding(8).frame(width: 320)
+    .foregroundStyle(WritingView.fg)
+    .background(WritingView.pop, in: RoundedRectangle(cornerRadius: 16))
+    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(WritingView.line))
+    .onAppear { typing = true }
+    .onExitCommand { model.act(.close) }
+  }
+  static func rank(_ s: Sessions.Live) -> Int { s.state == "waiting" ? 0 : s.state == "busy" ? 1 : 2 }
+
+  func ask(_ a: Asks.Ask) -> some View {
+    VStack(alignment: .leading, spacing: 9) {
+      HStack(spacing: 10) {
+        Creature(needs: true)
+        VStack(alignment: .leading, spacing: 1) {
+          Text((model.list.first { $0.id == a.session }?.project ?? "Claude") + " needs you").font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
+          Text(a.title).font(.system(size: 12)).foregroundStyle(WritingView.muted)
+        }
+      }
+      Text(a.text).font(.system(size: 12, design: .monospaced)).fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 8)
+        .background(Self.code, in: RoundedRectangle(cornerRadius: 7))
+      HStack(spacing: 8) {
+        button("Deny", WritingView.fg.opacity(0.1), WritingView.fg) { model.act(.answer(a.id, "deny")) }
+        if a.allow { button("Allow", WritingView.fg, WritingView.pop) { model.act(.answer(a.id, "allow")) } }
+        else { button("Open window", WritingView.fg, WritingView.pop) { model.act(.go(a.session)) } }
+      }.disabled(!model.still)
+    }
+    .padding(11).background(Self.tint, in: RoundedRectangle(cornerRadius: 11)).padding(.top, 8)
+  }
+  func button(_ name: String, _ fill: Color, _ ink: Color, _ act: @escaping () -> Void) -> some View {
+    Button(action: act) { Text(name).font(.system(size: 13, weight: .medium)).foregroundStyle(ink).frame(maxWidth: .infinity).frame(height: 32).background(fill, in: RoundedRectangle(cornerRadius: 7)).contentShape(Rectangle()) }.buttonStyle(.plain)
+  }
+}
+
+struct BarRow<L: View>: View {
+  let act: () -> Void
+  @ViewBuilder let label: () -> L
+  @State private var over = false
+  var body: some View {
+    Button(action: act) {
+      HStack(spacing: 11) { label() }.frame(maxWidth: .infinity, minHeight: 22, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 5)
+        .background(over ? WritingView.fg.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 9)).contentShape(Rectangle())
+    }.buttonStyle(.plain).onHover { over = $0 }
+  }
+}
+
+/// The creature of the Agents page, in the colour of the menu it stands in.
+struct Creature: View {
+  let needs: Bool
+  @Environment(\.colorScheme) private var scheme
+  var body: some View {
+    Canvas(rendersAsynchronously: false) { c, size in
+      let k = size.width / 56
+      for (hex, all) in Sessions.creature(needs: needs, body: !needs ? 0xd97757 : scheme == .dark ? 0xf3f4f6 : 0xc4603a) {
+        let fill = GraphicsContext.Shading.color(Color(red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255))
+        for b in all { c.fill(Path(CGRect(x: (b[0] + 28) * k, y: (b[1] + 17) * k, width: b[2] * k, height: b[3] * k)), with: fill, style: FillStyle(antialiased: false)) }
+      }
+    }.frame(width: 28, height: 18).accessibilityHidden(true)
+  }
+}
+
 if CommandLine.arguments.contains("--ask") { Asks.hook(); exit(0) }
 MainActor.assumeIsolated {
   let delegate = App()
@@ -698,6 +972,7 @@ enum Sessions {
     var helpers: [Helper] = []  // the ones at work now
     var used: [Used] = []       // tokens so far, its helpers' too, one entry per price; the page has the prices
     var ask: String? = nil      // what it wants of you, while it waits
+    var running: Bool? = nil    // its turn is over, a command it started is not
   }
   /// What a waiting session wants, in words. `open`: the calls nobody has answered yet; of several, or with
   /// helpers at work, it is not known which one asks.
@@ -835,9 +1110,10 @@ enum Sessions {
     guard let id = o["sessionId"] as? String, UUID(uuidString: id) != nil, let cwd = o["cwd"] as? String,
           !(o["entrypoint"] as? String ?? "").hasPrefix("sdk") else { return nil }
     let status = o["status"] as? String ?? "idle"
-    let state = status == "waiting" || o["waitingFor"] is String ? "waiting" : status == "idle" ? "idle" : "busy"
+    // "shell": it has answered, and only a command in the background still runs. That is your turn, not work
+    let state = status == "waiting" || o["waitingFor"] is String ? "waiting" : status == "idle" || status == "shell" ? "idle" : "busy"
     let since = (o["statusUpdatedAt"] ?? o["startedAt"]) as? Double ?? 0
-    return Live(id: id, project: (cwd as NSString).lastPathComponent, name: o["name"] as? String ?? "", state: state, since: since)
+    return Live(id: id, project: (cwd as NSString).lastPathComponent, name: o["name"] as? String ?? "", state: state, since: since, running: status == "shell" && state == "idle" ? true : nil)
   }
 
   /// What a tool was used on, in a word or two: a file's name, or the label Claude gave it.
@@ -1034,10 +1310,38 @@ enum Sessions {
     c.translateBy(x: 128, y: 128); c.scaleBy(x: k, y: -k); c.translateBy(x: 0, y: -1.5)
     c.setShouldAntialias(false)
     func boxes(_ hex: Int, _ all: [[CGFloat]]) { c.setFillColor(color(hex)); for b in all { c.fill(CGRect(x: b[0], y: b[1], width: b[2], height: b[3])) } }
-    boxes(needs ? 0xffffff : 0xd97757, [[-20, -15, 40, 25], [-27, -4, 7, 8], [20, needs ? -14 : -4, 7, 8], [-17, 10, 5, 8], [-8, 10, 5, 8], [3, 10, 5, 8], [12, 10, 5, 8]])
-    boxes(0x1c1412, [[-12, -7, 4, 8], [8, -7, 4, 8]])
-    if needs { boxes(0x7c2622, [[-15, -12, 12, 3], [-15, -1, 12, 3], [-15, -9, 3, 8], [-6, -9, 3, 8], [3, -12, 12, 3], [3, -1, 12, 3], [3, -9, 3, 8], [12, -9, 3, 8], [-3, -8, 6, 3]]) }
+    for (hex, all) in creature(needs: needs, body: needs ? 0xffffff : 0xd97757) { boxes(hex, all) }
     return c.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+  }
+  static func creature(needs: Bool, body: Int) -> [(Int, [[CGFloat]])] {
+    [(body, [[-20, -15, 40, 25], [-27, -4, 7, 8], [20, needs ? -14 : -4, 7, 8], [-17, 10, 5, 8], [-8, 10, 5, 8], [3, 10, 5, 8], [12, 10, 5, 8]]),
+     (0x1c1412, [[-12, -7, 4, 8], [8, -7, 4, 8]])]
+      + (needs ? [(0x7c2622, [[-15, -12, 12, 3], [-15, -1, 12, 3], [-15, -9, 3, 8], [-6, -9, 3, 8], [3, -12, 12, 3], [3, -1, 12, 3], [3, -9, 3, 8], [12, -9, 3, 8], [-3, -8, 6, 3]])] : [])
+  }
+
+  /// What the S in the menu bar shows: how many need you, else a dot for what ended since its menu was last open, else whether any works.
+  struct Badge {
+    private var was: [String: String] = [:], ended: Set<String> = []
+    private(set) var needs = 0, working = false
+    var done: Bool { needs == 0 && !ended.isEmpty }
+    /// `seen`: its window is in front, so its end is no news.
+    mutating func look(_ list: [Live], seen: (Live) -> Bool = { _ in false }) {
+      for s in list where s.state == "idle" && was[s.id].map({ $0 != "idle" }) == true && !seen(s) { ended.insert(s.id) }
+      ended.formIntersection(list.filter { $0.state == "idle" }.map(\.id))
+      was = Dictionary(list.map { ($0.id, $0.state) }, uniquingKeysWith: { a, _ in a })
+      needs = list.filter { $0.state == "waiting" }.count
+      working = list.contains { $0.state == "busy" }
+    }
+    mutating func opened() { ended = [] }
+  }
+  /// A session's line in that menu.
+  static func line(_ s: Live, now: Double) -> String {
+    let t = lasted(max(0, now - s.since))
+    switch s.state {
+    case "waiting": return s.ask ?? "Needs you"
+    case "busy": return "Working for \(t)"
+    default: return s.running == true ? "Your turn, a command still runs" : "Your turn for \(t)"
+    }
   }
   static func lasted(_ ms: Double) -> String {
     let m = Int(ms / 60_000)
@@ -1052,6 +1356,12 @@ final class Herald: NSObject, UNUserNotificationCenterDelegate {
   nonisolated static let claude = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
   nonisolated static let settings = claude.appendingPathComponent("settings.json")
   private var asks: [String: (ask: Asks.Ask, caller: Asks.Caller)] = [:], listening = false   // by the request's id
+  private var order: [String] = []   // of those, the oldest first
+  /// The menu bar's: every open session at each look, and the permissions that can be answered here.
+  var looked: (([Sessions.Live], (Sessions.Live) -> Bool) -> Void)?
+  var asking: (([Asks.Ask]) -> Void)? { didSet { tellAsks() } }
+  private func tellAsks() { order.removeAll { asks[$0] == nil }; asking?(order.compactMap { asks[$0]?.ask }) }
+  func answer(_ id: String, _ word: String) { finish(id, word, seen: true) }
   private var ended: [String: Date] = [:]   // by session: when its last one was over
   private static let app = Bundle.main.executablePath ?? ""
 
@@ -1064,6 +1374,7 @@ final class Herald: NSObject, UNUserNotificationCenterDelegate {
   @discardableResult private func finish(_ id: String, _ word: String, seen: Bool = false) -> Bool {
     guard let a = asks.removeValue(forKey: id) else { return false }
     ended[a.ask.session] = Date()
+    tellAsks()
     if (seen || !word.isEmpty) && !asks.values.contains(where: { $0.ask.session == a.ask.session }) { watch.told(a.ask.session, true) }
     a.caller.reply(word)
     UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
@@ -1085,7 +1396,7 @@ final class Herald: NSObject, UNUserNotificationCenterDelegate {
     guard asks[a.id] != nil else { return }
     do { try await center.add(UNNotificationRequest(identifier: a.id, content: c, trigger: nil)) } catch { finish(a.id, ""); return }
     // over while it was being shown
-    if asks[a.id] == nil { center.removeDeliveredNotifications(withIdentifiers: [a.id]) }
+    if asks[a.id] == nil { center.removeDeliveredNotifications(withIdentifiers: [a.id]) } else { order.append(a.id); tellAsks() }
   }
   private var watch = Sessions.Watch(), looking = false
   private var shown: [String: String] = [:]   // what stands in Notification Center: by session, what it told of
@@ -1143,11 +1454,14 @@ final class Herald: NSObject, UNUserNotificationCenterDelegate {
     for a in asks.values { if let s = Sessions.open(Self.claude).first(where: { $0.live.id == a.ask.session })?.live, inFront(s) { finish(a.ask.id, "") } }
     let want = prefs
     // switched off, it forgets: on again, what ended meanwhile is no news
-    guard want.needs || want.done >= 0 else { watch = Sessions.Watch(); return }
-    guard !looking else { return }
+    let quiet = !want.needs && want.done < 0
+    if quiet { watch = Sessions.Watch() }
+    guard !looking, !quiet || looked != nil else { return }
     looking = true; defer { looking = false }
     let from = Date()
     let list = await Task.detached(priority: .utility) { Sessions.all(Self.claude, brief: true) }.value
+    looked?(list, inFront)
+    if quiet { return }
     // answered, or sent on with something new: what was said about it is over
     let over = shown.filter { s in list.first { $0.id == s.key }.map(mark) != s.value }.map(\.key)
     if !over.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: over); over.forEach { shown[$0] = nil } }
@@ -1162,7 +1476,7 @@ final class Herald: NSObject, UNUserNotificationCenterDelegate {
       guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
       let c = UNMutableNotificationContent()
       c.title = n.needs ? "\(n.session.project) needs you" : "\(n.session.project) is done"
-      c.subtitle = n.needs ? n.session.ask ?? "" : "Worked \(Sessions.lasted(n.worked))"
+      c.subtitle = n.needs ? n.session.ask ?? "" : "Worked \(Sessions.lasted(n.worked))" + (n.session.running == true ? ", a command still runs" : "")
       c.body = n.session.name
       c.threadIdentifier = n.session.id
       // macOS takes the file away with it
@@ -3425,19 +3739,22 @@ final class Underlines: NSPanel {
 /// the app being written in stays the active one and gets its focus straight back.
 final class WritingPanel: NSPanel {
   var keys: () -> Bool = { true }
-  init(model: WritingModel) {
+  convenience init(model: WritingModel) {
+    self.init(view: WritingView(model: model))
+    keys = { [weak model] in model?.keys ?? true }
+  }
+  init<V: View>(view: V, level at: NSWindow.Level = .floating) {
     super.init(contentRect: NSRect(x: 0, y: 0, width: 560, height: 120), styleMask: [.nonactivatingPanel, .borderless],
                backing: .buffered, defer: false)
     isFloatingPanel = true
-    level = .floating
+    level = at
     hidesOnDeactivate = false
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     backgroundColor = .clear
     isOpaque = false
     hasShadow = true
     appearance = (NSApp.delegate as? App)?.window.appearance   // light or dark as set in Stash, or as the Mac is
-    keys = { [weak model] in model?.keys ?? true }
-    contentView = FirstClick(rootView: WritingView(model: model))
+    contentView = FirstClick(rootView: view)
   }
   /// Not the one that opened by itself: a click on its × must leave the keyboard where the typing is.
   override var canBecomeKey: Bool { keys() }

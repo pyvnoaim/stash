@@ -91,7 +91,11 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 @media (hover: hover) { .icon:hover { background: var(--hover); color: var(--fg); } }
 .icon.on { background: var(--hover); color: var(--fg); }
 
-/* body: the page slides over a sidebar that stays still */
+/* body: the page slides over a sidebar that stays still. With the sidebar open the top bar is only as wide as it, and the
+   page takes the window's full height beside it; closed, the bar's buttons stand over the page, which stays under them */
+.app:not(.small) .top { position: absolute; z-index: 2; left: 0; top: 0; }
+.app:not(.small) :is(.side, .rail) { top: 52px; }
+.app:not(.small) .page { margin-top: 8px; } .app:not(.small) .page.narrow { margin-top: 52px; }
 .body { position: relative; flex: 1; min-height: 0; display: flex; padding: 0 8px 8px; }
 .side { position: absolute; left: 8px; top: 0; bottom: 8px; width: 212px; display: flex; flex-direction: column; padding: 6px 6px 6px 0; overflow: auto; }
 /* Closing it: an icon the rail has too (.both) stands at the same spot in both, so the two swap at
@@ -107,7 +111,7 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 /* these have no twin in the sidebar: they come in once its rows are mostly gone */
 .rail:not(.off) > .icon:not(.both) { transition: opacity 200ms var(--ease) 120ms, background-color 240ms var(--ease), color 240ms var(--ease); }
 .rail.off > .icon:not(.both) { transition: opacity 240ms var(--ease), background-color 240ms var(--ease), color 240ms var(--ease); }
-.page { position: relative; z-index: 1; flex: 1; min-width: 0; display: flex; gap: 8px; margin-left: 220px; transition: margin-left 420ms var(--ease); }
+.page { position: relative; z-index: 1; flex: 1; min-width: 0; display: flex; gap: 8px; margin-left: 220px; transition: margin 420ms var(--ease); }
 .page.narrow { margin-left: 68px; }
 
 /* sidebar rows */
@@ -532,27 +536,45 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 .menu .dmonth { flex: 1; width: auto; font-weight: 600; }
 .menu button[aria-checked="true"] { font-weight: 500; }
 
-/* Bot (bots.tsx): the wheel and boxes are Agents', here only what it adds. Profit is green, a loss red. */
+/* Bot (bots.tsx): the wheel and boxes are Agents', here only what it adds. Profit is green, a loss red, blue what is running. */
 :root, [data-theme='dark'] { --bt-up: #3ecf8e; } [data-theme='light'] { --bt-up: #0b7f3a; }
 .bt .up { color: var(--bt-up); } .bt .down { color: var(--red); }
 .bt h2 { display: flex; align-items: center; gap: 10px; } .bt .ag-now p { text-wrap: pretty; }
 .bt-mark { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 50%; color: #fff; font: 700 12px/1 var(--font); }
-.bt-coins { display: flex; flex-direction: column; gap: 4px; }
-.bt-coin { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 10px; margin: 0 -8px; padding: 14px 12px; border: 0; border-radius: 12px; background: none; color: inherit; font-size: 15px; font-variant-numeric: tabular-nums; text-align: left; cursor: pointer; }
-.bt-coin[aria-pressed='true'] { background: var(--sel); }
-@media (hover: hover) { .bt-coin:not([aria-pressed='true']):hover { background: var(--hover); } }
-.bt-row { display: flex; align-items: center; gap: 10px; } .bt-row > :last-child { margin-left: auto; font-weight: 600; }
 .bt-range { position: relative; height: 6px; margin: 4px 0 2px; border-radius: 3px; background: linear-gradient(90deg, var(--red), color-mix(in oklab, var(--fg) 14%, transparent) 22% 78%, var(--bt-up)); }
 .bt-range i { position: absolute; top: -4px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--fg); box-shadow: 0 0 0 3px var(--card); transition: left 600ms var(--ease); }
-.bt .bt-row small { font-size: 14px; } .bt .bt-row small:is(.up, .down) { color: var(--bt-up); } .bt .bt-row small.down { color: var(--red); }
-.bt-week { flex: 1 1 44px; width: 100%; min-height: 44px; max-height: 96px; } .bt-week polyline { fill: none; stroke: var(--muted); stroke-width: 1.75; stroke-linejoin: round; vector-effect: non-scaling-stroke; } .bt-week polygon { fill: var(--fg); opacity: 0.05; }
-.bt-ends b { color: var(--fg); font-weight: 500; }
-.bt-ends { display: flex; justify-content: space-between; gap: 12px; } .bt-ends :last-child { text-align: right; }
 .bt-chart { margin-top: 8px; } .bt-chart svg { display: block; } .bt-chart text { fill: var(--muted); font: 400 13px var(--font); font-variant-numeric: tabular-nums; }
 .bt-chart .bt-line { fill: currentColor; font-weight: 600; paint-order: stroke; stroke: var(--card); stroke-width: 4px; } .bt-chart .bt-now { fill: var(--card); font-weight: 600; } .bt-at { fill: var(--hover); }
-.bt-trades { list-style: none; max-height: 260px; margin: 4px 0 0; padding: 0; overflow: auto; font-variant-numeric: tabular-nums; }
-.bt-trades li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); } .bt-trades b { font-weight: 600; }
-.bt .bt-note { margin-top: 10px; font-size: 14px; text-wrap: pretty; }
+.bt-trades { list-style: none; max-height: 320px; padding: 0; overflow: auto; font-variant-numeric: tabular-nums; }
+.bt-ground { background: radial-gradient(900px 480px at 50% 220px, color-mix(in oklab, var(--bt-blue) 9%, transparent), transparent); border-radius: inherit; }
+.bt .bl { color: var(--bt-blue); }
+.bt-ground { --bt-blue: light-dark(oklch(52% 0.16 255), oklch(74% 0.13 250)); }
+.bt-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 0 4px; } .bt-head > svg { flex: none; width: 62px; height: 40px; }
+.bt-head h1 { margin: 0; font: 600 30px/1.1 var(--display); font-stretch: 112%; letter-spacing: -0.02em; }
+.bt-head div > p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 6px; font-size: 14px; } .bt-head p b { padding: 1px 9px; border-radius: 99px; background: color-mix(in oklab, var(--acc) 22%, transparent); font-size: 13px; font-weight: 600; }
+.bt-head i { width: 8px; height: 8px; margin-right: -3px; border-radius: 50%; background: var(--bt-up); } .bt-head div > p span { color: var(--muted); }
+.bt .bt-money { margin-left: auto; color: var(--muted); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; } .bt-money strong { display: block; margin-bottom: 4px; color: var(--fg); font: 650 clamp(42px, 6.4cqw, 66px)/1 var(--display); font-stretch: 106%; letter-spacing: -0.035em; }
+.bt .ag-box { padding: 0 18px 16px; background: linear-gradient(color-mix(in oklab, var(--fg) 2.5%, var(--card)), var(--card)); overflow: hidden; } .bt .ag-bar { min-height: 46px; margin: 0 -18px 12px; padding: 0 18px; border-bottom: 1px solid var(--line); } .bt h2 { font-size: 15px; }
+.bt-crew { display: grid; grid-template-columns: 200px minmax(0, 1fr) 262px; gap: 8px 18px; align-items: center; } .bt-crew .ag-wheel { max-width: 540px; margin: 0 auto; }
+/* the wheel in this page's blue: no wash behind it, the ticks grey */
+.bt .ag-wheel { --clay: var(--bt-blue); } .bt :is(.ag-wash, .ag-glow) { opacity: 0; } .bt .ag-ticks { stroke: var(--muted); stroke-opacity: 0.6; } .bt .ag-wheel text { stroke: var(--card); }
+.bt dl { margin: 0; } .bt dt { color: var(--muted); font-size: 13px; } .bt dd { margin: 0; font-variant-numeric: tabular-nums; }
+.bt-side { align-self: stretch; display: flex; flex-direction: column; justify-content: space-between; gap: 16px; } .bt-side dl { display: grid; gap: 14px; } .bt-side dd { font: 600 25px/1.2 var(--display); letter-spacing: -0.015em; }
+.bt .ag-now p { animation: ag-pop 350ms var(--ease); text-wrap: pretty; } .bt-side .ag-now { min-height: 132px; }
+.bt-pos { display: grid; gap: 12px; }
+.bt-act { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: 13px; background: linear-gradient(135deg, oklch(56% 0.15 255), oklch(47% 0.16 262)); color: #fff; font-variant-numeric: tabular-nums; } .bt-act b { font: 600 20px/1.2 var(--display); white-space: nowrap; } .bt .bt-act small { color: #ffffffe0; }
+.bt-act.none { background: color-mix(in oklab, var(--bt-blue) 13%, transparent); color: var(--fg); } .bt .bt-act.none small { color: var(--muted); }
+.bt-card { display: grid; gap: 10px; padding: 12px 14px 14px; border-radius: 13px; box-shadow: var(--edge); } .bt-card p { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; } .bt-card p b { font-weight: 600; }
+.bt-card dl { display: flex; justify-content: space-between; gap: 8px; font-size: 15px; } .bt-card dl > :last-child { text-align: right; } .bt-card .bt-week { height: 84px; margin: 0 -14px; width: calc(100% + 28px); }
+.bt-week { display: block; width: 100%; height: 30px; } .bt-week polyline { fill: none; stroke: var(--bt-blue); stroke-width: 1.75; stroke-linejoin: round; vector-effect: non-scaling-stroke; } .bt-week polygon { fill: var(--bt-blue); opacity: 0.13; }
+.bt-two { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 16px; align-items: start; } .bt-col { display: grid; gap: 16px; }
+.bt-coin { display: grid; grid-template-columns: 26px 40px minmax(30px, 1fr) 92px; align-items: center; gap: 12px; width: calc(100% + 36px); min-height: 56px; margin: 0 -18px; padding: 8px 18px; border: 0; background: none; color: inherit; font-size: 15px; font-variant-numeric: tabular-nums; text-align: left; cursor: pointer; } .bt-coin b { font-weight: 600; } .bt-coin > :last-child { text-align: right; }
+.bt-coin + .bt-coin { border-top: 1px solid var(--line); } .bt-coin[aria-pressed='true'] { background: var(--sel); } @media (hover: hover) { .bt-coin:not([aria-pressed='true']):hover { background: var(--hover); } }
+.bt-list > .ag-bar { margin-bottom: 0; } .bt-list:has(.bt-coin) { padding-bottom: 0; }
+.bt-trades { margin: 0 -18px; } .bt-trades li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 9px 18px; border-bottom: 1px solid var(--line); } .bt-trades b { font-weight: 600; } .bt-trades .open { background: color-mix(in oklab, var(--bt-blue) 11%, transparent); }
+.bt .bt-note { margin-top: 12px; font-size: 13px; text-wrap: pretty; }
+@container (max-width: 900px) { .bt-crew { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; } .bt-crew .ag-wheel { grid-column: 1 / -1; grid-row: 1; } .bt-two { grid-template-columns: minmax(0, 1fr); } }
+@container (max-width: 560px) { .bt-crew { grid-template-columns: minmax(0, 1fr); } .bt-side dl { grid-template-columns: 1fr 1fr; } .bt .bt-money { margin-left: 0; text-align: left; } }
 
 /* a note's History: a box over the page */
 .dlg { padding: 0; border: 0; border-radius: 16px; background: var(--pop); color: var(--fg); box-shadow: var(--pop-edge); }

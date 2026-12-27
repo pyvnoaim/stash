@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { away, BAR, dayMove, doing, gone, place, plan, price, signed, stuck, type Solo } from './bots.ts'
+import { away, BAR, dayMove, doing, gone, nearest, place, plan, price, signed, stuck, type Solo } from './bots.ts'
 
 const T = 1_798_329_600_000
 const coin = { px: 150, candles: [], high: 200, low: 100, out_high: 190, out_low: 120 }
@@ -38,3 +38,6 @@ assert.equal(plan(coin, 1, 100), null, 'too few candles')
 assert.equal(plan(calm, 1, 100, 285)!.usd, 15, 'no more than the open trades leave')
 assert.equal(plan(calm, 1, 100, 295), null, 'under the least there is to trade')
 assert.equal(dayMove({ ...calm, px: 153 }).toFixed(1), '2.0')
+
+// the breakout a price is closer to, never less than nothing away
+assert.deepEqual([105, 92, 111].map((px) => { const n = nearest({ ...coin, px, high: 110, low: 90 }); return [n.side, +n.far.toFixed(1)] }), [[1, 4.8], [-1, 2.2], [1, 0]])

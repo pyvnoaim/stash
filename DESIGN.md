@@ -27,8 +27,8 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 
 ## The screen
 
-- **Top bar** (52px, drags the window in the Mac app): traffic lights, `stash`, the sidebar button.
-  The rest of it is for dragging; its right end says Offline when it is.
+- **Top bar** (52px, drags the window in the Mac app): traffic lights, `stash` (Offline when it is), the sidebar button. Only as wide as
+  the sidebar: the page beside it has the window's full height. With the sidebar closed, and on a phone, it runs across and the page starts under it.
 - **Search**: the field at the top of the sidebar, over New (a phone's is in the top bar), with an ✕ to clear it. `⌘F` (also `⌘/`) jumps to it
   from anywhere and opens a closed sidebar for it, and so does the rail's Search. Only searches, and always every note. Every word typed has to be in the title, the folder or
   the text, in any order; notes named by it come first. A result shows the
@@ -107,10 +107,11 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   Settings lists what was called no mistake, each to be flagged again.
   A sentence is asked about half a second after a pause, several side by side, and an edit elsewhere in it keeps its hints until the new answer.
 - **Bot** (`bots.tsx`, its words in `src/lib/bots.ts`; only for the owner's account, which `/api/bot` answers; every device): the one paper trading bot,
-  `bot/solo.py`, which writes the page's data to a volume the server reads. On top its money in large figures, since the start, today, trades won. Then the wheel from Agents with the bot's
-  eight steps: lit is the scanner while it waits, the stop guard and the way out while a trade is open; a click on one says what it does, with today's numbers; the ring in the middle is how much
-  of the running 4-hour candle is over. Beside it the coins: the last seven days as a line, the price on a bar between where it would sell short and where it would buy, what that trade would be, or the open one; a click shows that coin's
-  chart, with only the prices that decide something as lines. Under it the money over time and the finished trades, with what past prices let you expect. Prices older than five minutes are called out in red.
+  `bot/solo.py`, which writes the page's data to a volume the server reads. On top the bare creature and Solo, what it is doing, and its money in large
+  figures. Under it one box: its figures on the left, the wheel from Agents in the middle, the coin picked on the right. Of the bot's eight steps, lit is the scanner while it waits, the stop guard and
+  the way out while a trade is open; a click on one says what it does, with today's numbers; the ring in the middle is how much of the running 4-hour candle is over. The coin on the right is the one
+  clicked, else the open trade's, else the one closest to a trade: its trade on solid blue with stop and way out, or how far it is from one and what that would be. Below, its chart, with only the prices that decide
+  something as lines, and the money over time; beside them the coins and the trades, open ones first, with what past prices let you expect. Blue is this page's own colour, for what is running, and its only glow. Prices older than five minutes are called out in red.
 - **Updates** of the Mac app (`update()` in Stash.swift, `askApp` in `mac.ts`): it asks the site at launch, on coming to the front and every
   quarter hour, and installs on its own. With the window closed and the Mac at rest for a minute, or in the first seconds after opening, it restarts by
   itself, a closed window staying closed, unless something here is not saved yet. Otherwise a message offers Restart, which brings the site's new version too; Reload shows only when the Mac app itself has nothing new, never one after the other. Restart is also in the top of Settings, which also says what went wrong, and Agents when the app is too old for it.
@@ -127,12 +128,16 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   unless its window is in front; a click on that goes there too, in Ghostty to the very tab. With the switch for it on, a permission can be answered there: the whole command as it will run, Deny left and Allow right,
   no Allow for a file change, whose text is not shown, or for a command too long to show; the terminal asks at the same time, and answering in one place ends the other. Settings → Agents has the choices.
   Motion only while something works, always smooth, never in steps; no shape as large as the wheel moves: that is what costs. The creatures' colours are marks only, like the Bot's; the coral is Claude's.
+- **The menu bar** (Mac app, `Bar` in Stash.swift; switch in Settings, on by default): the S, in macOS's own colour, dim when no session works.
+  When one needs you its halves slide apart, once, and a coral number says how many; when one is done it has a dot until the menu is opened. No loop, no cost, no bot money.
+  A click opens a small menu: a quick note (Enter puts it in the Inbox), a permission with Deny and Allow under the same rules as on the notification, the open sessions
+  (a click goes to the window), New note, Clipboard, Open Stash. A session whose reply is there counts as your turn even while a command it started still runs.
 - **The icon** (`public/favicon.svg`): a circle cut in half, its halves shifted along the cut into an S. Black and white, nothing else, never tilted or coloured.
   The PNGs are drawn from it: the phone's fills its square, the Mac's (`macos/icon.png`) has the Dock's margin.
   In the app the S (`mark.tsx`) stands in two places only: beside the name at the top left, and larger on the sign-in page. There it starts as a whole circle, a cut runs through, and the
   halves slide apart, once, in about a second, while everything else is already there; under the pointer it draws in a little. Not on empty pages, not as a spinner: this is an editor first.
 - **Settings** (`settings.tsx`): on top the icon, both versions, how updates stand and the one button for it, if any. Then Appearance (the themes as small windows
-  in their own colours, the notes' text size), This Mac (open at login, checking English) and Agents in the Mac app, Claude, Account and Backup. On and off is a
+  in their own colours, the notes' text size), This Mac (open at login, menu bar, checking English) and Agents in the Mac app, Claude, Account and Backup. On and off is a
   switch, ink when on, never the accent; more than two choices are a segmented control, least on the left and most on the right (Off, Quiet, On). A row says in one line what it does.
 - **Trash** (`trash.tsx`): notes in cards by the day they were deleted, with the days left said once per day, red for the last two. A row has the title, its folder
   and first line, and Restore, always there; a click opens its text to read, and Delete for good under it. Empty trash on top. Both ask first.

@@ -275,6 +275,17 @@ export function create(title: string, folder: string | null = state.view.kind ==
   setPlaces({ ...state.doc, notes: [n, ...state.doc.notes] }, { sel: n.id, q: '', view: state.view.kind === 'notes' ? state.view : notesView })
   return n.id
 }
+/** A note in the Inbox from outside the page (the menu bar): what is open here stays as it is. */
+export function jot(title: string) {
+  if (state.auth === false || !title.trim()) return false
+  const id = uid()
+  setPlaces({ ...state.doc, notes: [{ id, body: `# ${title.trim()}\n\n`, folder: null, due: null, created: now(), edited: now() }, ...state.doc.notes] })
+  // written down now, sync's mark too: the window may be closed, and ⌘Q then tells the page nothing
+  dispatchEvent(new Event('beforeunload'))
+  if (save()) return true
+  setPlaces({ ...state.doc, notes: state.doc.notes.filter((n) => n.id !== id) })   // no room: the field there keeps it, so it is not here twice
+  return false
+}
 export const setBody = (id: string, body: string) => withNote(id, (n) => (n.body === body ? n : { ...n, body, edited: now() }))
 /** The note a folder keeps its tasks in: the one named todo. */
 export const isTodo = (n: Note) => titleOf(n).toLowerCase() === 'todo'

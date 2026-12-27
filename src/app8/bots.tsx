@@ -1,8 +1,8 @@
 /* Bot: the owner's one paper trading bot (bot/solo.py), read through /api/bot. The wheel from Agents with its
-   eight steps, the coins it watches and how far each is from a trade, a chart, its money and its finished trades. */
+   eight steps between its figures and the coin picked, that coin's chart, its money, its trades and the coins it watches. */
 import { useEffect, useRef, useState } from 'react'
 import { CalendarX2, Calculator, Hand, LogOut, Radar, ShieldAlert, TrendingUp, Zap } from 'lucide-react'
-import { away, BAR, dayMove, doing, gone, long, place, plan, price, signed, stuck, tone, wayOut, WHY, type Coin, type Open, type Solo, type Step } from '../lib/bots.ts'
+import { away, BAR, dayMove, doing, gone, long, nearest, place, plan, price, signed, stuck, tone, wayOut, WHY, type Coin, type Open, type Solo, type Step } from '../lib/bots.ts'
 import { Creature, Px, Wheel, type Cast } from './agents.tsx'
 
 /** Whether this account has the bot: the sidebar shows the page only then (the server 404s for everyone else).
@@ -131,53 +131,76 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
       <p>{down || got ? 'The bot is not answering. Stash keeps trying.' : 'Loading the bot…'}</p></div></div></section>
   }
   const late = stuck(s, got.at), bad = down || late, lit = bad ? '' : s.open.length ? 'stop exit' : 'scan'
-  const coin = picked && s.coins[picked] ? picked : s.open[0]?.coin ?? names[0]
+  // the coin the card, the chart and the list agree on: the one clicked, else the open trade's, else the one closest to a trade
+  const near = [...names].sort((a, b) => nearest(s.coins[a]).far - nearest(s.coins[b]).far)
+  const coin = picked && s.coins[picked] ? picked : s.open[0]?.coin ?? near[0], c = s.coins[coin], held = s.open.find((o) => o.coin === coin)
   const shown = (step ?? (s.open.length ? 'stop' : 'scan')) as Step, total = s.money - s.begin, today = s.money - s.day
+  const used = s.open.reduce((sum, o) => sum + o.sz * o.now, 0), out = held ? wayOut(held, c) : null, last = s.checks.find((x) => x.coin === coin)
+  const next = nearest(c), move = dayMove(c), buy = plan(c, 1, s.money, used), sell = plan(c, -1, s.money, used)
   return (
-    <section className="sheet" aria-label="Bot"><div className="sheet-scroll scroll"><div className="ag bt">
-      <header className="ag-head">
-        <div><h1>Bot</h1><p className={bad ? 'down' : 'muted'}>{down ? 'The bot is not answering right now' : late ? `No new prices since ${when(s.beat ?? s.start)}. The bot may be stuck.` : 'Paper money on real Hyperliquid prices'}</p></div>
-        <dl>
-          <div className="big"><dt>Money, from {usd.format(s.begin)}</dt><dd>{usd.format(s.money)}</dd></div>
-          <div><dt>Since {day(s.start)}</dt><dd className={tone(total)}>{signed(total)}</dd></div>
-          <div><dt>Today</dt><dd className={tone(today)}>{signed(today)}</dd></div>
-          <div><dt>Trades won</dt><dd>{s.n ? `${s.won} of ${s.n}` : 'None yet'}</dd></div>
-        </dl>
+    <section className="sheet" aria-label="Bot"><div className="sheet-scroll scroll bt-ground"><div className="ag bt">
+      <header className="bt-head">
+        <svg viewBox="-28 -17 56 36" aria-hidden="true"><Creature /></svg>
+        <div><h1>Solo</h1>
+          {bad ? <p className="down">{down ? 'The bot is not answering right now' : `No new prices since ${when(s.beat ?? s.start)}. The bot may be stuck.`}</p>
+            : <p><b>Paper money</b><i aria-hidden="true" />{s.open.length ? `In ${s.open.length === 1 ? 'a trade' : `${s.open.length} trades`}` : 'Waiting for a breakout'}<span>4-hour candles, real Hyperliquid prices</span></p>}</div>
+        <p className="bt-money"><strong>{usd.format(s.money)}</strong>From {usd.format(s.begin).replace('.00', '')}, {s.n ? <>{s.n} {s.n === 1 ? 'trade' : 'trades'}, <span className="up">{s.won} won</span>, <span className="down">{s.n - s.won} lost</span></> : 'no finished trade yet'}</p>
       </header>
-      <div className="ag-two">
-        <section className="ag-box" aria-label="What it is doing">
-          <div className="ag-bar"><h2>{bad ? 'Not working' : s.open.length ? `In ${s.open.length === 1 ? 'a trade' : `${s.open.length} trades`}` : 'Waiting for a breakout'}</h2><span>Next decision at {clock(s.next)}</span></div>
+      <section className="ag-box" aria-label="At work">
+        <div className="ag-bar"><h2>{bad ? 'Not working' : 'At work'}</h2><span>Next decision at {clock(s.next)}</span></div>
+        <div className="bt-crew">
+          <div className="bt-side">
+            <dl>
+              <div><dt>Profit since {day(s.start)}</dt><dd className={tone(total)}>{signed(total)}</dd></div>
+              <div><dt>Today</dt><dd className={tone(today)}>{signed(today)}</dd></div>
+              <div><dt>In trades</dt><dd className="bl">{usd.format(used)}</dd></div>
+              <div><dt>Trades won</dt><dd>{s.n ? `${Math.round((s.won / s.n) * 100)}%` : 'None yet'}</dd></div>
+            </dl>
+            <div className="ag-now" aria-live="polite"><p key={shown}><b>{STEPS[shown].name}</b><small>{doing(shown, s, clock)}</small></p></div>
+          </div>
           <Wheel cast={STEPS} lit={lit} share={gone(s, got.at)} label="Solo" pick={step} onPick={setStep} />
-          <div className="ag-now" aria-live="polite"><div key={shown}><svg viewBox="-34 -38 68 62" aria-hidden="true"><Creature wears={STEPS[shown].wears} /></svg><p><b>{STEPS[shown].name}</b><small>{doing(shown, s, clock)}</small></p></div></div>
-        </section>
-        <section className="ag-box bt-coins" aria-label="The coins it watches">
-          <div className="ag-bar"><h2>What it watches</h2><span>Click one for its chart</span></div>
-          {names.map((n) => {
-            const c = s.coins[n], p = s.open.find((o) => o.coin === n), last = s.checks.find((x) => x.coin === n), move = dayMove(c), used = s.open.reduce((sum, o) => sum + o.sz * o.now, 0), next = [plan(c, 1, s.money, used), plan(c, -1, s.money, used)]
-            return (
-              <button key={n} type="button" className="bt-coin" aria-pressed={coin === n} onClick={() => setPicked(n)}>
-                <span className="bt-row"><Mark coin={n} /><b>{n}</b><small className={move >= 0.05 ? 'up' : move <= -0.05 ? 'down' : ''}>{away(1, 1 + move / 100)} in a day</small>{p && <span>{price(c.px)}</span>}<b className={p ? tone(p.pnl) : ''}>{p ? signed(p.pnl) : price(c.px)}</b></span>
-                <Week c={c} />
-                {p ? <small>{long(p)} since {when(p.open_t)}, {usd.format(p.sz * p.now)} at {price(p.entry)}. Stop at {price(p.stop)}, {away(c.px, p.stop)} from here.</small> : <>
-                  <span className="bt-range" aria-hidden="true"><i style={{ left: `${place(c) * 100}%` }} /></span>
-                  <span className="bt-ends">{([['Short below', c.low, next[1]], ['Buys above', c.high, next[0]]] as const).map(([what, to, t]) => <small key={what}><b>{what} {price(to)}</b> {away(c.px, to)}<br />{t ? `For ${usd.format(t.usd).replace(/\.\d+/, '')}, stop at ${price(t.stop)}` : 'Too risky now, it would pass'}</small>)}</span>
-                </>}
-                {last && <small>Last decision at {clock(last.bar + BAR)}: {last.said.charAt(0).toLowerCase() + last.said.slice(1)}</small>}
-              </button>
-            )
-          })}
-        </section>
-      </div>
-      <Chart name={coin} c={s.coins[coin]} open={s.open.find((o) => o.coin === coin)} />
-      <div className="ag-two">
-        <Money s={s} />
-        <section className="ag-box" aria-label="Finished trades">
-          <div className="ag-bar"><h2>Finished trades</h2>{s.n > 0 && <span>{s.n}</span>}</div>
-          {s.trades.length > 0 && <ol className="bt-trades scroll" tabIndex={0} aria-label="Newest first">
-            {s.trades.map((t) => <li key={t.id}><Mark coin={t.coin} /><span><b>{t.coin} {long(t).toLowerCase()}</b><small>{when(t.close_t)}. {WHY[t.why] ?? t.why}</small></span><b className={tone(t.pnl)}>{signed(t.pnl)}</b></li>)}
-          </ol>}
-          <p className="muted bt-note">{s.n ? '' : 'None yet. '}Expect three or four a month. On past prices one in three won, up to 14 lost in a row, and a few big winners paid for the rest.</p>
-        </section>
+          <div className="bt-pos">
+            <div className={'bt-act' + (held ? '' : ' none')}>
+              <span><b>{held ? `${long(held)} ${coin}` : coin}</b><small>{held ? `${usd.format(held.sz * held.now)} since ${day(held.open_t)}` : `${next.far.toFixed(1)}% from ${next.side > 0 ? 'buying' : 'going short'}`}</small></span>
+              <b>{held ? signed(held.pnl) : price(c.px)}</b>
+            </div>
+            <div className="bt-card">
+              <p><b>Last 7 days</b><span className={move >= 0.05 ? 'up' : move <= -0.05 ? 'down' : ''}>{away(1, 1 + move / 100)} in a day</span></p>
+              <Week c={c} />
+              {held ? <dl><div><dt>Stop</dt><dd className="down">{price(held.stop)}</dd></div><div><dt>{held.side > 0 ? 'Bought' : 'Sold'}</dt><dd>{price(held.entry)}</dd></div><div><dt>Way out</dt><dd className="up">{out === null ? 'The stop' : price(out)}</dd></div></dl> : <>
+                <span className="bt-range" aria-hidden="true"><i style={{ left: `${place(c) * 100}%` }} /></span>
+                <dl><div><dt>Short below</dt><dd className="down">{price(c.low)}</dd></div><div><dt>Buys above</dt><dd className="up">{price(c.high)}</dd></div></dl>
+                <small>{([['short', sell], ['buy', buy]] as const).map(([what, t]) => t ? `It would ${what === 'buy' ? 'buy for' : 'go short for'} ${usd.format(t.usd).replace(/\.\d+/, '')}, stop at ${price(t.stop)}.` : `Too risky now to ${what === 'buy' ? 'buy' : 'go short'}, it would pass.`)[next.side > 0 ? 1 : 0]}</small>
+              </>}
+              {last && <small>Last decision at {clock(last.bar + BAR)}: {last.said.charAt(0).toLowerCase() + last.said.slice(1)}</small>}
+            </div>
+          </div>
+        </div>
+      </section>
+      <div className="bt-two">
+        <div className="bt-col"><Chart name={coin} c={c} open={held} /><Money s={s} /></div>
+        <div className="bt-col">
+          <section className="ag-box bt-list" aria-label="Coins">
+            <div className="ag-bar"><h2>Coins</h2><span>Click one to look closer</span></div>
+            {names.map((n) => {
+              const o = s.open.find((x) => x.coin === n), to = nearest(s.coins[n])
+              return (
+                <button key={n} type="button" className="bt-coin" aria-pressed={coin === n} onClick={() => setPicked(n)}>
+                  <Mark coin={n} /><b>{n}</b><Week c={s.coins[n]} />
+                  <span><b>{price(s.coins[n].px)}</b><small className={o ? tone(o.pnl) : ''}>{o ? `${long(o)} ${signed(o.pnl)}` : `${to.far.toFixed(1)}% to ${to.side > 0 ? 'buy' : 'short'}`}</small></span>
+                </button>
+              )
+            })}
+          </section>
+          <section className="ag-box bt-list" aria-label="Trades">
+            <div className="ag-bar"><h2>Trades</h2><span>{s.open.length} open, {s.n} finished</span></div>
+            {s.open.length + s.trades.length > 0 && <ol className="bt-trades scroll" tabIndex={0} aria-label="Newest first">
+              {s.open.map((t) => <li key={t.id} className="open"><Mark coin={t.coin} /><span><b>{t.coin} {long(t).toLowerCase()}</b><small>{when(t.open_t)}, still open</small></span><b className={tone(t.pnl)}>{signed(t.pnl)}</b></li>)}
+              {s.trades.map((t) => <li key={t.id}><Mark coin={t.coin} /><span><b>{t.coin} {long(t).toLowerCase()}</b><small>{when(t.close_t)}. {WHY[t.why] ?? t.why}</small></span><b className={tone(t.pnl)}>{signed(t.pnl)}</b></li>)}
+            </ol>}
+            <p className="muted bt-note">{s.n ? '' : 'None finished yet. '}Expect three or four a month. On past prices one in three won, up to 14 lost in a row, and a few big winners paid for the rest.</p>
+          </section>
+        </div>
       </div>
     </div></div></section>
   )

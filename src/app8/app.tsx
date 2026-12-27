@@ -1009,6 +1009,12 @@ export default function App() {
   useEffect(() => { document.documentElement.style.setProperty('--text', { small: '0.88', normal: '1', large: '1.14' }[s.ui.text ?? 'normal']) }, [s.ui.text])
 
   // keys that work everywhere
+  // New note in the menu bar (mac.ts)
+  useEffect(() => {
+    const add = () => { if (getState().auth !== false && !document.querySelector('dialog[open]')) rowAct.add(into) }
+    addEventListener('stash:new', add)
+    return () => removeEventListener('stash:new', add)
+  }, [rowAct, into])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector('dialog[open]')) return   // the note behind an open box is not what the keys are for
@@ -1074,11 +1080,10 @@ export default function App() {
     <div className={'app' + (narrow ? ' small' : '')}>
       <header className="top">
         <div className="brand">
-          <span className="lockup"><Mark /><span className="wordmark">stash</span></span>
+          <span className="lockup"><Mark />{s.sync === 'offline' ? <span className="muted" style={{ fontSize: 13 }} title="Changes are kept on this device and go up when the server answers again">Offline</span> : <span className="wordmark">stash</span>}</span>
           <button type="button" className="icon" aria-label="Show or hide the sidebar" title="Sidebar ⌘\" onClick={() => (narrow ? setDrawer(!drawer) : setUi({ sidebar: !s.ui.sidebar }))}><Icon d={P.side} size={17} /></button>
         </div>
         {narrow && field}
-        {s.sync === 'offline' && <span className="muted" style={{ flex: 'none', fontSize: 12, padding: '0 6px', justifySelf: 'end' }} title="Changes are kept on this device and go up when the server answers again">Offline</span>}
       </header>
 
       <div className="body">

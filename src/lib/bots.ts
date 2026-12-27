@@ -32,6 +32,8 @@ export const gone = (s: Solo, now: number) => clamp(1 - (s.next - now) / BAR)
 export const away = (px: number, to: number) => `${to >= px ? '+' : '−'}${Math.abs((to / px - 1) * 100).toFixed(1)}%`
 /** The price a candle has to end beyond for the open trade to close, or null while its stop is nearer and comes first. */
 export const wayOut = (p: Trade, c: Coin) => { const v = p.side > 0 ? c.out_low : c.out_high; return p.side * (v - p.stop) > 0 ? v : null }
+/** The breakout the price is closer to, and how far off it is in percent. */
+export const nearest = (c: Coin) => { const up = (c.high / c.px - 1) * 100, down = (1 - c.low / c.px) * 100; return up <= down ? { side: 1, far: Math.max(0, up) } : { side: -1, far: Math.max(0, down) } }
 /** How far the price moved in the last day, in percent. The candle that closed a day ago is six back. */
 export const dayMove = (c: Coin) => { const was = c.candles[c.candles.length - 6]; return was ? (c.px / was[4] - 1) * 100 : 0 }
 /** The trade a breakout to `side` would open, with solo.py's numbers: a stop three average candles away, 1% of the money lost there, costs

@@ -1,6 +1,6 @@
 /* Settings: what this is and how it stands, then the choices. The Mac app's own are only there inside it. */
 import { useEffect, useRef, useState } from 'react'
-import { askApp, atLogin, flagAgain, mac, nevers, notifying, restartApp, writingMode, type Notify, type WritingMode } from './mac.ts'
+import { askApp, atLogin, menuBar, flagAgain, mac, nevers, notifying, restartApp, writingMode, type Notify, type WritingMode } from './mac.ts'
 import { Check } from 'lucide-react'
 import { ago, flushDoc, getState, importDoc, live, readBackup, reload, setUi, titleOf, toast, type Doc, type State } from './store.ts'
 import { sending, unsent } from './sync.ts'
@@ -88,13 +88,15 @@ function ThisMac() {
   const [english, setEnglish] = useState<WritingMode | null>(null)
   const [never, setNever] = useState<string[]>([])
   const [open, setOpen] = useState(false)
-  useEffect(() => { void atLogin().then(setLogin); void writingMode().then(setEnglish); void nevers().then(setNever) }, [])
+  const [bar, setBar] = useState<boolean | null>(null)
+  useEffect(() => { void menuBar().then(setBar); void atLogin().then(setLogin); void writingMode().then(setEnglish); void nevers().then(setNever) }, [])
   return (
     <section>
       <h2>This Mac</h2>
       <div className="group">
         {login && <Row name="Open at login" small={login === 'ask' ? 'macOS wants you to allow it: System Settings, General, Login Items.' : 'In the background, without its window. The Clipboard, Writing and notifications work only while Stash is open.'}>
           <Switch label="Open at login" on={login !== 'off'} set={(on) => void atLogin(on).then((v) => { setLogin(v ?? login); if (on && v === 'off') toast('macOS did not allow it') })} /></Row>}
+        {bar !== null && <Row name="Show in the menu bar" small="The S at the top of the screen: which Claude sessions work or need you, and a quick note from any app."><Switch label="Show in the menu bar" on={bar} set={(on) => void menuBar(on).then((v) => setBar(v ?? bar))} /></Row>}
         <Row name="Check English while typing" small="Quiet only keeps mistakes for the Writing page. On also underlines them, in any app and in your notes. ⌥⌘E checks either way.">
           <Seg label="Check English while typing" at={english} of={[['off', 'Off'], ['quiet', 'Quiet'], ['on', 'On']]} set={(v) => v && void writingMode(v).then(setEnglish)} /></Row>
         {never.length > 0 && <Row name="Not a mistake" small={`${never.length === 1 ? 'One thing' : `${never.length} things`} you told Stash not to flag.`}><button type="button" className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'}</button></Row>}

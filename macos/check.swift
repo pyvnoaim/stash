@@ -189,6 +189,20 @@ do {
   func asks(_ since: Double, _ s: Double) -> [Bool] { w.news([Sessions.Live(id: "b", project: "p", name: "", state: since > 0 ? "waiting" : "busy", since: since)], now: s * 1000).map(\.needs) }
   expect(asks(0, 1) == [] && asks(5, 2) == [] && asks(5, 3) == [true] && asks(9, 4) == [] && asks(9, 5) == [true] && asks(9, 6) == [], "a second question right after the first")
 
+  // answered while a command of its own still runs: your turn, and it is said
+  expect(Sessions.live(["sessionId": UUID().uuidString, "cwd": "/x/p", "status": "shell"]).map { $0.state == "idle" && $0.running == true } == true, "only a command in the background is no work")
+  // the S in the menu bar
+  var b = Sessions.Badge()
+  func at(_ state: String, _ id: String = "a") -> Sessions.Live { Sessions.Live(id: id, project: "p", name: "", state: state, since: 0) }
+  b.look([at("idle")]); expect(!b.done && !b.working && b.needs == 0, "nothing running, and what stood there is no news")
+  b.look([at("busy"), at("waiting", "b")]); expect(b.needs == 1 && b.working && !b.done, "one needs you")
+  b.look([at("idle"), at("waiting", "b")]); expect(b.needs == 1 && !b.done, "the number before the dot")
+  b.look([at("idle"), at("busy", "b")]); expect(b.done, "then the dot")
+  b.look([at("busy"), at("busy", "b")]); expect(!b.done, "at work again, it goes")
+  b.look([at("idle"), at("idle", "b")], seen: { $0.id == "a" }); expect(b.done, "b was not seen")
+  b.opened(); b.look([at("idle"), at("idle", "b")]); expect(!b.done, "gone once the menu was open")
+  b.look([at("busy")]); b.look([at("idle")], seen: { _ in true }); expect(!b.done, "its window is in front")
+
   // the log: the last 150 steps of the session's own, not its helpers'
   func done(_ n: Int) -> String { #"{"type":"assistant","timestamp":"2026-12-27T00:00:00.000Z","message":{"id":"d\#(n)","model":"m","content":[{"type":"tool_use","id":"d\#(n)","name":"Read","input":{"file_path":"/x/\#(n).ts"}}],"usage":{"output_tokens":1}}}"# + "\n" }
   put(first + ".jsonl", (0..<160).map(done).joined()); put(first + "/subagents/agent-1.jsonl", done(999))

@@ -5,14 +5,14 @@
  */
 import type { Session, Used } from '../lib/agents.ts'
 import type { Kept } from '../lib/writing.ts'
-import { appHook, checkUpdate, getState, leave, setApp, setUi, setView, toast, type MacUpdate, searchShown } from './store.ts'
+import { jot, appHook, checkUpdate, getState, leave, setApp, setUi, setView, toast, type MacUpdate, searchShown } from './store.ts'
 
 export type WritingMode = 'on' | 'quiet' | 'off'
 type Op = { op: 'relaunch' } | { op: 'update', check?: boolean } | { op: 'hide' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number, free: number[][] }
   | { op: 'clips' } | { op: 'copyClip', id: string } | { op: 'pasteTo' } | { op: 'leftClips' } | { op: 'removing', ids: string[] } | { op: 'pasteClip', id: string } | { op: 'removeClip', id: string } | { op: 'clearClips' }
   | { op: 'pinClip', id: string, on: boolean } | { op: 'clipImage', id: string } | { op: 'appIcon', bundle: string } | { op: 'writing' }
   | { op: 'writingMode', mode?: WritingMode } | { op: 'neverWriting', ids: string[] } | { op: 'noteText', id: string, text: string, n: number, typed: boolean } | { op: 'noteLeft' }
-  | { op: 'noteDrop', from: string, to: string, never: boolean } | { op: 'nevers' } | { op: 'again', what: string } | { op: 'writingAuto' } | { op: 'sessions' } | { op: 'spent' } | { op: 'jump', id: string } | { op: 'notify', needs?: boolean, done?: number, sound?: boolean } | { op: 'login', on?: boolean }
+  | { op: 'noteDrop', from: string, to: string, never: boolean } | { op: 'nevers' } | { op: 'again', what: string } | { op: 'writingAuto' } | { op: 'sessions' } | { op: 'spent' } | { op: 'jump', id: string } | { op: 'notify', needs?: boolean, done?: number, sound?: boolean } | { op: 'login' | 'menuBar', on?: boolean }
 const handler = (window as { webkit?: { messageHandlers?: { stash?: { postMessage(m: Op): Promise<unknown> } } } }).webkit?.messageHandlers?.stash
 export const mac = !!handler
 const native = (m: Op) => void handler?.postMessage(m).catch(() => {})
@@ -153,6 +153,11 @@ export const atLogin = async (on?: boolean): Promise<'on' | 'off' | 'ask' | null
   try { return ((await handler?.postMessage({ op: 'login', on })) ?? null) as 'on' | 'off' | 'ask' | null } catch { return null }
 }
 
+/** Whether the S stands in the menu bar; given `on`, sets that first. null from an app that cannot yet. */
+export const menuBar = async (on?: boolean): Promise<boolean | null> => {
+  try { return ((await handler?.postMessage({ op: 'menuBar', on })) ?? null) as boolean | null } catch { return null }
+}
+
 export function startMac(focusSearch: () => void) {
   if (!handler) return
   document.documentElement.classList.add('mac')
@@ -166,11 +171,11 @@ export function startMac(focusSearch: () => void) {
     const button = document.querySelector('.top .brand .icon')
     const strip = button ? Math.max(0, Math.floor(button.getBoundingClientRect().left) - 2) : 0
     // under System the window is left to the Mac, so the page keeps hearing it flip
-    // and the free stretches beside the controls, as [from, to]: all of the bar right of the button, or both sides of the field a narrow window has there
+    // and the free stretches beside the controls, as [from, to]: right of the button up to a page that starts beside the bar, or both sides of the field a narrow window has there
     const field = document.querySelector('.top .search')
-    const f = field?.getBoundingClientRect()
+    const f = field?.getBoundingClientRect(), page = document.querySelector('.page')?.getBoundingClientRect()
     const from = button ? Math.ceil(button.getBoundingClientRect().right) + 2 : 0
-    const free = !button ? [] : f ? [[from, Math.floor(f.left) - 4], [Math.ceil(f.right) + 4, innerWidth]] : [[from, innerWidth], [0, 0]]
+    const free = !button ? [] : f ? [[from, Math.floor(f.left) - 4], [Math.ceil(f.right) + 4, innerWidth]] : [[from, page && page.top < 40 ? Math.max(from, Math.floor(page.left)) : innerWidth], [0, 0]]
     const key = s.ui.theme + '|' + strip + '|' + free
     if (key === last) return
     last = key
@@ -185,6 +190,7 @@ export function startMac(focusSearch: () => void) {
     else if (what === 'clips-again' && getState().view.kind === 'clips') native({ op: 'hide' })
     else if (what === 'clips' || what === 'clips-again') { setView({ kind: 'clips' }); if (searchShown()) focusSearch() } // a closed sidebar stays closed: the list has the arrows and Enter without it
     else if (what === 'settings') setView({ kind: 'settings' })
+    else if (what === 'new') dispatchEvent(new Event('stash:new'))
     else if (what === 'sidebar') setUi({ sidebar: !getState().ui.sidebar })
   })
   addEventListener('stash:updated', (e) => {
@@ -193,6 +199,8 @@ export function startMac(focusSearch: () => void) {
   })
   // asked by the app before it restarts by itself
   ;(window as { stashLeave?: () => boolean }).stashLeave = leaving
+  // a line from the menu bar; false when it could not be kept, and then the field there keeps it
+  ;(window as { stashJot?: (text: string) => boolean }).stashJot = jot
   appHook.coming = async () => {
     const app = await askApp(true)
     if (!app || app.ready) return !!app
