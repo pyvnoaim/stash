@@ -2,7 +2,7 @@
    eight steps, the coins it watches and how far each is from a trade, a chart, its money and its finished trades. */
 import { useEffect, useRef, useState } from 'react'
 import { CalendarX2, Calculator, Hand, LogOut, Radar, ShieldAlert, TrendingUp, Zap } from 'lucide-react'
-import { away, BAR, doing, gone, long, place, price, signed, stuck, tone, wayOut, WHY, type Coin, type Open, type Solo, type Step } from '../lib/bots.ts'
+import { away, BAR, dayMove, doing, gone, long, place, plan, price, signed, stuck, tone, wayOut, WHY, type Coin, type Open, type Solo, type Step } from '../lib/bots.ts'
 import { Creature, Px, Wheel, type Cast } from './agents.tsx'
 
 /** Whether this account has the bot: the sidebar shows the page only then (the server 404s for everyone else).
@@ -46,6 +46,13 @@ function useWidth() {
     return () => o.disconnect()
   }, [])
   return [ref, w] as const
+}
+
+/** The last seven days as one line, stretched to the room there is. */
+function Week({ c }: { c: Coin }) {
+  const v = [...c.candles.slice(-42).map((k) => k[4]), c.px], lo = Math.min(...v), hi = Math.max(...v)
+  const p = v.map((y, i) => `${((i / (v.length - 1)) * 100).toFixed(2)},${(3 + ((hi - y) / (hi - lo || 1)) * 34).toFixed(2)}`).join(' ')
+  return <svg className="bt-week" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><polygon points={`0,40 ${p} 100,40`} /><polyline points={p} /></svg>
 }
 
 /** 4-hour candles with the prices that matter: where it would open a trade, or where the open one ends. */
@@ -146,15 +153,16 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
         <section className="ag-box bt-coins" aria-label="The coins it watches">
           <div className="ag-bar"><h2>What it watches</h2><span>Click one for its chart</span></div>
           {names.map((n) => {
-            const c = s.coins[n], p = s.open.find((o) => o.coin === n), last = s.checks.find((x) => x.coin === n)
+            const c = s.coins[n], p = s.open.find((o) => o.coin === n), last = s.checks.find((x) => x.coin === n), move = dayMove(c), used = s.open.reduce((sum, o) => sum + o.sz * o.now, 0), next = [plan(c, 1, s.money, used), plan(c, -1, s.money, used)]
             return (
               <button key={n} type="button" className="bt-coin" aria-pressed={coin === n} onClick={() => setPicked(n)}>
-                <span className="bt-row"><Mark coin={n} /><b>{n}</b><span>{price(c.px)}</span>{p && <b className={tone(p.pnl)}>{signed(p.pnl)}</b>}</span>
+                <span className="bt-row"><Mark coin={n} /><b>{n}</b><small className={move >= 0.05 ? 'up' : move <= -0.05 ? 'down' : ''}>{away(1, 1 + move / 100)} in a day</small>{p && <span>{price(c.px)}</span>}<b className={p ? tone(p.pnl) : ''}>{p ? signed(p.pnl) : price(c.px)}</b></span>
+                <Week c={c} />
                 {p ? <small>{long(p)} since {when(p.open_t)}, {usd.format(p.sz * p.now)} at {price(p.entry)}. Stop at {price(p.stop)}, {away(c.px, p.stop)} from here.</small> : <>
                   <span className="bt-range" aria-hidden="true"><i style={{ left: `${place(c) * 100}%` }} /></span>
-                  <span className="bt-ends"><small>Short below {price(c.low)}<br />{away(c.px, c.low)}</small><small>Buys above {price(c.high)}<br />{away(c.px, c.high)}</small></span>
+                  <span className="bt-ends">{([['Short below', c.low, next[1]], ['Buys above', c.high, next[0]]] as const).map(([what, to, t]) => <small key={what}><b>{what} {price(to)}</b> {away(c.px, to)}<br />{t ? `For ${usd.format(t.usd).replace(/\.\d+/, '')}, stop at ${price(t.stop)}` : 'Too risky now, it would pass'}</small>)}</span>
                 </>}
-                {last && <small>{clock(last.bar + BAR)}: {last.said}</small>}
+                {last && <small>Last decision at {clock(last.bar + BAR)}: {last.said.charAt(0).toLowerCase() + last.said.slice(1)}</small>}
               </button>
             )
           })}

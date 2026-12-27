@@ -103,13 +103,13 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   before, "1 of 2" for the next. Fixing by hand is the point, since that is how it is learned; Fix is the small way out, and changes only those words. The ✕ drops it for this
   message. `⌥⌘E` checks the whole field or the selection: the text once with every change in it; a click reads the rule, another keeps your own words, Replace makes the rest.
   In a note the editor draws the same underlines (`english.ts`), only for what is typed there, not for headings, code, links or shorthand; pointing at one opens the same window, and Fix is one ⌘Z away.
-  A note that names a password or key anywhere is not checked while it is open, and in other apps neither that sentence nor the next one is.
+  A note that names a password or key anywhere, or holds one, is not checked while it is open, and in other apps neither that sentence nor the next one is.
   Settings lists what was called no mistake, each to be flagged again.
   A sentence is asked about half a second after a pause, several side by side, and an edit elsewhere in it keeps its hints until the new answer.
 - **Bot** (`bots.tsx`, its words in `src/lib/bots.ts`; only for the owner's account, which `/api/bot` answers; every device): the one paper trading bot,
   `bot/solo.py`, which writes the page's data to a volume the server reads. On top its money in large figures, since the start, today, trades won. Then the wheel from Agents with the bot's
   eight steps: lit is the scanner while it waits, the stop guard and the way out while a trade is open; a click on one says what it does, with today's numbers; the ring in the middle is how much
-  of the running 4-hour candle is over. Beside it the coins: the price on a bar between where it would sell short and where it would buy, or the open trade; a click shows that coin's
+  of the running 4-hour candle is over. Beside it the coins: the last seven days as a line, the price on a bar between where it would sell short and where it would buy, what that trade would be, or the open one; a click shows that coin's
   chart, with only the prices that decide something as lines. Under it the money over time and the finished trades, with what past prices let you expect. Prices older than five minutes are called out in red.
 - **Updates** of the Mac app (`update()` in Stash.swift, `askApp` in `mac.ts`): it asks the site at launch, on coming to the front and every
   quarter hour, and installs on its own. With the window closed and the Mac at rest for a minute, or in the first seconds after opening, it restarts by
@@ -125,7 +125,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   sidebar's number is how many do. The Mac says when one needs you and what for ("Wants to run: …", by the call that is open, or just that it asks when several are), or is done after a minute's work or more
   and how long it took, with the creature beside it, and takes that back once it is answered,
   unless its window is in front; a click on that goes there too. Settings → Agents has the choices.
-  Motion only while something works. The creatures' colours are marks only, like the Bot's; the coral is Claude's.
+  Motion only while something works, and what never rests moves in steps (`steps()`) but for the light on the arm, which glides, never a shape as large as the wheel: that is what costs. The creatures' colours are marks only, like the Bot's; the coral is Claude's.
 - **The icon** (`public/favicon.svg`): a circle cut in half, its halves shifted along the cut into an S. Black and white, nothing else, never tilted or coloured.
   The PNGs are drawn from it: the phone's fills its square, the Mac's (`macos/icon.png`) has the Dock's margin.
   In the app the S (`mark.tsx`) stands in two places only: beside the name at the top left, and larger on the sign-in page. There it starts as a whole circle, a cut runs through, and the

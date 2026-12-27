@@ -71,4 +71,5 @@ for (const t of ['# Wifi password\n\nit is hunter for now', '# Passwords\n## Rou
   assert.equal(prose(t).trim(), '', t)
 assert.equal(prose('# Pins\na😀b').length, 11, 'the same length')
 for (const t of ['# Keyboard\nthe keys feel good', 'we are spinning since an hour', 'i will pass on this one', 'the token limit depend of the plan']) assert.notEqual(prose(t).trim(), '', t)
-assert.equal(prose('the maps one is AIzaSyB12kd93Jx81mQpZr7TtLw0aVb\n---\nits other half is hunter\nwe go on friday').trim(), 'we go on friday', 'nor the line after a key')
+assert.equal(prose('the maps one is AIzaSyB12kd93Jx81mQpZr7TtLw0aVb\nwe go on friday\nits other half is hunter').trim(), '', 'nor a note with a key in it')
+for (const t of ['fix src/app8/bots.tsx\n\nand then\nwe goes home', 'see https://a.b/c1d2e3f4g5h6i7j8k9\nwe goes home', 'the branch is feature-2026-12-search\n\nand then\nwe goes home']) assert.ok(prose(t).includes('we goes home'), t)

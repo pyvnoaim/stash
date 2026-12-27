@@ -340,7 +340,7 @@ expect(h.due(now: at(4)) == [five[4]], "and the other after it")
 for s in ["the key is q8Zr+1xT/9bLm4Vw7Yk2Pn6Hs3Jd5Gf0Ac8Ue1Ro= for now", "my password is Sommer2026! for the router", "the password for the server is hunter2 now",
           "the api key: 9f8e7d6c5b4a39281706", "token eyJhbGciOi.eyJzdWIiOiIx.SflKxwRJSMeKKF2 is old", "the access key is correcthorse",
           "set DB_PASSWORD=hunter2 in the env file", "i put STRIPE_SECRET=abc on the server", "i changed my password to Sommerhaus", "hunter2 is the password for the router",
-          "the wifi password for the office is correcthorse", "my dbPassword does not work", "the *token*: hunter for now", "the _pin_ is hunter for now", "all my Passwörter are in there", "the Zugangsdaten are in the drawer", "the TOKEN_DB: abc is new"] { expect(ClipRules.unsent(s), "not sent: \(s)") }
+          "the wifi password for the office is correcthorse", "my dbPassword does not work", "use a1b2c3d4~e5f6g7h for the first one", "it is _a1b2c3d4e5f6g7_ for now", "the login is on the paper", "the *token*: hunter for now", "the _pin_ is hunter for now", "all my Passwörter are in there", "the Zugangsdaten are in the drawer", "the TOKEN_DB: abc is new"] { expect(ClipRules.unsent(s), "not sent: \(s)") }
 for s in ["i will pass on this one tomorrow", "the token limit depend of the plan", "he is spinning since an hour", "this depends of the 2026-12-28 release", "we need 20 points more for the game"] { expect(!ClipRules.unsent(s), "sent: \(s)") }
 h = Hints("", now: t0)
 _ = h.read("here is the password. it is hunter for now. we meet us at the office.", now: at(1))

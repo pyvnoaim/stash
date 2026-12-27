@@ -32,6 +32,17 @@ export const gone = (s: Solo, now: number) => clamp(1 - (s.next - now) / BAR)
 export const away = (px: number, to: number) => `${to >= px ? '+' : '−'}${Math.abs((to / px - 1) * 100).toFixed(1)}%`
 /** The price a candle has to end beyond for the open trade to close, or null while its stop is nearer and comes first. */
 export const wayOut = (p: Trade, c: Coin) => { const v = p.side > 0 ? c.out_low : c.out_high; return p.side * (v - p.stop) > 0 ? v : null }
+/** How far the price moved in the last day, in percent. The candle that closed a day ago is six back. */
+export const dayMove = (c: Coin) => { const was = c.candles[c.candles.length - 6]; return was ? (c.px / was[4] - 1) * 100 : 0 }
+/** The trade a breakout to `side` would open, with solo.py's numbers: a stop three average candles away, 1% of the money lost there, costs
+    included, at most what the open ones (`used`) leave of 3 times the money. null when it would refuse: the stop over 12% away, or under Hyperliquid's $10. */
+export function plan(c: Coin, side: 1 | -1, money: number, used = 0) {
+  const k = c.candles.slice(-15)
+  if (k.length < 15) return null
+  const wide = k.slice(1).reduce((sum, b, i) => sum + Math.max(b[2], k[i][4]) - Math.min(b[3], k[i][4]), 0) / 14
+  const at = side > 0 ? c.high : c.low, far = 3 * wide, usd = Math.min((money * 0.01) / (far / at + 0.001), money * 3 - used)
+  return far / at > 0.12 || usd < 10 ? null : { usd, stop: at - side * far }
+}
 const list = (a: string[]) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}` : a[0] ?? '')
 
 /** What a step does, with today's numbers. */

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { away, BAR, doing, gone, place, price, signed, stuck, type Solo } from './bots.ts'
+import { away, BAR, dayMove, doing, gone, place, plan, price, signed, stuck, type Solo } from './bots.ts'
 
 const T = 1_798_329_600_000
 const coin = { px: 150, candles: [], high: 200, low: 100, out_high: 190, out_low: 120 }
@@ -26,3 +26,15 @@ assert.equal(doing('stop', held, at), 'Closes BTC at 140.00 and ETH at 160.00 if
 assert.equal(doing('exit', held, at), 'Lets BTC and ETH run, 30 days at most. For now the stop is nearer.')
 const tight = { ...held, coins: { ...s.coins, BTC: { ...coin, out_low: 145 }, ETH: { ...coin, out_high: 155 } } }
 assert.equal(doing('exit', tight, at), 'Closes BTC when a candle ends under 145.00 and ETH when a candle ends over 155.00, or after 30 days.', 'a long leaves below, a short above')
+
+// what the next trade would be: every candle 2 wide, so the stop is 6 from the breakout at 200
+const calm = { ...coin, candles: Array.from({ length: 20 }, (_, i): [number, number, number, number, number] => [T + i * BAR, 150, 151, 149, 150]) }
+const buy = plan(calm, 1, 100)!, short = plan(calm, -1, 100)!
+assert.equal(buy.stop, 194)
+assert.ok(Math.abs(buy.usd * (6 / 200 + 0.001) - 1) < 1e-9, 'the stop costs 1% of the money')
+assert.equal(short.stop, 106, 'a short has its stop above')
+assert.equal(plan({ ...calm, low: 40 }, -1, 100), null, 'a stop over 12% away is refused')
+assert.equal(plan(coin, 1, 100), null, 'too few candles')
+assert.equal(plan(calm, 1, 100, 285)!.usd, 15, 'no more than the open trades leave')
+assert.equal(plan(calm, 1, 100, 295), null, 'under the least there is to trade')
+assert.equal(dayMove({ ...calm, px: 153 }).toFixed(1), '2.0')

@@ -315,6 +315,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
 
   // Closing the window keeps the app; clicking the Dock icon brings it back, as Mail does.
   func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+    // a click on a notification asks for this too, on its way to the session's window
+    if herald.leaving { return false }
     window.makeKeyAndOrderFront(nil)
     return true
   }
@@ -546,12 +548,15 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   func clips() {
     touched = true
     if NSApp.isActive && window.isKeyWindow { return tell("clips-again") }
-    if let front = NSWorkspace.shared.frontmostApplication, front != .current { from = Self.typing(in: front) ? front : nil }
+    if let app = NSWorkspace.shared.frontmostApplication, app != .current { from = Self.typing(in: app) ? app : nil }
+    front()
+    window.makeFirstResponder(web)
+    tell("clips")
+  }
+  func front() {
     if window.isMiniaturized { window.deminiaturize(nil) }
     NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
-    window.makeFirstResponder(web)
-    tell("clips")
   }
 
   /// The app ⌥⌘V was pressed in, to paste into, until Stash or its Clipboard is left.
@@ -1148,12 +1153,34 @@ final class Herald: NSObject, UNUserNotificationCenterDelegate {
       NSWorkspace.shared.open([URL(fileURLWithPath: Sessions.root(p.cwd))], withApplicationAt: at, configuration: NSWorkspace.OpenConfiguration())
       return true
     }
-    return app.activate()
+    NSApp.yieldActivation(to: app)
+    // refused, as it can be while another app is in front: opening it does the same, as a click in the Dock would
+    if !app.activate(), let at = app.bundleURL { NSWorkspace.shared.openApplication(at: at, configuration: NSWorkspace.OpenConfiguration()) }
+    return true
   }
 
   nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
     let id = r.notification.request.identifier
-    await MainActor.run { _ = jump(id) }
+    await go(id)
+  }
+  /// While a click on a notification is under way to the session's window: Stash's own stays where it is.
+  var leaving: Bool { going > 0 }
+  private var going = 0, last = 0
+  /// macOS brings Stash forward for the click a moment after telling of it, and that would cover a window raised at once:
+  /// it is waited for, and when it comes later still, the window is raised again. A newer click takes over.
+  private func go(_ id: String) async {
+    going += 1; last += 1
+    let mine = last
+    defer { going -= 1 }
+    for _ in 0..<40 where !NSApp.isActive { try? await Task.sleep(for: .milliseconds(20)) }
+    for _ in 0..<3 {
+      try? await Task.sleep(for: .milliseconds(120))
+      guard mine == last else { return }
+      // it has ended, or runs in no app's window: Stash it is
+      guard jump(id) else { (NSApp.delegate as? App)?.front(); return }
+      try? await Task.sleep(for: .milliseconds(250))
+      if !NSApp.isActive { return }
+    }
   }
   // Stash in front is no reason to keep quiet: you are in your notes
   nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
@@ -1214,9 +1241,9 @@ enum ClipRules {
     let s = raw.replacingOccurrences(of: "[*`~]|(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])", with: "", options: .regularExpression)
     let name = "(?i)(?<![a-z])(?:pass|pin|secret|token)s?(?:_\\w+)?(?![a-z])"
     return secret(raw) || ["(?=[A-Za-z+/=_.~-]*[0-9])(?=[0-9+/=_.~-]*[A-Za-z])[A-Za-z0-9+/=_.~-]{16,}",
-                         "(?i)password|passw(?:o\u{308}?|ö)rt|pass(?:code|phrase|wd)|kennw(?:o\u{308}?|ö)rt|zugangsdaten|credential|(?<![a-z])pwd|(?:api|access|private|secret)[ _-]?key",
+                         "(?i)password|passw(?:o\u{308}?|ö)rt|pass(?:code|phrase|wd)|kennw(?:o\u{308}?|ö)rt|zugangsdaten|credential|(?<![a-z])(?:pwd|logins?(?![a-z]))|(?:api|access|private|secret)[ _-]?key",
                          name + "[\"']?\\s*(?:is\\b|was\\b|[=:])", name + ".*[0-9]"]
-      .contains { s.range(of: $0, options: .regularExpression) != nil }
+      .contains { p in [raw, s].contains { $0.range(of: p, options: .regularExpression) != nil } }
   }
 
   /// Looks like something not to show on screen: a one-time code, an API key or token, a private key, or a text with a key in it.

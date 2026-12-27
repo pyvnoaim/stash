@@ -67,7 +67,7 @@ export const english = (id: string, typed: () => boolean): Extension => [marks, 
     this.send(false)
     addEventListener('stash:hints', this.got)
   }
-  /** Once a note has named a password it stays unchecked while open: without the name, its old lines would look like new ones. */
+  /** Once a note has named or held a password or key it stays unchecked while open: without it, its old lines would look like new ones. */
   text(doc: string) { this.held ||= names(doc); return this.held ? doc.replace(/[^\n]/g, ' ') : prose(doc) }
   send(typed: boolean) { clearTimeout(this.timer); this.timer = 0; noteText(id, this.text(this.view.state.doc.toString()), this.n, typed) }
   update(u: ViewUpdate) {
