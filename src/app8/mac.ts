@@ -5,20 +5,29 @@
  */
 import type { Session, Used } from '../lib/agents.ts'
 import type { Kept } from '../lib/writing.ts'
-import { getState, leave, setApp, setUi, setView, toast, type MacUpdate } from './store.ts'
+import { appHook, checkUpdate, getState, leave, setApp, setUi, setView, toast, type MacUpdate } from './store.ts'
 
 export type WritingMode = 'on' | 'quiet' | 'off'
 type Op = { op: 'relaunch' } | { op: 'update', check?: boolean } | { op: 'hide' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number, free: number[][] }
   | { op: 'clips' } | { op: 'copyClip', id: string } | { op: 'pasteTo' } | { op: 'leftClips' } | { op: 'removing', ids: string[] } | { op: 'pasteClip', id: string } | { op: 'removeClip', id: string } | { op: 'clearClips' }
   | { op: 'pinClip', id: string, on: boolean } | { op: 'clipImage', id: string } | { op: 'appIcon', bundle: string } | { op: 'writing' }
-  | { op: 'writingMode', mode?: WritingMode } | { op: 'writingAuto' } | { op: 'sessions' } | { op: 'spent' } | { op: 'jump', id: string } | { op: 'notify', needs?: boolean, done?: number, sound?: boolean } | { op: 'login', on?: boolean }
+  | { op: 'writingMode', mode?: WritingMode } | { op: 'neverWriting', ids: string[] } | { op: 'noteText', id: string, text: string, n: number, typed: boolean } | { op: 'noteLeft' }
+  | { op: 'noteDrop', from: string, to: string, never: boolean } | { op: 'nevers' } | { op: 'again', what: string } | { op: 'writingAuto' } | { op: 'sessions' } | { op: 'spent' } | { op: 'jump', id: string } | { op: 'notify', needs?: boolean, done?: number, sound?: boolean } | { op: 'login', on?: boolean }
 const handler = (window as { webkit?: { messageHandlers?: { stash?: { postMessage(m: Op): Promise<unknown> } } } }).webkit?.messageHandlers?.stash
 export const mac = !!handler
 const native = (m: Op) => void handler?.postMessage(m).catch(() => {})
 
 /* ---------- updates of the app itself (Stash.swift, updates) ---------- */
+/** Everything written down, and a note for the next start: the app would open the old page from its offline copy, and
+ *  that would ask for a reload right after the restart. main.tsx looks once and fetches the new one. */
+export const RESTARTED = 'stash8.restarted'
+const leaving = () => {
+  if (!leave()) return false
+  try { localStorage.setItem(RESTARTED, '1') } catch { /* full: then Reload is offered */ }
+  return true
+}
 export const restartApp = () => {
-  if (leave()) native({ op: 'relaunch' })
+  if (leaving()) native({ op: 'relaunch' })
   else toast('Something here is not saved yet. Try again in a moment.')
 }
 /** Asks the app how its updates stand, with `check` after it has asked the site. Asked on every load too: an update
@@ -30,7 +39,7 @@ export async function askApp(check = false): Promise<MacUpdate | null> {
   if (app) setApp(app)
   return app
 }
-const offer = (v: string) => toast(`Stash for Mac ${v} is installed`, restartApp, { label: 'Restart', stay: true })
+const offer = (v: string) => toast(`Stash ${v} is ready`, restartApp, { label: 'Restart', stay: true })
 
 /* ---------- the clipboard: kept by the app, on this Mac only (Stash.swift, Clipboard) ---------- */
 export interface Clip {
@@ -89,6 +98,16 @@ export const readWriting = async (): Promise<Kept[]> => {
   if (!handler) return []
   try { return JSON.parse(String(await handler.postMessage({ op: 'writing' }))) } catch { return [] }
 }
+/* A note's English, checked by the app while it is typed: the text goes there, the hints come back as `stash:hints`. */
+export interface NoteHint { from: number, to: number, wrong: string, right: string, why: string, seen: number }
+export const noteText = (id: string, text: string, n: number, typed: boolean) => native({ op: 'noteText', id, text, n, typed })
+export const noteLeft = () => native({ op: 'noteLeft' })
+export const noteDrop = (h: NoteHint, never: boolean) => native({ op: 'noteDrop', from: h.wrong, to: h.right, never })
+/** What was called no mistake: words, and changes as "wrong→right". */
+export const nevers = async () => (handler ? ((await handler.postMessage({ op: 'nevers' }).catch(() => [])) as string[]) : [])
+export const flagAgain = async (what: string) => { await handler?.postMessage({ op: 'again', what }).catch(() => {}) }
+/** Not a mistake: out of the list and practice, and not offered again. False with an app too old for it. */
+export const neverWriting = async (ids: string[]) => (handler ? !!await handler.postMessage({ op: 'neverWriting', ids }).catch(() => false) : false)
 /** How English is checked while typing; given `mode`, sets it first. */
 export const writingMode = async (mode?: WritingMode): Promise<WritingMode> => {
   if (!handler) return 'off'
@@ -171,7 +190,17 @@ export function startMac(focusSearch: () => void) {
     void askApp().then((app) => { if (!app) setApp({ version: '', ready: v }); offer(v) })
   })
   // asked by the app before it restarts by itself
-  ;(window as { stashLeave?: () => boolean }).stashLeave = leave
-  addEventListener('stash:update-failed', () => void askApp())
+  ;(window as { stashLeave?: () => boolean }).stashLeave = leaving
+  appHook.coming = async () => {
+    const app = await askApp(true)
+    if (!app || app.ready) return !!app
+    if (app.problem) return false
+    // nothing yet can also mean that it is still downloading: the site says which version it hands out
+    const r = await fetch('/mac.json', { cache: 'no-store' }).catch(() => null)
+    const v = r?.ok ? ((await r.json()) as { version: string }).version : app.version
+    return v.localeCompare(app.version, undefined, { numeric: true }) > 0
+  }
+  // it did not work out: then the page's own Reload is offered after all
+  addEventListener('stash:update-failed', () => void askApp().then(() => checkUpdate(true)))
   void askApp().then((app) => { if (app?.ready) offer(app.ready) })
 }

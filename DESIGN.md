@@ -93,13 +93,18 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   `⌥⌘V` was pressed in; without one (opened from the sidebar), or without Accessibility, Enter copies. Both work while searching too; P pins, ⌫ removes.
   1000 texts and 200 pictures are kept. What looks like a code or a key, or has one in it (a command, an .env file), stays hidden until asked for,
   and goes after an hour unless pinned. Remove takes one away with Undo in the message; Clear all stands over the list, since it is about the list, and asks first.
-- **Writing** (Mac app only, under Clipboard): the fixes kept from checking English (⌥⌘E, or the
-  underlines in a field as you type, unless set to Quiet: orange under a misspelled word, citron under words to change;
-  the first fix opens under its words by itself, with the rule behind it and how often the same
-  one was fixed before; pointing at another underline shows that one; fixed by hand, and kept once it is), and the mistakes still in a text when it was sent. Set to Off, the page says so and offers Quiet. "Practice" on top gives back one sentence that was wrong, to type again right (Enter checks, capitals and
-  punctuation aside), then shows the rule; habits made most come first. "Your patterns" groups fixes by
-  what changed ("until → by"), shown once a habit is seen twice, never a typo; then each fix with its app
-  and time. The check's popover is native (Stash.swift), drawn as a Float.
+- **Writing** (Mac app only, under Clipboard; `writing.tsx`): the fixes from checking English, and the mistakes still in a text when it was sent.
+  Practice on top: one sentence that was wrong, large, the mistake a field to fill in place (nothing else is typed again; capitals and punctuation
+  don't count), then the right words underlined in the sentence and the rule. Seven a round, then it ends. Right comes back in 3 days, then 10, then 30, then
+  never; wrong, tomorrow (kept on this Mac). "What you mix up most" groups fixes by what changed ("until → by"), once seen twice, never a typo. Then the
+  fixes by day, a line each, open for the rule. "Not a mistake", there, in Practice and in the window, takes one out everywhere and is never flagged again. Set to Off, the page says so and offers Quiet.
+- **Writing's window** (native, Stash.swift, drawn as a Float, light or dark like Stash): in a field as you type, orange under a misspelled word, citron under
+  words to change, unless set to Quiet. The first opens under its words by itself: the sentence once, what goes struck out and what is new marked, the rule, how often it was made
+  before, "1 of 2" for the next. Fixing by hand is the point, since that is how it is learned; Fix is the small way out, and changes only those words. The ✕ drops it for this
+  message. `⌥⌘E` checks the whole field or the selection: the text once with every change in it; a click reads the rule, another keeps your own words, Replace makes the rest.
+  In a note the editor draws the same underlines (`english.ts`), only for what is typed there, not for headings, code, links or shorthand; pointing at one opens the same window, and Fix is one ⌘Z away.
+  Settings lists what was called no mistake, each to be flagged again.
+  A sentence is asked about half a second after a pause, several side by side, and an edit elsewhere in it keeps its hints until the new answer.
 - **Bots** (`bots.tsx`, only for the owner's account, which `/api/bots` answers; every device): the paper trading bots
   from `~/dev/hyperevo`, read over the Docker network. The sheet's full width, not the 720px column, so a wide window
   shows more cards in a row. On top the total, how many living bots are in plus and in minus with their money together, the two experiments (Twin Shelf and The Census: result or step on the right, a bar for the time gone, one line of facts; `shelfProgress` and `censusProgress` hold the words), the two teams, a table of each strategy's average per finished trade against the random bots
@@ -110,7 +115,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   live log sits beside them. Strategy colours are marks only, like folder colours; profit green, loss `--red`.
 - **Updates** of the Mac app (`update()` in Stash.swift, `askApp` in `mac.ts`): it asks the site at launch, on coming to the front and every
   quarter hour, and installs on its own. With the window closed and the Mac at rest for a minute, or in the first seconds after opening, it restarts by
-  itself, a closed window staying closed, unless something here is not saved yet. Otherwise a message offers Restart, and so do the top of Settings, which also says what went wrong, and Agents when the app is too old for it.
+  itself, a closed window staying closed, unless something here is not saved yet. Otherwise a message offers Restart, which brings the site's new version too; Reload shows only when the Mac app itself has nothing new, never one after the other. Restart is also in the top of Settings, which also says what went wrong, and Agents when the app is too old for it.
 - **Agents** (Mac app only; `agents.tsx`, its words in `src/lib/agents.ts`): the Claude Code sessions open on this Mac, from the terminal
   and the desktop app's Code tab, read every three seconds from `~/.claude` (Stash.swift, Sessions). Nothing of it leaves the Mac;
   the page gets names, states, short labels and token counts, never a command, a message or a file's text. On top the cost at API prices in large

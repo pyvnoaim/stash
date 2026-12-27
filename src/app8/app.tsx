@@ -13,8 +13,8 @@ import { SubsSheet } from './subs.tsx'
 import { Mark } from './mark.tsx'
 import { SettingsSheet } from './settings.tsx'
 import { TrashSheet } from './trash.tsx'
-import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, keepClip, leftClips, pasteClip, pasteTo, readClips, readWriting, removeClip, removing, thumbUrl, writingMode, type Clip, type WritingMode } from './mac.ts'
-import { patterns, type Kept, drills, sameSentence } from '../lib/writing.ts'
+import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, pinClip, keepClip, leftClips, pasteClip, pasteTo, readClips, removeClip, removing, thumbUrl, type Clip } from './mac.ts'
+import { WritingSheet } from './writing.tsx'
 import {
   addFolder, addTo, isTodo, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, removeFolder, renameFolder, create, ago, dayLabel, folderPath, getState, live, move,
   linkMention, relinkAll, remove, removeTag, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
@@ -679,7 +679,7 @@ const CLIP_ICON: Record<ClipKind, LucideIcon> = { text: AlignLeft, code: Code, l
 const FILTERS = [['all', 'All'], ['text', 'Text'], ['link', 'Links'], ['image', 'Pictures'], ['file', 'Files']] as const
 const filterOf = (k: ClipKind) => (k === 'link' ? 'link' : k === 'image' ? 'image' : k === 'file' ? 'file' : 'text')
 
-function AppIcon({ bundle, size = 16 }: { bundle?: string | null, size?: number }) {
+export function AppIcon({ bundle, size = 16 }: { bundle?: string | null, size?: number }) {
   const [src, setSrc] = useState<string | null>(null)
   useEffect(() => {
     setSrc(null)
@@ -689,83 +689,6 @@ function AppIcon({ bundle, size = 16 }: { bundle?: string | null, size?: number 
     return () => { live = false }
   }, [bundle])
   return src ? <img src={src} alt="" width={size} height={size} style={{ flex: 'none' }} /> : null
-}
-
-/** One sentence of yours that was wrong, to type again right: fixing from memory is what ends a habit. */
-function Practice({ list }: { list: ReturnType<typeof drills> }) {
-  const [i, setI] = useState(0)
-  const [text, setText] = useState('')
-  const [right, setRight] = useState<boolean | null>(null)
-  const d = list[i % list.length]
-  const next = () => { setI(i + 1); setText(''); setRight(null) }
-  return (
-    <section className="wr-sec">
-      <h2>Practice{list.length > 1 && ` · ${(i % list.length) + 1} of ${list.length}`}</h2>
-      <form className="wr-drill" onSubmit={(e) => { e.preventDefault(); if (right === null) setRight(sameSentence(text, d.fixed)); else next() }}>
-        <small className="muted">You wrote</small>
-        <span>{d.sentence}</span>
-        <input key={i} autoFocus={i > 0} aria-label="The sentence, written right" placeholder="Write it right" value={text} readOnly={right !== null} onChange={(e) => setText(e.target.value)} />
-        {right !== null && <>
-          <small className="muted">{right ? 'Right.' : text.trim() ? 'Close. A native would write' : 'A native would write'}</small>
-          {!right && <b>{d.fixed}</b>}
-          {d.why.map((w) => <small key={w} className="muted">{w}</small>)}
-        </>}
-        <div className="wr-go">
-          <button type="submit" className="btn">{right === null ? (text.trim() ? 'Check' : 'Show it') : 'Next'}</button>
-          {right === null && <button type="button" className="btn" onClick={next}>Skip</button>}
-        </div>
-      </form>
-    </section>
-  )
-}
-/** Writing: the fixes made, as practice, as habits (most often first) and as a list, newest first. */
-function WritingSheet() {
-  const [kept, setKept] = useState<Kept[] | null>(null)
-  useEffect(() => {
-    const load = () => void readWriting().then(setKept)
-    load()
-    return onWriting(load)
-  }, [])
-  const [mode, setMode] = useState<WritingMode | null>(null)
-  useEffect(() => { void writingMode().then(setMode) }, [])
-  const list = kept ?? []
-  const week = list.filter((k) => Date.now() - k.date < 7 * 864e5).length
-  const habits = patterns(list)
-  const practice = useMemo(() => drills(kept ?? []), [kept]) 
-  const when = (t: number) => {
-    const d = new Date(t), now = new Date()
-    const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-    return d.toDateString() === now.toDateString() ? time : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ', ' + time
-  }
-  return (
-    <section className="sheet" aria-label="Writing"><div className="sheet-scroll scroll"><div className="tasks">
-      <div className="wr-head">
-        <div><h1>Writing</h1><p className="muted" style={{ margin: '6px 0 0' }}>{mode === 'off' ? 'Stash does not check your English while you type' : mode === 'quiet' ? 'Stash checks your English while you type, without showing anything' : 'Stash checks your English as you type'}{mode === 'off' ? ', only' : ', or'} when you press <kbd className="cap">⌥⌘E</kbd>. What you fix, and mistakes you sent, show up here and come back as practice.</p>
-          {mode === 'off' && <button type="button" className="btn" style={{ marginTop: 12 }} onClick={() => void writingMode('quiet').then(setMode)}>Check quietly</button>}</div>
-        {week > 0 && <span className="muted" style={{ fontSize: 13 }}>{week} this week</span>}
-      </div>
-      {practice.length > 0 && <Practice list={practice} />}
-      {habits.length > 0 && (
-        <section className="wr-sec">
-          <h2>Your patterns</h2>
-          <div className="wr-habits">{habits.map((h) => (
-            <div key={h.rule} className="wr-habit"><b>{h.rule}</b><small className="muted">{h.count} times</small><small className="muted">{h.reason}</small></div>
-          ))}</div>
-        </section>
-      )}
-      <section className="wr-sec">
-        <h2>Recent</h2>
-        {kept && !list.length && <p className="muted">Nothing here yet. Write something in English in any app.</p>}
-        {list.slice(0, 100).map((k) => (
-          <div key={k.id} className="wr-row">
-            <span><s className="muted">{k.from}</s> → <b>{k.to}</b></span>
-            <small className="muted">{k.reason}</small>
-            <small className="muted wr-meta"><AppIcon bundle={k.bundle} size={12} />{k.app ?? 'Unknown app'} · {when(k.date)}</small>
-          </div>
-        ))}
-      </section>
-    </div></div></section>
-  )
 }
 
 const notCopied = (c: Clip) => toast(c.kind === 'file' ? `Not copied: ${c.paths ? 'one of these files' : 'the file'} was moved or deleted` : 'Not copied: it is no longer there')

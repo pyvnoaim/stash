@@ -1,11 +1,11 @@
 // npm test — the Writing page's patterns: the same habit in different sentences counts as one
 import assert from 'node:assert/strict'
-import { drills, patternOf, patterns, sameSentence, type Kept } from './writing.ts'
+import { answered, drills, dueOf, gapOf, patternOf, patterns, prose, sameSentence, type Kept } from './writing.ts'
 
 assert.equal(patternOf('until friday', 'by Friday'), 'until → by')
 assert.equal(patternOf('until monday', 'by Monday'), 'until → by')
 assert.equal(patternOf('for discuss', 'to discuss'), 'for → to')
-assert.equal(patternOf('I am agree', 'I agree'), 'am → (nothing)')
+assert.equal(patternOf('I am agree', 'I agree'), '"am" too much')
 assert.equal(patternOf('friday', 'Friday'), 'Capital letters')
 assert.equal(patternOf('make a photo', 'take a photo'), 'make → take')
 
@@ -33,3 +33,32 @@ assert.deepEqual(d[1].why, ['r until friday', 'r am agree', 'r done until'], 'fi
 assert.ok(!d.some((x) => x.sentence === 'go to the stor'), 'a word finished is no mistake')
 assert.ok(sameSentence('I agree, done by Friday.', 'i agree done by friday') && !sameSentence('i agree', 'i am agree'))
 console.log('writing ok')
+
+// the gap: only what was wrong, always something to write
+assert.deepEqual(gapOf('can you send it until friday?', 'Can you send it by Friday?'), { before: 'can you send it', wrong: 'until', right: 'by', after: 'Friday?' })
+assert.deepEqual(gapOf('you can hear it from tone', 'you can hear it from the tone'), { before: 'you can hear it', wrong: 'from', right: 'from the', after: 'tone' })
+assert.deepEqual(gapOf('i am agree with you.', 'i agree with you.'), { before: '', wrong: 'i am', right: 'i', after: 'agree with you.' })
+assert.deepEqual(gapOf('this is to much.', 'this is too much.'), { before: 'this is', wrong: 'to', right: 'too', after: 'much.' })
+assert.deepEqual(gapOf('it depends of.', 'it depends on it.'), { before: 'it depends', wrong: 'of', right: 'on it', after: '.' })
+// right comes back later and later, wrong tomorrow
+{
+  const now = new Date(2026, 11, 27, 15).getTime(), at = (n: number) => new Date(2026, 11, 27 + n).getTime()
+  let log = answered({}, 'a', true, now)
+  assert.equal(log.a.due, at(3))
+  log = answered(answered(log, 'a', true, now), 'a', true, now)
+  assert.equal(log.a.due, at(30))
+  assert.ok(answered(log, 'a', true, now).a.due > at(100000), 'learned')
+  assert.deepEqual(answered(log, 'a', false, now).a, { right: 0, due: at(1) })
+  const list = ['a', 'b'].map((key) => ({ key, ids: [], sentence: '', fixed: '', why: [] }))
+  assert.deepEqual(dueOf(list, log, now).map((d) => d.key), ['b'])
+}
+
+// a note as prose: the same length, only the words left
+{
+  const t = '## Head line here\n- [ ] we **make** a party [[Kova]] #todo @2026-12-04\n```\nlet x = 1\n```\nsee https://a.b/c now\n> a quote 😀 of it'
+  const p = prose(t)
+  assert.equal(p.length, t.length)
+  assert.equal(p.replace(/\s+/g, ' ').trim(), 'we make a party Kova a quote 😀 of it')
+  assert.equal(p.indexOf('party'), t.indexOf('party'))
+}
+assert.equal(prose('the maps key is AIzaSyB12__kd93Jx81mQpZr7TtLw0aVb for now').trim(), '')

@@ -14,7 +14,8 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder, sh
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { resolveDay } from '../lib/notes.ts'
 import { boldSpan, changed, found, indent, indentOf, linkSpan, linkTo, markLen, setKind, withChildren, wordsIn, type LineKind } from '../lib/format.ts'
-import { readClips } from './mac.ts'
+import { mac, readClips } from './mac.ts'
+import { english } from './english.ts'
 import { bucket, dayLabel, factsOf, folderPath, getState, linker, live, titleOf, toast, uploadPicture } from './store.ts'
 
 /** A date in the text was clicked: where its picker goes, and what to do with the day picked. */
@@ -584,6 +585,7 @@ export function Editor({ id, text, find, onChange, onLink, onTag, onDate, onMove
           dateList,
           tagList(() => [...new Set(live(getState().doc).flatMap((n) => factsOf(n).tags))]),
           linkList(() => linkTargets(id)),
+          ...(mac ? [english(id, () => !outside.current)] : []),
           EditorView.contentAttributes.of({ 'aria-label': 'Note', spellcheck: 'true' }),
           EditorView.updateListener.of((u) => { if (u.docChanged && !outside.current) cb.current.onChange(u.state.doc.toString()) }),
           EditorView.domEventHandlers({

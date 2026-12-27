@@ -1,6 +1,6 @@
 /* Settings: what this is and how it stands, then the choices. The Mac app's own are only there inside it. */
 import { useEffect, useRef, useState } from 'react'
-import { askApp, atLogin, mac, notifying, restartApp, writingMode, type Notify, type WritingMode } from './mac.ts'
+import { askApp, atLogin, flagAgain, mac, nevers, notifying, restartApp, writingMode, type Notify, type WritingMode } from './mac.ts'
 import { Check } from 'lucide-react'
 import { ago, flushDoc, getState, importDoc, live, readBackup, reload, setUi, titleOf, toast, type Doc, type State } from './store.ts'
 import { sending, unsent } from './sync.ts'
@@ -66,8 +66,9 @@ function Me({ s }: { s: State }) {
   const app = s.app
   const [old, setOld] = useState(false)   // an app from before 8.24 answers nothing
   useEffect(() => { if (mac) void askApp(true).then((a) => setOld(!a)) }, [])
-  const how = s.update === 'new' ? 'A newer version is ready.'
-    : app?.ready ? `Stash for Mac ${app.ready} is installed. Restart to use it.`
+  const how = app?.ready ? `Stash ${app.ready} is ready. Restart to use it.`
+    : s.update === 'new' ? 'A newer version is ready.'
+    : s.update === 'app' ? 'A newer version is being installed. This takes a moment.'
     : old && !app ? 'The Mac app is an old one. Restart to get the newest.'
     : app?.problem === 'place' ? 'An update could not be put in place. Move Stash to the Applications folder and open it there.'
     : app?.problem === 'bad' ? 'An update did not pass its check, so it was not installed. Stash tries again on its own.'
@@ -77,7 +78,7 @@ function Me({ s }: { s: State }) {
     <header className="me">
       <img src="/icon-192.png" alt="" />
       <div className="lbl"><h1>Settings</h1><p>Stash {__BUILD__}{app?.version && `, Mac app ${app.version}`}</p><p role="status">{how}</p></div>
-      {s.update === 'new' ? <button type="button" className="btn" onClick={reload}>Reload</button> : (app?.ready || (old && !app)) && <button type="button" className="btn" onClick={restartApp}>Restart</button>}
+      {app?.ready || (old && !app && s.update !== 'new') ? <button type="button" className="btn" onClick={restartApp}>Restart</button> : s.update === 'new' && <button type="button" className="btn" onClick={reload}>Reload</button>}
     </header>
   )
 }
@@ -85,15 +86,19 @@ function Me({ s }: { s: State }) {
 function ThisMac() {
   const [login, setLogin] = useState<Awaited<ReturnType<typeof atLogin>>>(null)
   const [english, setEnglish] = useState<WritingMode | null>(null)
-  useEffect(() => { void atLogin().then(setLogin); void writingMode().then(setEnglish) }, [])
+  const [never, setNever] = useState<string[]>([])
+  const [open, setOpen] = useState(false)
+  useEffect(() => { void atLogin().then(setLogin); void writingMode().then(setEnglish); void nevers().then(setNever) }, [])
   return (
     <section>
       <h2>This Mac</h2>
       <div className="group">
         {login && <Row name="Open at login" small={login === 'ask' ? 'macOS wants you to allow it: System Settings, General, Login Items.' : 'In the background, without its window. The Clipboard, Writing and notifications work only while Stash is open.'}>
           <Switch label="Open at login" on={login !== 'off'} set={(on) => void atLogin(on).then((v) => { setLogin(v ?? login); if (on && v === 'off') toast('macOS did not allow it') })} /></Row>}
-        <Row name="Check English while typing" small="Quiet only keeps mistakes for the Writing page. On also underlines them in any app. ⌥⌘E checks either way.">
+        <Row name="Check English while typing" small="Quiet only keeps mistakes for the Writing page. On also underlines them, in any app and in your notes. ⌥⌘E checks either way.">
           <Seg label="Check English while typing" at={english} of={[['off', 'Off'], ['quiet', 'Quiet'], ['on', 'On']]} set={(v) => v && void writingMode(v).then(setEnglish)} /></Row>
+        {never.length > 0 && <Row name="Not a mistake" small={`${never.length === 1 ? 'One thing' : `${never.length} things`} you told Stash not to flag.`}><button type="button" className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'}</button></Row>}
+        {open && never.map((k) => <Row key={k} name={k.replace('→', ' → ')}><button type="button" className="btn" onClick={() => { setNever(never.filter((x) => x !== k)); void flagAgain(k) }}>Flag again</button></Row>)}
       </div>
     </section>
   )

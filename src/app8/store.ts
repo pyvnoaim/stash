@@ -34,7 +34,7 @@ export interface State {
   q: string
   toast: { id: number, text: string, undo?: () => void, label?: string, stay?: boolean } | null
   /** what the server is serving against what is running: null until it has been asked */
-  update: 'current' | 'new' | null
+  update: 'current' | 'app' | 'new' | null
   /** the Mac app around the page: null in a browser, or from an app too old to say */
   app: MacUpdate | null
   /** signed in to the server: null until asked, false shows the sign-in */
@@ -312,6 +312,8 @@ export function toast(text: string, undo?: () => void, opts: { label?: string, s
 /** main.tsx swaps this for the service worker's own update, which lets the new build in first */
 export const reloadHook = { fn: () => location.reload() }
 export const reload = () => reloadHook.fn()
+/** mac.ts: is a newer Mac app on its way, or waiting? Its restart brings the new page too, so that is the one thing asked for. */
+export const appHook = { coming: async () => false }
 export const setApp = (app: MacUpdate) => set({ app })
 let lastCheck = 0
 export async function checkUpdate(force = false) {
@@ -322,9 +324,8 @@ export async function checkUpdate(force = false) {
     const r = await fetch('/version.json', { cache: 'no-store' })
     if (!r.ok) return
     const { build } = await r.json() as { build: string }
-    const next = build === __BUILD__ ? 'current' : 'new'
-    // the app's own restart comes first: this message would take its place
-    if (next === 'new' && state.update !== 'new' && !state.app?.ready) toast('A new version of Stash is ready', reload, { label: 'Reload', stay: true })
+    const next = build === __BUILD__ ? 'current' : await appHook.coming() ? 'app' : 'new'
+    if (next === 'new' && state.update !== 'new') toast('A new version of Stash is ready', reload, { label: 'Reload', stay: true })
     set({ update: next })
   } catch { /* offline: ask again later */ }
 }

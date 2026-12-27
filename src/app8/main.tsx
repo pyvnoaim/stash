@@ -7,11 +7,9 @@ import './app.css'
 import App from './app.tsx'
 import { startSync } from './sync.ts'
 import { registerSW } from 'virtual:pwa-register'
-import { checkUpdate, reloadHook } from './store.ts'
+import { checkUpdate, leave, reload, reloadHook } from './store.ts'
 
-import { startMac } from './mac.ts'
-
-startMac(() => { const s = document.querySelector<HTMLInputElement>('.search input'); s?.focus(); s?.select() })
+import { RESTARTED, startMac } from './mac.ts'
 
 /* Offline: the worker precaches the whole app. It waits rather than swapping itself in under an
    open note; checkUpdate (store.ts) tells you, and Reload lets it in. Offline, reloading must not
@@ -33,5 +31,11 @@ reloadHook.fn = () => void (async () => {
   location.reload()
 })()
 
+startMac(() => { const s = document.querySelector<HTMLInputElement>('.search input'); s?.focus(); s?.select() })
+// restarted into a new Mac app: its page too, at once and without asking. No answer: the offline copy stays
+if (localStorage.getItem(RESTARTED)) {
+  localStorage.removeItem(RESTARTED)
+  void fetch('/version.json', { cache: 'no-store' }).then((r) => r.json()).then((v: { build?: string }) => { if (v.build && v.build !== __BUILD__ && leave()) reload() }).catch(() => {})
+}
 startSync()
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)

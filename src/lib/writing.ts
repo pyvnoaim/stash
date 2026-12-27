@@ -18,7 +18,9 @@ export function patternOf(from: string, to: string): string {
   const lower = (xs: string[]) => xs.map((w) => w.toLowerCase().replace(/[.,!?;:]+$/, ''))
   const la = lower(a), lb = lower(b)
   const gone = a.filter((_, i) => !lb.includes(la[i])), added = b.filter((_, i) => !la.includes(lb[i]))
-  return `${gone.join(' ') || '(nothing)'} → ${added.join(' ') || '(nothing)'}`
+  if (!gone.length && added.length) return `Missing "${added.join(' ')}"`
+  if (!added.length && gone.length) return `"${gone.join(' ')}" too much`
+  return `${gone.join(' ') || a.join(' ')} → ${added.join(' ') || b.join(' ')}`
 }
 
 /** The habits behind the most fixes, most first: each with how often and one reason to show. */
@@ -41,24 +43,72 @@ export const sameSentence = (a: string, b: string) => loose(a) === loose(b)
 /**
  * Practice: the sentences that were wrong, each once, to be typed again right. Those of the habits
  * made most come first, then the newest. The rules are the reasons of the fixes made in it.
- * ponytail: the same order every visit, no spacing by how well each went; add that if the list grows long.
  */
-export function drills(kept: Kept[]): { sentence: string, fixed: string, why: string[] }[] {
+export interface Drill { key: string, ids: string[], sentence: string, fixed: string, why: string[] }
+export function drills(kept: Kept[]): Drill[] {
   const often = new Map<string, number>()
   for (const k of kept) often.set(patternOf(k.from, k.to), (often.get(patternOf(k.from, k.to)) ?? 0) + 1)
-  const by = new Map<string, { sentence: string, fixed: string, why: string[], weight: number, date: number }>()
+  const by = new Map<string, Drill & { weight: number, date: number }>()
   for (const k of kept) {
     if (!k.sentence || !k.fixed || sameSentence(k.sentence, k.fixed)) continue
     // a word finished after a pause ("stor", then "store") was typing, not a mistake
     if (k.to.toLowerCase().startsWith(k.from.toLowerCase()) && /^\p{L}/u.test(k.to.slice(k.from.length))) continue
     // by how it should read: fixed part by part, a sentence is kept once per part, each time a little less wrong
     const key = loose(k.fixed)
-    const d = by.get(key) ?? { sentence: k.sentence, fixed: k.fixed, why: [], weight: 0, date: k.date }
+    const d = by.get(key) ?? { key, ids: [], sentence: k.sentence, fixed: k.fixed, why: [], weight: 0, date: k.date }
+    d.ids.push(k.id)
     if (k.reason && !d.why.includes(k.reason)) d.why.push(k.reason)
     d.weight = Math.max(d.weight, often.get(patternOf(k.from, k.to)) ?? 0)
     // asked as it was first typed, with all its mistakes still in
     if (k.date < d.date) { d.sentence = k.sentence; d.date = k.date }
     by.set(key, d)
   }
-  return [...by.values()].sort((x, y) => y.weight - x.weight || y.date - x.date).map(({ sentence, fixed, why }) => ({ sentence, fixed, why }))
+  return [...by.values()].sort((x, y) => y.weight - x.weight || y.date - x.date).map(({ weight: _w, date: _d, ...d }) => d)
+}
+
+/**
+ * A drill as a gap in its sentence: the words around the mistake, which stand in both, and in the middle
+ * what was typed and what it should be. Where a word is only missing or only too much, the one beside it
+ * is in the gap too, so there is always something to write.
+ */
+export function gapOf(sentence: string, fixed: string): { before: string, wrong: string, right: string, after: string } {
+  const a = words(sentence), b = words(fixed), same = (x: string, y: string) => loose(x) === loose(y)
+  let i = 0, j = 0
+  while (i < Math.min(a.length, b.length) && same(a[i], b[i])) i++
+  while (j < Math.min(a.length, b.length) - i && same(a[a.length - 1 - j], b[b.length - 1 - j])) j++
+  while ((a.length - i - j < 1 || b.length - i - j < 1) && i + j > 0) { if (i > 0) i--; else j-- }
+  const mid = (w: string[]) => w.slice(i, w.length - j).join(' ')
+  // the mark that ends the sentence is not asked for
+  const end = j ? '' : /[.!?…]*$/.exec(mid(b))![0]
+  const bare = (s: string) => (j ? s : s.replace(/[.!?…]+$/, ''))
+  return { before: a.slice(0, i).join(' '), wrong: bare(mid(a)), right: bare(mid(b)), after: j ? b.slice(b.length - j).join(' ') : end }
+}
+
+/** How each drill went, by its key: right how many times in a row, and the day it comes back. */
+export type Log = Record<string, { right: number, due: number }>
+const DAYS = [3, 10, 30]
+const day = (now: number, add: number) => { const d = new Date(now); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + add); return d.getTime() }
+/** Right: back in 3 days, then 10, then 30, then never. Wrong: back tomorrow, from the start. */
+export function answered(log: Log, key: string, ok: boolean, now: number): Log {
+  const right = ok ? (log[key]?.right ?? 0) + 1 : 0
+  return { ...log, [key]: { right, due: right > DAYS.length ? 8.64e15 : day(now, ok ? DAYS[right - 1] : 1) } }
+}
+export const dueOf = (list: Drill[], log: Log, now: number) => list.filter((d) => (log[d.key]?.due ?? 0) <= now)
+
+/**
+ * A note's text for the English check, the same length, so a place in one is the same place in the other: what is not
+ * prose is spaces (list marks, bold, tags, dates, brackets), and so is the whole line of a heading, a link, code, a table or a picture,
+ * where what is left would read as half a sentence.
+ */
+export function prose(text: string): string {
+  const blank = (s: string) => ' '.repeat(s.length)
+  let code = false
+  return text.split('\n').map((l) => {
+    const fence = /^\s*(```|~~~)/.test(l)
+    if (fence) code = !code
+    // a key too: with its marks blanked out it would no longer look like one, and go to Claude
+    if (fence || code || /(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{16,}/.test(l) || /`|https?:\/\/|^\s*\||!\[|^#{1,6}\s/.test(l)) return blank(l)
+    return l.replace(/^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|>\s?)/, blank)
+      .replace(/\*\*|__|~~|\[\[|\]\]|(?<![\p{L}\p{N}])#[\p{L}\p{N}/_-]+|@\d{4}-\d{2}-\d{2}/gu, blank)
+  }).join('\n')
 }

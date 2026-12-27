@@ -285,6 +285,74 @@ expect(Hints.fix("i was in the office in monday", [("in monday", "on monday", ""
 expect(Hints.fix("tho i like it", [("tho", "though", "", "")]) == nil, "a chat word is no typo of Claude's")
 expect(Hints.fix("i will definitly come", [("definitly", "definitely", "", "")])?.typo == true, "a lone misspelled word is a typo")
 
+// the popover: one change at a time in its sentence, Fix leaves the others standing, Not a mistake is for good
+func told(_ r: [(text: String, kind: Hints.Kind)]) -> String { r.map { $0.kind == .gone ? "-\($0.text)-" : $0.kind == .new ? "+\($0.text)+" : $0.text }.joined(separator: " ") }
+expect(told(Hints.inline(cf.parts[1], in: cf.from)) == "… here since two hours and it depends -of- +on+ you", "in its sentence: \(told(Hints.inline(cf.parts[1], in: cf.from)))")
+expect(told(Hints.inline(Fix(from: "until friday", to: "by friday", reason: ""), in: "can you please send me the whole big file until friday?")).hasPrefix("… send me the whole big file -until- +by+ friday") , "a long one is cut: \(told(Hints.inline(Fix(from: "until friday", to: "by friday", reason: ""), in: "can you please send me the whole big file until friday?")))")
+expect(told(Hints.runs(Fix(from: "wierd", to: "weird", reason: ""))) == "-wierd- +weird+", "a typo")
+h = Hints("", now: t0)
+_ = h.read(cf.from, now: at(1)); _ = h.read(cf.from, now: at(3)); _ = h.due(now: at(3)); h.got(cf, for: cf.from); h.done(now: at(4))
+expect(h.items.count == 2 && h.sentence(of: cf.parts[0]) == cf.from, "one by one")
+h.fixing(cf.parts[0])
+let fixedOne = "i have been here for two hours and it depends of you"
+expect(h.read(fixedOne, now: at(5)).map(\.to) == ["have been here for"] && h.items.map(\.from) == ["depends of"] && h.due(now: at(8)).isEmpty, "Fix on one keeps the other, and asks nothing again")
+let wasNever = Hints.never
+h.drop(h.items[0], never: true)
+let again = Hints.fix(fixedOne, [(from: "depends of", to: "depends on", why: "", habit: "")])
+expect(again == nil && h.items.isEmpty, "Not a mistake is not offered again")
+Hints.never = wasNever
+// an edit elsewhere in the sentence keeps its hints until the new answer, which replaces them; undone, they are back at once
+h = Hints("", now: t0)
+_ = h.read(cf.from, now: at(1)); _ = h.due(now: at(1.6)); h.got(cf, for: cf.from); h.done(cf.from, now: at(2))
+let softer = "i am here since two days and it depends of you"
+_ = h.read(softer, now: at(3))
+expect(h.items.map(\.from) == ["am here since", "depends of"], "kept while edited: \(h.items.map(\.from))")
+expect(h.due(now: at(3.6)) == [softer], "and asked again")
+_ = h.read(cf.from, now: at(4))
+expect(h.items.count == 2 && h.due(now: at(5)).isEmpty, "undone: known already")
+_ = h.read(softer, now: at(6)); h.got(nil, for: softer); h.done(softer, now: at(6))
+expect(h.items.isEmpty, "the new answer counts")
+let clean = "i was here for two days and it depends on you", worse = "i was here for two days and it depends of you"
+h = Hints("", now: t0)
+_ = h.read(clean, now: at(1)); _ = h.due(now: at(2)); h.got(nil, for: clean); h.done(clean, now: at(2))
+_ = h.read(worse, now: at(3)); _ = h.due(now: at(4)); h.got(Hints.fix(worse, [("two days", "a week", "", ""), ("depends of", "depends on", "", "")]), for: worse); h.done(worse, now: at(4))
+_ = h.read(clean, now: at(5))
+expect(h.items.isEmpty, "back to one known to be fine: nothing sticks")
+// a line that came by itself is not checked, one typed after it is; and a key never goes out
+h = Hints("i was here before that", now: t0)
+h.given("i was here before that\nwe make a party on saturday", now: at(1))
+expect(h.due(now: at(5)).isEmpty, "synced in: left alone")
+_ = h.read("i was here before that\nwe make a party on saturday\nit depends of the weather", now: at(6))
+expect(h.due(now: at(9)) == ["it depends of the weather"], "typed: checked")
+h = Hints("", now: t0); _ = h.read("the token is stk_" + String(repeating: "a1b2", count: 16), now: at(1))
+expect(h.due(now: at(5)).isEmpty, "a key is not sent")
+// more finished than there are places: none is forgotten
+h = Hints("", now: t0)
+let five = ["we make a party on monday.", "it depends of the weather.", "he explained me the problem.", "i am here since two hours.", "this informations are useful."]
+_ = h.read(five[0...2].joined(separator: " "), now: at(1))
+expect(h.due(now: at(1)).count == 3, "three at once")
+_ = h.read(five.joined(separator: " "), now: at(2))
+expect(h.due(now: at(2)).isEmpty, "no place free")
+h.got(nil, for: five[0]); h.done(five[0], now: at(3))
+expect(h.due(now: at(3)) == [five[3]] && h.show(now: at(3)) == .checking, "one goes")
+h.got(nil, for: five[1]); h.done(five[1], now: at(4))
+expect(h.due(now: at(4)) == [five[4]], "and the other after it")
+// a word nothing ends in waits longer, and a second sentence does not wait for the first
+h = Hints("", now: t0)
+_ = h.read("i will send it to the", now: at(1))
+expect(h.due(now: at(1.8)).isEmpty && h.due(now: at(2.6)).count == 1, "more is sure to come")
+_ = h.read("i will send it to the office. we make a party there.", now: at(3))
+expect(h.due(now: at(3)).count == 2 && h.busy, "side by side")
+
+// ⌥⌘E: the text stays as it was but for the changes left on
+let twice = "it depends of you.\n\nok  it depends of you."
+let ds = Hints.sentences(twice).map { s -> Fix in var f = Fix(from: "depends of", to: "depends on", reason: ""); f.sentence = s; return f }
+expect(Hints.apply(twice, Hints.placed(twice, ds)) == "it depends on you.\n\nok  it depends on you.", "both, line breaks and spaces kept")
+expect(Hints.apply(twice, Hints.placed(twice, ds).filter { $0.fix != ds[0] }) == "it depends of you.\n\nok  it depends on you.", "one of them left")
+let same = "it depends of you. it depends of you."
+let ss = Hints.sentences(same).map { s -> Fix in var f = Fix(from: "depends of", to: "depends on", reason: ""); f.sentence = s; return f }
+expect(Hints.apply(same, Hints.placed(same, ss)) == "it depends on you. it depends on you.", "the same sentence twice: \(Hints.apply(same, Hints.placed(same, ss)))")
+
 // where the things to fix stand, for the underlines; × on one part leaves the others
 h = Hints("", now: t0)
 _ = h.read("ok. i am here since two hours and it depends of you\ni will definitly come too", now: at(1))
