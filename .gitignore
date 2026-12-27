@@ -25,3 +25,7 @@ dist-ssr
 *.sw?
 
 macos/build.noindex/
+
+# the bot run by hand
+bot/data
+__pycache__

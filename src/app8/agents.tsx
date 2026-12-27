@@ -31,11 +31,12 @@ const useSessions = () => useSyncExternalStore(subscribe, () => now)
 export function useNeedYou() { const s = useSessions(); return Array.isArray(s) ? needYou(s) : 0 }
 
 type Box = [x: number, y: number, w: number, h: number]
-const Px = ({ c, r }: { c: string, r: Box[] }) => <>{r.map(([x, y, w, h]) => <rect key={`${x},${y}`} x={x} y={y} width={w} height={h} fill={c} />)}</>
+export const Px = ({ c, r }: { c: string, r: Box[] }) => <>{r.map(([x, y, w, h]) => <rect key={`${x},${y}`} x={x} y={y} width={w} height={h} fill={c} />)}</>
 const CLAY = '#d97757'
 
 /** the creatures: what each is called, its colour, its badge and what it wears */
-const CAST: Record<Role, { name: string, color: string, icon: LucideIcon, wears: React.ReactNode }> = {
+export type Cast<K extends string = string> = Record<K, { name: string, color: string, icon: LucideIcon, wears: React.ReactNode }>
+const CAST: Cast<Role> = {
   explorer: { name: 'Explorer', color: '#8a55e0', icon: Search, wears: <><Px c="#6b5444" r={[[-24, -20, 48, 5], [-14, -32, 28, 12]]} /><Px c="#8a55e0" r={[[-14, -23, 28, 4]]} /></> },
   planner: { name: 'Planner', color: '#6d7889', icon: ClipboardList, wears: <Px c="#7c2622" r={[[-15, -12, 12, 3], [-15, -1, 12, 3], [-15, -9, 3, 8], [-6, -9, 3, 8], [3, -12, 12, 3], [3, -1, 12, 3], [3, -9, 3, 8], [12, -9, 3, 8], [-3, -8, 6, 3]]} /> },
   builder: { name: 'Builder', color: '#d9642b', icon: Hammer, wears: <><Px c="#f0b429" r={[[-25, -20, 50, 5], [-18, -31, 36, 11]]} /><Px c="#c98a12" r={[[-3, -35, 6, 15]]} /></> },
@@ -47,30 +48,30 @@ const CAST: Record<Role, { name: string, color: string, icon: LucideIcon, wears:
 }
 
 /** The bare one, in the middle, wears nothing. */
-const Creature = memo(function Creature({ r }: { r?: Role }) {
+export const Creature = memo(function Creature({ wears }: { wears?: React.ReactNode }) {
   return (
     <>
       <Px c={CLAY} r={[[-20, -15, 40, 25], [-27, -4, 7, 8], [-17, 10, 5, 8], [-8, 10, 5, 8], [3, 10, 5, 8], [12, 10, 5, 8]]} />
       <Px c="#1c1412" r={[[-12, -7, 4, 8], [8, -7, 4, 8]]} />
       <g className="ag-arm"><Px c={CLAY} r={[[20, -4, 7, 8]]} /></g>
-      {r && CAST[r].wears}
+      {wears}
     </>
   )
 })
-const Face = ({ r }: { r?: Role }) => <svg viewBox="-34 -38 68 62" aria-hidden="true"><Creature r={r} /></svg>
+const Face = ({ r }: { r?: Role }) => <svg viewBox="-34 -38 68 62" aria-hidden="true"><Creature wears={r && CAST[r].wears} /></svg>
 const TICKS = Array.from({ length: 60 }, (_, i) => <path key={i} d={`M0 ${i % 5 ? -104 : -109}V-98`} transform={`rotate(${i * 6})`} />)
 
-/** `pick`: the one whose steps the log shows, `onPick` with null for all. `lit`: whose turn it is; `ask`: a question is open, so the planner waves; `share`: how many of the sessions work. */
-const Wheel = memo(function Wheel({ lit, ask, share, label, pick, onPick }: { lit: string, ask: boolean, share: number, label: string, pick: Role | null, onPick: (r: Role | null) => void }) {
-  const on = lit.split(' ')
+/** `pick`: the one whose steps the log shows, `onPick` with null for all. `lit`: whose turn it is; `ask`: a question is open, so the planner waves; `share`: how many of the sessions work. The Bot page turns it with its own `cast`. */
+export const Wheel = memo(function Wheel({ cast = CAST, lit, ask, share, label, pick, onPick }: { cast?: Cast, lit: string, ask?: boolean, share: number, label: string, pick: string | null, onPick: (r: string | null) => void }) {
+  const on = lit.split(' '), roles = Object.keys(cast), mine = cast === CAST
   return (
-    <svg className={'ag-wheel' + (lit ? ' live' : '') + (pick ? ' picked' : '')} viewBox="-282 -300 564 604" role="group" aria-label={on[0] ? `At work: ${on.map((r) => CAST[r as Role].name).join(', ')}` : 'Nobody is at work'}>
+    <svg className={'ag-wheel' + (lit ? ' live' : '') + (pick ? ' picked' : '')} viewBox="-282 -300 564 604" role="group" aria-label={on[0] ? `At work: ${on.map((r) => cast[r].name).join(', ')}` : 'Nobody is at work'}>
       {/* an arm grows from the ring to whoever works, from the ring's colour into theirs, and light glides along it; nobody at work, no line */}
       <clipPath id="ag-gap"><rect x="94" y="-3" width="84" height="6" /></clipPath>
       <linearGradient id="ag-light"><stop stopColor="var(--fg)" stopOpacity="0" /><stop offset="0.7" stopColor="var(--fg)" stopOpacity="0.6" /><stop offset="1" stopColor="var(--fg)" stopOpacity="0" /></linearGradient>
       <circle r="272" className="ag-wash" />
       <circle r="218" className="ag-orbit" />
-      {ROLES.map((r, i) => <g key={r} transform={`rotate(${i * 45 - 90})`} className={'ag-beam' + (on.includes(r) ? ' on' : '')} style={{ '--c': CAST[r].color } as React.CSSProperties}>
+      {roles.map((r, i) => <g key={r} transform={`rotate(${i * 45 - 90})`} className={'ag-beam' + (on.includes(r) ? ' on' : '')} style={{ '--c': cast[r].color } as React.CSSProperties}>
         <linearGradient id={`ag-to-${r}`}><stop className="ag-from" /><stop offset="0.75" stopColor="var(--c)" /></linearGradient>
         <g className="ag-arm-out" clipPath="url(#ag-gap)"><rect x="94" y="-3" width="84" height="6" fill={`url(#ag-to-${r})`} /><rect x="50" y="-3" width="44" height="6" fill="url(#ag-light)" className="ag-run" /></g>
       </g>)}
@@ -80,16 +81,16 @@ const Wheel = memo(function Wheel({ lit, ask, share, label, pick, onPick }: { li
       <circle r="90" className="ag-share" pathLength="100" strokeDasharray={`${share * 100} 101`} transform="rotate(-90)" />
       <g transform="translate(0 -8) scale(2.1)"><g className="ag-lead"><Creature /></g></g>
       <text y="62" className="ag-hubname">{label}</text>
-      {ROLES.map((r, i) => {
-        const a = (i / 8) * Math.PI * 2 - Math.PI / 2, { name, color, icon: I } = CAST[r]
+      {roles.map((r, i) => {
+        const a = (i / 8) * Math.PI * 2 - Math.PI / 2, { name, color, icon: I, wears } = cast[r]
         return (
           <g key={r} transform={`translate(${Math.cos(a) * 218} ${Math.sin(a) * 218})`} style={{ '--c': color } as React.CSSProperties}>
-            <g className={'ag-node' + (on.includes(r) ? ' on' : '') + (ask && r === 'planner' ? ' ask' : '')} role="button" tabIndex={0} aria-pressed={pick === r} aria-label={`Only what ${name} did`}
+            <g className={'ag-node' + (on.includes(r) ? ' on' : '') + (ask && r === 'planner' ? ' ask' : '')} role="button" tabIndex={0} aria-pressed={pick === r} aria-label={mine ? `Only what ${name} did` : `What the ${name} does`}
               onClick={() => onPick(pick === r ? null : r)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(pick === r ? null : r) } }}>
-              <circle r="62" className="ag-halo" /><circle r="46" className="ag-disc" /><g className="ag-fig"><Creature r={r} /></g>
+              <circle r="62" className="ag-halo" /><circle r="46" className="ag-disc" /><g className="ag-fig"><Creature wears={wears} /></g>
               <g transform="translate(35 29)"><circle r="16" className="ag-badge" /><I x={-9} y={-9} size={18} color="#fff" strokeWidth={2.2} /></g>
               {ask && r === 'planner' && <g transform="translate(-35 -33)"><circle r="17" fill="var(--fg)" /><text y="7" className="ag-q">?</text></g>}
-              <text y={r === 'explorer' ? -58 : 70}>{name}</text>
+              <text y={i === 0 ? -58 : 70}>{name}</text>
             </g>
           </g>
         )
@@ -164,7 +165,7 @@ export function AgentsSheet({ cost }: { cost: boolean }) {
       <div className="ag-two">
         <section className="ag-box" aria-label="Who is working">
           <div className="ag-bar"><h2>Who is working</h2><span>{busy.length ? `${busy.length} of ${seen.length} at work` : seen.some((s) => s.state === 'waiting') ? 'Waiting for you' : 'All done, your turn'}</span></div>
-          <Wheel lit={lit} ask={seen.some((s) => s.state === 'waiting')} share={busy.length / seen.length} label={picked?.project ?? 'Claude'} pick={role} onPick={setRole} />
+          <Wheel lit={lit} ask={seen.some((s) => s.state === 'waiting')} share={busy.length / seen.length} label={picked?.project ?? 'Claude'} pick={role} onPick={setRole as (r: string | null) => void} />
           {top && <div className="ag-now"><div key={top.key}><Face r={top.role} /><p><b className="one" title={stepText(top)}>{stepText(top)}</b><small>{top.s.state === 'busy' ? `${CAST[top.role].name} is on it, ${top.s.project}` : `The last step in ${top.s.project}`}</small></p></div></div>}
           {helpers.length > 0 && <p className="ag-help"><b>{helpers.length === 1 ? '1 helper' : `${helpers.length} helpers`}</b> {helpers.map((h) => h.what || h.type).join(', ')}</p>}
         </section>

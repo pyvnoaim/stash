@@ -10,7 +10,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 | Surface | Token | Used for |
 | --- | --- | --- |
 | Ground | `--bg`, `--glass` | the window. In the Mac app `--glass` is clear and the `.sidebar` material shows through (Stash.swift) |
-| Sheet | `--card` + `--edge` | the open note, Subscriptions, Trash, Settings, Writing, Bots, Agents: the solid panels, everything else is ground |
+| Sheet | `--card` + `--edge` | the open note, Subscriptions, Trash, Settings, Writing, Bot, Agents: the solid panels, everything else is ground |
 | Float | `--pop` + `--pop-edge` | menus and toasts, the only things with a shadow |
 | Panel | `--fg` at 3% + `--edge` | the note list and the Clipboard's: set apart from the sidebar, lighter than a sheet |
 | Hairline | `--line` | see-through, so it blends on any surface |
@@ -44,7 +44,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   under it, "Add to todo", puts what is typed in as a bullet there. No branch lines. It opens the folder of whatever note is open. Finished
   notes leave it. A folder's … (on hover; on a phone, on the open one) renames, colours
   or deletes it, and so does a right-click; a double-click renames. An empty folder opens on "New note". Drag a note
-  onto a folder to move it, a folder to reorder it. At the foot: Clipboard, Writing and Agents (Mac app), Bots
+  onto a folder to move it, a folder to reorder it. At the foot: Clipboard, Writing and Agents (Mac app), Bot
   (the owner), Subscriptions, Trash, Settings.
 - **Rail**: closing the sidebar (`⌘\`) lets the page slide over it and leaves 60px of icons: New,
   Inbox, Folders and Tags on top (the last three open a menu beside their icon; Folders lists the notes too), and at
@@ -105,14 +105,11 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   In a note the editor draws the same underlines (`english.ts`), only for what is typed there, not for headings, code, links or shorthand; pointing at one opens the same window, and Fix is one ⌘Z away.
   Settings lists what was called no mistake, each to be flagged again.
   A sentence is asked about half a second after a pause, several side by side, and an edit elsewhere in it keeps its hints until the new answer.
-- **Bots** (`bots.tsx`, only for the owner's account, which `/api/bots` answers; every device): the paper trading bots
-  from `~/dev/hyperevo`, read over the Docker network. The sheet's full width, not the 720px column, so a wide window
-  shows more cards in a row. On top the total, how many living bots are in plus and in minus with their money together, the two experiments (Twin Shelf and The Census: result or step on the right, a bar for the time gone, one line of facts; `shelfProgress` and `censusProgress` hold the words), the two teams, a table of each strategy's average per finished trade against the random bots
-  (`src/lib/bots.ts` holds the bots' rules; under 30 trades it says too early) and a race chart (every living bot's money a line in its strategy's colour, the
-  three leaders named, hover lights one). Random (control), the coin-flip traders the strategies have to beat, is grey. Then the filters (Alive, Trading, Dead, Closed; team; strategy; sort) and the
-  bots as character cards: a mono face for the mood, an HP bar for the money (dead under $50), a terminal strip with
-  the open trade or what the bot waits for, and its stats, trades counted toward the 50 real money needs. Closed lists the newest finished trades with their exact times. Prices older than ten minutes are called out in red. The
-  live log sits beside them. Strategy colours are marks only, like folder colours; profit green, loss `--red`.
+- **Bot** (`bots.tsx`, its words in `src/lib/bots.ts`; only for the owner's account, which `/api/bot` answers; every device): the one paper trading bot,
+  `bot/solo.py`, which writes the page's data to a volume the server reads. On top its money in large figures, since the start, today, trades won. Then the wheel from Agents with the bot's
+  eight steps: lit is the scanner while it waits, the stop guard and the way out while a trade is open; a click on one says what it does, with today's numbers; the ring in the middle is how much
+  of the running 4-hour candle is over. Beside it the coins: the price on a bar between where it would sell short and where it would buy, or the open trade; a click shows that coin's
+  chart, with only the prices that decide something as lines. Under it the money over time and the finished trades, with what past prices let you expect. Prices older than five minutes are called out in red.
 - **Updates** of the Mac app (`update()` in Stash.swift, `askApp` in `mac.ts`): it asks the site at launch, on coming to the front and every
   quarter hour, and installs on its own. With the window closed and the Mac at rest for a minute, or in the first seconds after opening, it restarts by
   itself, a closed window staying closed, unless something here is not saved yet. Otherwise a message offers Restart, which brings the site's new version too; Reload shows only when the Mac app itself has nothing new, never one after the other. Restart is also in the top of Settings, which also says what went wrong, and Agents when the app is too old for it.
@@ -127,7 +124,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   sidebar's number is how many do. The Mac says when one needs you and what for ("Wants to run: …", by the call that is open, or just that it asks when several are), or is done after a minute's work or more
   and how long it took, with the creature beside it, and takes that back once it is answered,
   unless its window is in front; a click on that goes there too. Settings → Agents has the choices.
-  Motion only while something works. The creatures' colours are marks only, like the bots'; the coral is Claude's.
+  Motion only while something works. The creatures' colours are marks only, like the Bot's; the coral is Claude's.
 - **The icon** (`public/favicon.svg`): a circle cut in half, its halves shifted along the cut into an S. Black and white, nothing else, never tilted or coloured.
   The PNGs are drawn from it: the phone's fills its square, the Mac's (`macos/icon.png`) has the Dock's margin.
   In the app the S (`mark.tsx`) stands in two places only: beside the name at the top left, and larger on the sign-in page. There it starts as a whole circle, a cut runs through, and the

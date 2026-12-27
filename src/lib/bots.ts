@@ -1,108 +1,53 @@
-/* The bots' own rules (~/dev/hyperevo, evo.py and live.py), as the Bots page needs them. */
-export type Team = 'slow' | 'fast'
-type Scored = { team?: Team, strategy: string, alive: boolean, pnl: number, trades: number, avg?: number }
-type Judged = Scored & { pos: unknown, born: number, last?: number | null }
-
-/** Under this many trades an average says nothing, the random bots' included. */
-export const ENOUGH = 30
-/** What a bot needs before it may trade real money, besides beating the random bots. */
-export const LIVE_TRADES = 50
-
-/** Each strategy's average per finished trade in one team, of every bot it ever had. */
-export function perTrade(bots: Scored[], team: Team) {
-  const sum = new Map<string, { n: number, avg: number }>()
-  for (const b of bots) {
-    if ((b.team ?? 'slow') !== team || !b.trades) continue
-    const s = sum.get(b.strategy) ?? { n: 0, avg: 0 }
-    // the living count an open trade in their money, but not in `avg`
-    const total = s.avg * s.n + (b.alive && b.avg !== undefined ? b.avg * b.trades : b.pnl)
-    s.n += b.trades
-    s.avg = total / s.n
-    sum.set(b.strategy, s)
-  }
-  return sum
+/* The paper bot's page data (`page` in bot/solo.py) and the words the Bot page has for it. */
+export type Candle = [t: number, open: number, high: number, low: number, close: number]
+/** `high` and `low`: a candle that closes beyond them opens a trade. `out_…`: one beyond them ends it. */
+export type Coin = { px: number, candles: Candle[], high: number, low: number, out_high: number, out_low: number }
+type Trade = { id: number, coin: string, side: 1 | -1, open_t: number, entry: number, sz: number, stop: number }
+export type Open = Trade & { now: number, pnl: number }
+export type Closed = Trade & { close_t: number, exit: number, pnl: number, why: string }
+export type Solo = {
+  start: number, beat: number | null, money: number, begin: number, n: number, won: number, day: number, next: number,
+  open: Open[], trades: Closed[], coins: Record<string, Coin>, checks: { coin: string, bar: number, said: string }[], equity: [t: number, v: number][],
 }
+export type Step = 'scan' | 'signal' | 'check' | 'size' | 'trade' | 'stop' | 'exit' | 'day'
 
-/** How a strategy stands against the random bots of its team. */
-export function verdict(of: Map<string, { n: number, avg: number }>, strategy: string) {
-  const s = of.get(strategy), r = of.get('random')
-  if (!s) return ''
-  if (s.n < ENOUGH) return 'too early'
-  if (strategy === 'random') return 'the one to beat'
-  if (!r || r.n < ENOUGH) return 'random has too few'
-  return s.avg > r.avg ? 'ahead of random' : 'behind random'
-}
+/** One candle. The bot dates each by its start and decides at its end. */
+export const BAR = 4 * 36e5
+export const WHY: Record<string, string> = { stop: 'Hit its stop', turned: 'The move turned', time: '30 days were over' }
 
-/** What a living bot is about to die of. `bar`: the random bots' average in its team, once they have enough trades. */
-export function warning(b: Judged, now: number, bar: number | null) {
-  const avg = b.avg ?? 0, idle = Math.floor((now - (b.last || b.born)) / 864e5)
-  const worse = b.team === 'fast' && b.strategy !== 'random' && bar !== null && avg <= bar
-  return worse && b.trades >= 15 ? 'doomed: no better than random, dies at the next daily check'
-    : b.trades >= 30 && avg < 0 ? 'doomed: loses on average, dies at the next daily check'
-      : worse && b.trades >= 10 ? 'in danger: no better than random, judged at 15 trades'
-        : b.trades >= 22 && avg < 0 ? 'in danger: losing on average, judged at 30 trades'
-          : !b.pos && idle >= 10 ? `starving: no trade for ${idle} days, dies at 14` : ''
-}
-
-/** The two experiments beside the teams (twinshelf.py and census.py in ~/dev/hyperevo), as their `page()` sends them. */
-export type Shelf = {
-  start: number, days: number, fills: number, need_fills: number, bps: number, need_bps: number, net: number, cost: number, no_top3?: number,
-  updates: number, open: number, seen: number | null, result: 'passed' | 'failed' | null,
-}
-export type Census = {
-  phase: 'collect' | 'screen' | 'half' | 'full' | 'done', start: number, collect_ms: number, days: number, claims: number, target: number,
-  seen: number, wallets: number, first: number | null, due: number | null, result: 'passed' | 'failed' | null, best: string | null, best_bps: number | null,
-}
-/** `value` on the right, `done` from 0 to 1 for the bar, `facts` under it. `bad` is a problem or a loss. */
-export type Progress = { what: string, value: string, tone: '' | 'up' | 'down', done: number, facts: string, bad?: boolean }
-
-const DAY = 864e5
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+export const signed = (v: number) => (v > 0.004 ? '+' : v < -0.004 ? '−' : '') + usd.format(Math.abs(v))
+export const tone = (v: number) => (v > 0.004 ? 'up' : v < -0.004 ? 'down' : '')
+export const price = (v: number) => v.toLocaleString('en-US', v >= 1000 ? { maximumFractionDigits: 0 } : v >= 1 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumSignificantDigits: 4 })
+export const long = (t: { side: number }) => (t.side > 0 ? 'Long' : 'Short')
 const clamp = (v: number) => Math.max(0, Math.min(1, v))
-const count = (n: number) => n.toLocaleString('en-US')
-/** Basis points as a percentage: 15 is +0.15%. */
-export const percent = (bps: number) => {
-  const v = (Math.abs(bps) / 100).toFixed(2)
-  return (v === '0.00' ? '' : bps > 0 ? '+' : '−') + v + '%'
-}
-const dayOf = (start: number, now: number, days: number) => Math.max(1, Math.min(days, Math.floor((now - start) / DAY) + 1))
 
-export function shelfProgress(s: Shelf, now: number): Progress {
-  const over = now >= s.start + s.days * DAY
-  const what = s.result ? `Finished after ${s.days} days` : over ? (s.open ? 'Time is up, closing the last trades' : 'Time is up, adding up the result') : `Day ${dayOf(s.start, now, s.days)} of ${s.days}`
-  const done = clamp((now - s.start) / (s.days * DAY))
-  // it writes prices every minute: ten without one, and it is stuck
-  if (!s.result && !over && now - (s.seen ?? s.start) > 6e5) return { what, value: 'Not recording', tone: 'down', done, facts: 'No new prices for over ten minutes.', bad: true }
-  const need = `Needs ${s.need_fills} fills and ${percent(s.need_bps)} each`
-  if (!s.updates && !s.result && !over) return { what, value: 'Warming up', tone: '', done, facts: `First orders come after an hour of prices. ${need}.` }
-  // the third rule, named when it alone is what failed: luck in a few fills is not an edge
-  const lucky = s.result === 'failed' && s.fills >= s.need_fills && s.bps >= s.need_bps
-  return {
-    what, done,
-    value: s.result ? (s.result === 'passed' ? 'Passed' : 'Failed') : s.fills ? `${percent(s.bps)} per fill` : 'No fills yet',
-    tone: s.result ? (s.result === 'passed' ? 'up' : 'down') : s.fills ? (s.bps > 0 ? 'up' : s.bps < 0 ? 'down' : '') : '',
-    facts: `${s.fills} ${s.fills === 1 ? 'fill' : 'fills'}${s.result && s.fills ? `, ${percent(s.bps)} each` : ''}${s.open ? `, ${s.open} open` : ''}. ${lucky ? 'Without its 3 best fills it made no money' : `${need} after costs`}.`,
-  }
-}
+/** It looks every 20 seconds: five minutes without one, and it is stuck though its page answers. */
+export const stuck = (s: Solo, now: number) => now - (s.beat ?? s.start) > 3e5
+/** Where the price stands between the two breakouts, 0 to 1. */
+export const place = (c: Coin) => (c.high > c.low ? clamp((c.px - c.low) / (c.high - c.low)) : 0.5)
+/** How much of the running candle is over. */
+export const gone = (s: Solo, now: number) => clamp(1 - (s.next - now) / BAR)
+/** How far the price has to go to `to`: +3.8%. */
+export const away = (px: number, to: number) => `${to >= px ? '+' : '−'}${Math.abs((to / px - 1) * 100).toFixed(1)}%`
+/** The price a candle has to end beyond for the open trade to close, or null while its stop is nearer and comes first. */
+export const wayOut = (p: Trade, c: Coin) => { const v = p.side > 0 ? c.out_low : c.out_high; return p.side * (v - p.stop) > 0 ? v : null }
+const list = (a: string[]) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}` : a[0] ?? '')
 
-export function censusProgress(c: Census, now: number): Progress {
-  const claims = `${c.claims} bots each bet on one kind of trader`
-  if (c.phase === 'collect') return { what: 'Step 1 of 3, finding wallets', value: `${count(c.seen)} found`, tone: '', done: clamp((now - c.start) / c.collect_ms), facts: `Listens to live trades for a day. ${claims}.` }
-  if (c.phase === 'screen') return { what: 'Step 2 of 3, picking wallets', value: `${count(c.wallets)} of ${count(c.target)}`, tone: '', done: clamp(c.wallets / c.target), facts: `A random pick of ordinary traders. ${claims}.` }
-  if (c.phase === 'done') {
-    return {
-      what: `Finished after ${c.days} days`, value: c.result === 'passed' ? 'Passed' : 'Failed', tone: c.result === 'passed' ? 'up' : 'down', done: 1,
-      facts: c.best ? `Best kind: ${c.best}, ${percent(c.best_bps ?? 0)} of what they traded.` : 'No kind of trader had enough wallets to judge.',
+/** What a step does, with today's numbers. */
+export function doing(step: Step, s: Solo, clock: (t: number) => string): string {
+  const none = !s.open.length
+  switch (step) {
+    case 'scan': return `Reads the prices of ${list(Object.keys(s.coins))} every 20 seconds. It decides when a 4-hour candle closes, next at ${clock(s.next)}.`
+    case 'signal': return 'Buys when a candle closes above the highest price of the last 20 days, and bets on a fall when one closes below the lowest.'
+    case 'check': return 'Says no when the stop would be over 12% away, holding costs too much, or Bitcoin moved over 3% in the last hour.'
+    case 'size': return `Risks 1% of the money on a trade, now ${usd.format(s.money / 100)}. All trades together are at most 3 times the money.`
+    case 'trade': return none ? 'Opens and closes the trades, on paper only. Nothing is open.' : `Opened ${list(s.open.map((p) => `${p.coin} ${long(p).toLowerCase()} for ${usd.format(p.entry * p.sz)}`))}, on paper.`
+    case 'stop': return none ? 'Ends a trade that goes wrong, looking every 20 seconds. Nothing to guard now.' : `Closes ${list(s.open.map((p) => `${p.coin} at ${price(p.stop)}`))} if the price gets there.`
+    case 'exit': {
+      const outs = s.open.flatMap((p) => { const v = wayOut(p, s.coins[p.coin]); return v === null ? [] : [`${p.coin} when a candle ends ${p.side > 0 ? 'under' : 'over'} ${price(v)}`] })
+      return none ? 'Lets a winner run until it turns, 30 days at most.' : outs.length ? `Closes ${list(outs)}, or after 30 days.` : `Lets ${list(s.open.map((p) => p.coin))} run, 30 days at most. For now the stop is nearer.`
     }
+    case 'day': return `No new trades for the rest of the day after losing 3%. Today: ${signed(s.money - s.day)}.`
   }
-  const due = c.due ? new Date(c.due).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : ''
-  return {
-    what: `Step 3 of 3, day ${dayOf(c.first ?? now, now, c.days)} of ${c.days}`, value: due ? `Verdict ${due}` : 'Watching', tone: '',
-    done: clamp((now - (c.first ?? now)) / (c.days * DAY)), facts: `Watching ${count(c.wallets)} wallets. ${claims}.`,
-  }
-}
-
-/** How many are in plus and in minus, and with how much in all. Less than half a cent either way is neither. */
-export function sides(bots: { pnl: number }[]) {
-  const up = bots.filter((b) => b.pnl >= 0.005), down = bots.filter((b) => b.pnl <= -0.005), sum = (l: { pnl: number }[]) => l.reduce((n, b) => n + b.pnl, 0)
-  return { up: { n: up.length, sum: sum(up) }, down: { n: down.length, sum: sum(down) }, even: bots.length - up.length - down.length }
 }

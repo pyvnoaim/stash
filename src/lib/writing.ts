@@ -107,7 +107,7 @@ export function prose(text: string): string {
     const fence = /^\s*(```|~~~)/.test(l)
     if (fence) code = !code
     // a key too: with its marks blanked out it would no longer look like one, and go to Claude
-    if (fence || code || /(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{16,}/.test(l) || /`|https?:\/\/|^\s*\||!\[|^#{1,6}\s/.test(l)) return blank(l)
+    if (fence || code || /(?=[\w+/=.~*#-]*\d)(?=[\w+/=.~*#-]*[A-Za-z])[\w+/=.~*#-]{16,}/.test(l) || /`|https?:\/\/|^\s*\||!\[|^#{1,6}\s/.test(l)) return blank(l)
     return l.replace(/^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|>\s?)/, blank)
       .replace(/\*\*|__|~~|\[\[|\]\]|(?<![\p{L}\p{N}])#[\p{L}\p{N}/_-]+|@\d{4}-\d{2}-\d{2}/gu, blank)
   }).join('\n')

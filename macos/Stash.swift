@@ -1206,6 +1206,17 @@ enum ClipRules {
     text.isEmpty || png && text.hasPrefix("http") && !text.contains(where: \.isWhitespace)
   }
 
+  /// Not to be sent to Claude, nor is the sentence after it ("it is … for now"). Wider than `secret`, which hides a clip: here a wrong
+  /// guess only leaves a sentence unchecked. Any long run with letters and digits, any sentence that names a password or key, with
+  /// a value in it or not, and the names that mean other things too (pin, token, pass, secret) with a value after them.
+  static func unsent(_ s: String) -> Bool {
+    let name = "(?i)(?<![a-z])(?:pass|pin|secret|token)s?(?:_\\w+)?(?![a-z])"
+    return secret(s) || ["(?=[A-Za-z+/=_.~-]*[0-9])(?=[0-9+/=_.~-]*[A-Za-z])[A-Za-z0-9+/=_.~-]{16,}",
+                         "(?i)pass(?:word|wort|code|phrase|wd)|kennwort|credential|(?<![a-z])pwd|(?:api|access|private|secret)[ _-]?key",
+                         name + "[\"']?\\s*(?:is\\b|was\\b|[=:])", name + ".*[0-9]"]
+      .contains { s.range(of: $0, options: .regularExpression) != nil }
+  }
+
   /// Looks like something not to show on screen: a one-time code, an API key or token, a private key, or a text with a key in it.
   static func secret(_ s: String) -> Bool {
     let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1795,9 +1806,9 @@ struct Hints {
     let known = judged
     judged = [:]
     for s in all where !old.contains(s) {
-      judged[s] = known[s] ?? (s.split(whereSeparator: \.isWhitespace).count >= 3 && Self.english(s) && !ClipRules.secret(s))   // a key never goes to Claude
+      judged[s] = known[s] ?? (s.split(whereSeparator: \.isWhitespace).count >= 3 && Self.english(s) && !ClipRules.unsent(s))   // a key never goes to Claude
     }
-    prose = Set(all.filter { judged[$0] == true })
+    prose = Set(all.enumerated().filter { i, s in judged[s] == true && !(i > 0 && ClipRules.unsent(all[i - 1])) }.map(\.element))
   }
 
   private func fresh(_ s: String) -> Bool { prose.contains(s) && !old.contains(s) && !asked.contains(s) }
@@ -2253,6 +2264,9 @@ enum Claude {
   }
 
   static func hint(_ sentence: String, before: String? = nil, habits: [String] = [], note: Bool = false) async throws -> Fix? {
+    // the one way out: whatever asks, a key does not go
+    guard !ClipRules.unsent(sentence), !ClipRules.unsent(before ?? "") else { return nil }
+    let habits = habits.filter { !ClipRules.unsent($0) }
     do { return try await ask(sentence, before: before, habits: habits, note: note) } catch { down = Date().addingTimeInterval(60); throw error }
   }
 
@@ -2885,16 +2899,18 @@ final class Writing {
   /// the text as it was and its changes; which of them are made is chosen in the popover.
   static func run(_ text: String) async -> WritingModel.State {
     guard canCheck() else { return .message(unavailable()) }
-    var fixes: [Fix] = [], failed: Error?
+    var fixes: [Fix] = [], failed: Error?, left = 0
     let all = Hints.sentences(text), known = shared?.habits ?? []
-    for (i, s) in all.enumerated() where !ClipRules.secret(s) {   // a key never goes to Claude
+    for (i, s) in all.enumerated() {
+      if ClipRules.unsent(s) || i > 0 && ClipRules.unsent(all[i - 1]) { left += 1; continue }   // a key never goes to Claude
       do {
-        guard let f = try await hint(s, before: i > 0 && !ClipRules.secret(all[i - 1]) ? all[i - 1] : nil, habits: known) else { continue }
+        guard let f = try await hint(s, before: i > 0 ? all[i - 1] : nil, habits: known) else { continue }
         fixes += (f.parts.isEmpty ? [f] : f.parts).map { var p = $0; p.sentence = s; return p }
       } catch { failed = error }
     }
     fixes = Hints.placed(text, fixes).map(\.fix)
     if let failed, fixes.isEmpty { return .message("The check failed: \(failed.localizedDescription)") }
+    if fixes.isEmpty, left > 0 { return .message("\(left == all.count ? "Not checked" : "Not all of it was checked"): it may hold a password or key, and those stay on this Mac.") }
     return fixes.isEmpty ? .message("Sounds native already.") : .result(text, fixes)
   }
 

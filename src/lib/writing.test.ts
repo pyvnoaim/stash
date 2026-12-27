@@ -62,3 +62,5 @@ assert.deepEqual(gapOf('it depends of.', 'it depends on it.'), { before: 'it dep
   assert.equal(p.indexOf('party'), t.indexOf('party'))
 }
 assert.equal(prose('the maps key is AIzaSyB12__kd93Jx81mQpZr7TtLw0aVb for now').trim(), '')
+assert.equal(prose('the key is q8Zr+1xT/9b**Lm4Vw7Y= for now').trim(), '')
+assert.notEqual(prose('call him @2026-12-28 about **the trip**').trim(), '')

@@ -1,338 +1,176 @@
-/* Bots: the owner's paper trading bots (~/dev/hyperevo), read through /api/bots. Every bot is a
-   character card: a face for its mood, HP for its money (it dies under $50), and a terminal strip
-   with its open trade or what it is waiting for. Closed lists finished trades, the log every move. */
-import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
-import { sides, censusProgress, ENOUGH, LIVE_TRADES, perTrade, shelfProgress, verdict, warning } from '../lib/bots'
-import type { Census, Progress, Shelf } from '../lib/bots'
+/* Bot: the owner's one paper trading bot (bot/solo.py), read through /api/bot. The wheel from Agents with its
+   eight steps, the coins it watches and how far each is from a trade, a chart, its money and its finished trades. */
+import { useEffect, useRef, useState } from 'react'
+import { CalendarX2, Calculator, Hand, LogOut, Radar, ShieldAlert, TrendingUp, Zap } from 'lucide-react'
+import { away, BAR, doing, gone, long, place, price, signed, stuck, tone, wayOut, WHY, type Coin, type Open, type Solo, type Step } from '../lib/bots.ts'
+import { Creature, Px, Wheel, type Cast } from './agents.tsx'
 
-type Pos = { side: number, entry: string, stop: string, since: number, upnl: number, size: number }
-type Bot = {
-  id: number, team?: 'slow' | 'fast', parent: number | null, gen: number, strategy: string, born: number, alive: boolean,
-  market: string, tf: string, risk: number, pos: Pos | null, pnl: number, trades: number, hist?: number[], money?: number,
-  avg?: number, last?: number | null, thought?: string | null, reason?: string, died?: number,
-}
-type Closed = { bot: number, market: string, side: number, open: number, close: number, entry: number, exit: number, pnl: number, reason: string }
-type Feed = { t: number, kind: 'open' | 'close' | 'birth' | 'death', bot: number, detail: string }
-type Data = { updated: number, prices?: number, bots: Bot[], trades: number, pnl: Record<string, [number, number][]>, feed: Feed[], closed?: Closed[], experiments?: { twinshelf?: Shelf, census?: Census } }
-
-/** Whether this account has bots: the sidebar shows the page only then (the server 404s for everyone else).
+/** Whether this account has the bot: the sidebar shows the page only then (the server 404s for everyone else).
     Asked again whenever signing in or out changes `auth`; offline keeps the last answer. */
 export function useHasBots(auth: unknown) {
   const [ok, setOk] = useState(false)
   useEffect(() => {
     let live = true
-    // 502 is the owner's route with the bots down: still theirs
-    void fetch('/api/bots', { cache: 'no-store' }).then((r) => r.ok || r.status === 502, () => null)
+    // 502 is the owner's route with the bot down: still theirs
+    void fetch('/api/bot', { cache: 'no-store' }).then((r) => r.ok || r.status === 502, () => null)
       .then((v) => { if (live && v !== null) setOk(v) })
     return () => { live = false }
   }, [auth])
   return ok
 }
 
-const NAMES: Record<string, string> = { trend: 'Trend', meanrev: 'Mean reversion', breakout: 'Breakout', funding: 'Funding', scanner: 'Scanner', random: 'Random (control)' }
-const DEATHS: Record<string, string> = { broke: 'lost half its money', inactive: 'stopped trading', neg_expectancy: 'lost on average', cap: 'was pushed out by a better bot', worse_than_random: 'did no better than random', retired: 'traded a timeframe the team dropped' }
-const REASONS: Record<string, string> = { tp: 'hit target', stop: 'hit stop', flip: 'turned around', rotate: 'rotated', death: 'bot died', halt: 'coin halted', end: 'ended' }
-const SORTS = { win: 'Biggest win', loss: 'Biggest loss', hp: 'Lowest HP', trades: 'Most trades', new: 'Newest', old: 'Oldest' }
-type Sort = keyof typeof SORTS
-type Tab = 'alive' | 'trading' | 'dead' | 'closed'
+const STEPS: Cast<Step> = {
+  scan: { name: 'Scanner', color: '#8a55e0', icon: Radar, wears: <><Px c="#6b5444" r={[[-24, -20, 48, 5], [-14, -32, 28, 12]]} /><Px c="#8a55e0" r={[[-14, -23, 28, 4]]} /></> },
+  signal: { name: 'Signal', color: '#3b74ea', icon: TrendingUp, wears: <><Px c="#b9c2cc" r={[[-23, -24, 46, 14]]} /><Px c="#6cc6e0" r={[[-19, -21, 15, 8], [4, -21, 15, 8]]} /></> },
+  check: { name: 'Doubter', color: '#6d7889', icon: Hand, wears: <Px c="#7c2622" r={[[-15, -12, 12, 3], [-15, -1, 12, 3], [-15, -9, 3, 8], [-6, -9, 3, 8], [3, -12, 12, 3], [3, -1, 12, 3], [3, -9, 3, 8], [12, -9, 3, 8], [-3, -8, 6, 3]]} /> },
+  size: { name: 'Sizer', color: '#a9770f', icon: Calculator, wears: <Px c="#f0c419" r={[[-2, -34, 4, 14], [-22, -34, 44, 4], [-26, -28, 12, 4], [14, -28, 12, 4]]} /> },
+  trade: { name: 'Trader', color: '#d9642b', icon: Zap, wears: <><Px c="#f0b429" r={[[-25, -20, 50, 5], [-18, -31, 36, 11]]} /><Px c="#c98a12" r={[[-3, -35, 6, 15]]} /></> },
+  stop: { name: 'Stop guard', color: '#d0404b', icon: ShieldAlert, wears: <><Px c="#2a4da8" r={[[-20, -30, 40, 10]]} /><Px c="#172f6b" r={[[-24, -20, 48, 5]]} /><Px c="#f0c419" r={[[-4, -29, 8, 8]]} /></> },
+  exit: { name: 'Way out', color: '#21935f', icon: LogOut, wears: <><Px c="#f0c419" r={[[-18, -22, 36, 7], [-18, -30, 7, 8], [-4, -32, 8, 10], [11, -30, 7, 8]]} /><Px c="#df4a55" r={[[-2, -20, 4, 4]]} /></> },
+  day: { name: 'Day limit', color: '#cb4596', icon: CalendarX2, wears: <Px c="#cb4596" r={[[-24, -21, 42, 6], [-20, -28, 32, 8], [-6, -33, 5, 5]]} /> },
+}
+const COLORS: Record<string, string> = { BTC: '#c9731a', ETH: '#5b6bd0', SOL: '#8b56e0' }
 
-const color = (s: string) => `var(--bt-${s})`
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
-const signed = (v: number) => (v > 0.004 ? '+' : v < -0.004 ? '−' : '') + usd.format(Math.abs(v))
-const tone = (v: number) => (v > 0.004 ? 'up' : v < -0.004 ? 'down' : '')
 const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
-const secs = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
 const day = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
-/** exact length: 35m, 1h 25m, 2d 4h */
-const span = (ms: number) => {
-  const m = Math.max(0, Math.round(ms / 6e4)), h = Math.floor(m / 60), d = Math.floor(h / 24)
-  return d >= 2 ? `${d}d ${h % 24}h` : h ? `${h}h${m % 60 ? ` ${m % 60}m` : ''}` : `${m}m`
+const when = (t: number) => `${day(t)}, ${clock(t)}`
+const Mark = ({ coin }: { coin: string }) => <i className="bt-mark" style={{ background: COLORS[coin] ?? 'var(--muted)' }} aria-hidden="true">{coin[0]}</i>
+
+/** The element's width, so that a chart's text keeps its size on every screen. */
+function useWidth() {
+  const ref = useRef<HTMLDivElement>(null), [w, setW] = useState(0)
+  useEffect(() => {
+    const o = new ResizeObserver(([e]) => setW(e.contentRect.width))
+    if (ref.current) o.observe(ref.current)
+    return () => o.disconnect()
+  }, [])
+  return [ref, w] as const
 }
-/** same bot, same name, forever */
-function botName(id: number) {
-  const C = 'bdfgklmnprstvz', V = 'aeiou'
-  let h = (id * 2654435761) >>> 0
-  const pick = (s: string) => { const ch = s[h % s.length]; h = Math.floor(h / s.length) ^ (h >>> 7); return ch }
-  return pick(C).toUpperCase() + pick(V) + pick(C) + pick(V) + (h % 3 ? '' : pick(C))
+
+/** 4-hour candles with the prices that matter: where it would open a trade, or where the open one ends. */
+function Chart({ name, c, open }: { name: string, c: Coin, open?: Open }) {
+  const [ref, w] = useWidth(), [at, setAt] = useState<number | null>(null)
+  const H = 340, R = 62, k = c.candles.slice(w < 560 ? -45 : -90)
+  const out = open ? wayOut(open, c) : null
+  const lines: [string, number, string][] = open
+    ? [[open.side > 0 ? 'Bought' : 'Sold short', open.entry, '--fg'], ['Stop', open.stop, '--red'], ...(out === null ? [] : [['Way out', out, '--bt-up'] as [string, number, string]])]
+    : [['Buys above', c.high, '--bt-up'], ['Short below', c.low, '--red']]
+  const all = [c.px, ...lines.map((l) => l[1]), ...k.flatMap((x) => [x[2], x[3]])], lo = Math.min(...all), hi = Math.max(...all)
+  const bw = (w - R) / (k.length + 1), x = (i: number) => (i + 0.5) * bw, y = (v: number) => 24 + ((hi - v) / (hi - lo || 1)) * (H - 74)
+  const h = at === null ? null : k[at]
+  // labels of lines that nearly touch would cover each other: the lower one goes under its line
+  const order = lines.map((l) => l[1]).sort((a, b) => b - a)
+  return (
+    <section className="ag-box" aria-label={`${name} chart`}>
+      <div className="ag-bar"><h2><Mark coin={name} />{name}</h2><span>{h ? `${when(h[0] + BAR)}: closed at ${price(h[4])}, between ${price(h[3])} and ${price(h[2])}` : `4-hour candles, last ${Math.round((k.length * 4) / 24)} days`}</span></div>
+      <div ref={ref} className="bt-chart">
+        {w > 0 && k.length > 0 && <svg width={w} height={H} role="img" aria-label={`${name} at ${price(c.px)}. ${lines.map((l) => `${l[0]} ${price(l[1])}`).join(', ')}.`}
+          onPointerMove={(e) => { const i = Math.floor((e.clientX - e.currentTarget.getBoundingClientRect().left) / bw); setAt(i >= 0 && i < k.length ? i : null) }} onPointerLeave={() => setAt(null)}>
+          {h && <rect x={x(at!) - bw / 2} width={bw} y="0" height={H - 24} className="bt-at" />}
+          {k.map((b, i) => <g key={b[0]} className={b[4] >= b[1] ? 'up' : 'down'}>
+            <path d={`M${x(i)} ${y(b[2])}V${y(b[3])}`} stroke="currentColor" /><rect x={x(i) - bw * 0.34} width={bw * 0.68} y={y(Math.max(b[1], b[4]))} height={Math.max(1, Math.abs(y(b[1]) - y(b[4])))} fill="currentColor" />
+          </g>)}
+          {k.map((b, i) => new Date(b[0]).getHours() < 4 && new Date(b[0]).getDate() % 3 === 0 && x(i) > 20 && x(i) < w - R - 20 && <text key={b[0]} x={x(i)} y={H - 6} textAnchor="middle">{day(b[0])}</text>)}
+          {lines.map(([n, v, color]) => <g key={n} style={{ color: `var(${color})` }}>
+            <path d={`M0 ${y(v)}H${w - R}`} stroke="currentColor" strokeDasharray="5 5" /><text x="2" y={y(v) + (v === order[0] ? -7 : 17)} className="bt-line">{n} {price(v)}</text>
+          </g>)}
+          <path d={`M${x(k.length - 1)} ${y(c.px)}H${w - R}`} stroke="var(--fg)" /><rect x={w - R + 2} y={y(c.px) - 12} width={R - 2} height="24" rx="7" fill="var(--fg)" /><text x={w - R / 2 + 1} y={y(c.px) + 4.5} textAnchor="middle" className="bt-now">{price(c.px)}</text>
+        </svg>}
+      </div>
+    </section>
+  )
 }
-const money = (b: Bot) => b.money ?? 100 + b.pnl
-/** a bot dies at $50, so $100 is full and $50 is zero */
-const hp = (b: Bot) => Math.max(0, Math.min(100, Math.round((money(b) - 50) * 2)))
-const tag = (b: Bot) => (b.team === 'fast' ? `#F${b.id - 100000}` : `#${b.id}`)
-/** the bots date everything by the start of a candle, but act at its end */
-const step = (b?: Bot) => (b?.team === 'fast' ? 3e5 : 36e5)
-function face(b: Bot) {
-  if (!b.alive) return '[x_x]'
-  if (hp(b) < 30) return '[>_<]'
-  if (b.pos) return b.pos.upnl > 0 ? '[^_^]' : '[o_o]'
-  if (b.pnl >= 10) return '[$_$]'
-  if (b.pnl <= -5) return '[;_;]'
-  return '[-_-]'
+
+function Money({ s }: { s: Solo }) {
+  const [ref, w] = useWidth(), H = 200, R = 62, e = s.equity
+  const vs = [s.begin, ...e.map((p) => p[1])], lo = Math.min(...vs) - 0.5, hi = Math.max(...vs) + 0.5, a = e[0]?.[0] ?? 0, b = e[e.length - 1]?.[0] ?? 0
+  const x = (t: number) => ((t - a) / (b - a || 1)) * (w - R - 6), y = (v: number) => 12 + ((hi - v) / (hi - lo)) * (H - 50), p = e.map((q) => `${x(q[0]).toFixed(1)},${y(q[1]).toFixed(1)}`).join(' ')
+  return (
+    <section className="ag-box" aria-label="Money">
+      <div className="ag-bar"><h2>Money</h2><span>Since {day(s.start)}</span></div>
+      <div ref={ref} className="bt-chart">
+        {e.length < 3 ? <p className="muted">The line starts after three hours.</p> : w > 0 && <svg width={w} height={H} role="img" aria-label={`From ${usd.format(s.begin)} to ${usd.format(s.money)}`}>
+          <path d={`M0 ${y(s.begin)}H${w - R}`} stroke="var(--line)" strokeDasharray="5 5" />
+          {Math.abs(y(s.begin) - y(s.money)) > 20 && <text x={w - R / 2 + 1} y={y(s.begin) + 4.5} textAnchor="middle">${s.begin}</text>}
+          <polyline points={p} fill="none" stroke="var(--fg)" strokeWidth="2" strokeLinejoin="round" />
+          <rect x={w - R + 2} y={y(s.money) - 12} width={R - 2} height="24" rx="7" fill="var(--fg)" /><text x={w - R / 2 + 1} y={y(s.money) + 4.5} textAnchor="middle" className="bt-now">{usd.format(s.money)}</text>
+          <text x="0" y={H - 6}>{when(a)}</text><text x={w - R - 6} y={H - 6} textAnchor="end">Now</text>
+        </svg>}
+      </div>
+    </section>
+  )
 }
-/** onGone: this account has no bots (a page restored after another account used this browser). */
+
+/** onGone: this account has no bot (a page restored after another account used this browser). */
 export function BotsSheet({ onGone }: { onGone: () => void }) {
-  const [data, setData] = useState<Data & { at: number } | null>(null)
+  const [got, setGot] = useState<{ s: Solo, at: number } | null>(null)
   const [down, setDown] = useState(false)
-  const [tab, setTab] = useState<Tab>('alive')
-  const [team, setTeam] = useState<'all' | 'slow' | 'fast'>('all')
-  const [strat, setStrat] = useState('')
-  const [sort, setSort] = useState<Sort>('win')
-  const [focus, setFocus] = useState<number | null>(null)
+  const [step, setStep] = useState<string | null>(null)
+  const [picked, setPicked] = useState<string | null>(null)
   useEffect(() => {
     let live = true
-    const load = () => fetch('/api/bots', { cache: 'no-store' })
+    const load = () => fetch('/api/bot', { cache: 'no-store' })
       .then((r) => { if (r.status === 404 || r.status === 401) { onGone(); throw new Error('gone') } return r.ok ? r.json() : Promise.reject(new Error(String(r.status))) })
-      .then((d: Data) => { if (live) { setData({ ...d, at: Date.now() }); setDown(false) } }, () => live && setDown(true))
+      .then((s: Solo) => { if (live) { setGot({ s, at: Date.now() }); setDown(false) } }, () => live && setDown(true))
     void load()
-    // open trades are repriced every 15 seconds; a hidden tab skips the turn
+    // it writes its page every 20 seconds; a hidden tab skips the turn
     const t = setInterval(() => { if (document.visibilityState === 'visible') void load() }, 15_000)
     return () => { live = false; clearInterval(t) }
   }, [onGone])
-  const byId = useMemo(() => new Map((data?.bots ?? []).map((b) => [b.id, b])), [data])
-  if (!data) {
-    return <section className="sheet" aria-label="Bots"><div className="plain"><div><h1>Bots</h1>
-      <p>{down ? 'The bots are not answering. Stash keeps trying.' : 'Loading the bots…'}</p></div></div></section>
+  const s = got?.s, names = s ? Object.keys(s.coins) : []
+  if (!s || !names.length) {
+    return <section className="sheet" aria-label="Bot"><div className="plain"><div><h1>Bot</h1>
+      <p>{down || got ? 'The bot is not answering. Stash keeps trying.' : 'Loading the bot…'}</p></div></div></section>
   }
-  const now = data.updated, x = data.experiments
-  // prices come every 15 seconds: ten minutes without one, and the bots are stuck though their page answers
-  const fresh = Math.max(data.prices ?? 0, now), stale = data.at - fresh > 6e5
-  const scores = { slow: perTrade(data.bots, 'slow'), fast: perTrade(data.bots, 'fast') }
-  const alive = data.bots.filter((b) => b.alive), trading = alive.filter((b) => b.pos)
-  // live, from every bot the team ever had (the dead with their final money), not the hourly snapshot
-  const teamPnl = (t: string) => data.bots.filter((b) => (b.team ?? 'slow') === t).reduce((s, b) => s + b.pnl, 0)
-  const total = teamPnl('slow') + teamPnl('fast')
-  const rand = scores.fast.get('random'), bar = rand && rand.n >= ENOUGH ? rand.avg : null
-  const inTrades = trading.reduce((s, b) => s + (b.pos?.size ?? 0), 0)
-  const side = sides(alive)
-  const fits = (b: Bot) => (team === 'all' || (b.team ?? 'slow') === team) && (!strat || b.strategy === strat)
-  const order: Record<Sort, (a: Bot, b: Bot) => number> = {
-    win: (a, b) => b.pnl - a.pnl, loss: (a, b) => a.pnl - b.pnl, hp: (a, b) => hp(a) - hp(b),
-    trades: (a, b) => b.trades - a.trades, new: (a, b) => b.born - a.born, old: (a, b) => a.born - b.born,
-  }
-  const bots = data.bots.filter((b) => fits(b) && (tab === 'dead' ? !b.alive : b.alive && (tab === 'alive' || b.pos))).sort(order[sort]).slice(0, 150)
-  const tabs: [Tab, string, number][] = [['alive', 'Alive', alive.length], ['trading', 'Trading', trading.length], ['dead', 'Dead', data.bots.length - alive.length], ['closed', 'Closed', data.trades]]
+  const late = stuck(s, got.at), bad = down || late, lit = bad ? '' : s.open.length ? 'stop exit' : 'scan'
+  const coin = picked && s.coins[picked] ? picked : s.open[0]?.coin ?? names[0]
+  const shown = (step ?? (s.open.length ? 'stop' : 'scan')) as Step, total = s.money - s.begin, today = s.money - s.day
   return (
-    <section className="sheet" aria-label="Bots"><div className="sheet-scroll scroll"><div className="bt">
-      <div className="subs-head">
-        <div>
-          <h1>Bots</h1>
-          <p className="subs-total"><b className={tone(total)}>{signed(total)}</b> since the start · {usd.format(alive.reduce((s, b) => s + money(b), 0))} paper money · {usd.format(inTrades)} in trades</p>
-        </div>
-        <span className={'bt-updated ' + (down || stale ? 'down' : 'muted')}>{down || stale ? '' : 'Paper money on real Hyperliquid prices · '}{down ? 'The bots are not answering right now' : stale ? `No new prices since ${day(fresh) === day(data.at) ? '' : day(fresh) + ', '}${clock(fresh)}. The bots may be stuck.` : `prices ${data.prices && data.prices > now ? secs(data.prices) : clock(now)}`}</span>
+    <section className="sheet" aria-label="Bot"><div className="sheet-scroll scroll"><div className="ag bt">
+      <header className="ag-head">
+        <div><h1>Bot</h1><p className={bad ? 'down' : 'muted'}>{down ? 'The bot is not answering right now' : late ? `No new prices since ${when(s.beat ?? s.start)}. The bot may be stuck.` : 'Paper money on real Hyperliquid prices'}</p></div>
+        <dl>
+          <div className="big"><dt>Money, from {usd.format(s.begin)}</dt><dd>{usd.format(s.money)}</dd></div>
+          <div><dt>Since {day(s.start)}</dt><dd className={tone(total)}>{signed(total)}</dd></div>
+          <div><dt>Today</dt><dd className={tone(today)}>{signed(today)}</dd></div>
+          <div><dt>Trades won</dt><dd>{s.n ? `${s.won} of ${s.n}` : 'None yet'}</dd></div>
+        </dl>
+      </header>
+      <div className="ag-two">
+        <section className="ag-box" aria-label="What it is doing">
+          <div className="ag-bar"><h2>{bad ? 'Not working' : s.open.length ? `In ${s.open.length === 1 ? 'a trade' : `${s.open.length} trades`}` : 'Waiting for a breakout'}</h2><span>Next decision at {clock(s.next)}</span></div>
+          <Wheel cast={STEPS} lit={lit} share={gone(s, got.at)} label="Solo" pick={step} onPick={setStep} />
+          <div className="ag-now" aria-live="polite"><div key={shown}><svg viewBox="-34 -38 68 62" aria-hidden="true"><Creature wears={STEPS[shown].wears} /></svg><p><b>{STEPS[shown].name}</b><small>{doing(shown, s, clock)}</small></p></div></div>
+        </section>
+        <section className="ag-box bt-coins" aria-label="The coins it watches">
+          <div className="ag-bar"><h2>What it watches</h2><span>Click one for its chart</span></div>
+          {names.map((n) => {
+            const c = s.coins[n], p = s.open.find((o) => o.coin === n), last = s.checks.find((x) => x.coin === n)
+            return (
+              <button key={n} type="button" className="bt-coin" aria-pressed={coin === n} onClick={() => setPicked(n)}>
+                <span className="bt-row"><Mark coin={n} /><b>{n}</b><span>{price(c.px)}</span>{p && <b className={tone(p.pnl)}>{signed(p.pnl)}</b>}</span>
+                {p ? <small>{long(p)} since {when(p.open_t)}, {usd.format(p.sz * p.now)} at {price(p.entry)}. Stop at {price(p.stop)}, {away(c.px, p.stop)} from here.</small> : <>
+                  <span className="bt-range" aria-hidden="true"><i style={{ left: `${place(c) * 100}%` }} /></span>
+                  <span className="bt-ends"><small>Short below {price(c.low)}<br />{away(c.px, c.low)}</small><small>Buys above {price(c.high)}<br />{away(c.px, c.high)}</small></span>
+                </>}
+                {last && <small>{clock(last.bar + BAR)}: {last.said}</small>}
+              </button>
+            )
+          })}
+        </section>
       </div>
-      {alive.length > 0 && <section className="group bt-sides" aria-label="Living bots in plus and in minus">
-        <div>
-          <span><b className={side.up.n ? 'up' : ''}>{side.up.n} in plus</b><small>{signed(side.up.sum)} together</small></span>
-          {side.even > 0 && <span><b className="muted">{side.even} at zero</b><small>No trade yet, or even</small></span>}
-          <span><b className={side.down.n ? 'down' : ''}>{side.down.n} in minus</b><small>{signed(side.down.sum)} together</small></span>
-        </div>
-        <i aria-hidden="true">{([[side.up.n, '--bt-up'], [side.even, '--line'], [side.down.n, '--red']] as const).map(([n, c]) => n > 0 && <u key={c} style={{ flex: n, background: `var(${c})` }} />)}</i>
-      </section>}
-      {(x?.twinshelf || x?.census) && <div>
-        <h2 className="bt-h">Experiments</h2>
-        <div className="group bt-teams">
-          {x.twinshelf && <Experiment name="Twin Shelf" about="Patient orders on quiet stock markets" p={shelfProgress(x.twinshelf, data.at)} />}
-          {x.census && <Experiment name="The Census" about="Which kind of trader makes money" p={censusProgress(x.census, data.at)} />}
-        </div>
-      </div>}
-      <div className="group bt-teams">
-        {([['slow', 'Slow team', '1h and 4h candles, up to 5% risk, 3x'], ['fast', 'Fast team', '15m candles, up to 10% risk, 5x']] as const).map(([t, n, what]) => (
-          <div key={t} className="srow">
-            <span className="lbl">{n}<small>{data.bots.filter((b) => (b.team ?? 'slow') === t && b.alive).length} alive · {what}</small></span>
-            <b className={'bt-tpnl ' + tone(teamPnl(t))}>{signed(teamPnl(t))}</b>
-          </div>
-        ))}
-      </div>
-      <table className="bt-vs">
-        <caption>Average per finished trade, against bots that flip a coin</caption>
-        <thead><tr><th scope="col">Strategy</th><th scope="col">Slow</th><th scope="col">Fast</th></tr></thead>
-        <tbody>{Object.keys(NAMES).map((k) => (
-          <tr key={k}><th scope="row">{NAMES[k]}</th>{(['slow', 'fast'] as const).map((t) => {
-            const s = scores[t].get(k), v = verdict(scores[t], k)
-            return <td key={t} className={s && s.n >= ENOUGH ? '' : 'muted'}>{s ? <>{signed(s.avg)}<small className={v.startsWith('ahead') ? 'up' : v.startsWith('behind') ? 'down' : ''}>{s.n} {s.n === 1 ? 'trade' : 'trades'} · {v}</small></> : '–'}</td>
-          })}</tr>
-        ))}</tbody>
-      </table>
-      <Race bots={alive.filter(fits)} now={now} focus={focus} setFocus={setFocus} />
-      <p className="muted bt-note">Only living bots are drawn. The {data.bots.length - alive.length} dead ones made <span>{signed(data.bots.reduce((s, b) => s + (b.alive ? 0 : b.pnl), 0))}</span> of the <span>{signed(total)}</span>.</p>
-      <div className="bt-controls">
-        <div className="seg" role="radiogroup" aria-label="Show">{tabs.map(([k, l, n]) => (
-          <button key={k} type="button" role="radio" aria-checked={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l} <span className="bt-n">{n.toLocaleString('en-US')}</span></button>
-        ))}</div>
-        <div className="bt-filters">
-        <div className="seg" role="radiogroup" aria-label="Team">{(['all', 'slow', 'fast'] as const).map((k) => (
-          <button key={k} type="button" role="radio" aria-checked={team === k} className={team === k ? 'on' : ''} onClick={() => setTeam(k)}>{k[0].toUpperCase() + k.slice(1)}</button>
-        ))}</div>
-        {/* a pill that shows its choice; the real select sits over it, invisible, so the menu stays native */}
-        <label className="bt-pick"><span className="muted">Strategy</span>{strat ? NAMES[strat] : 'All'}<ChevronDown size={14} strokeWidth={2} aria-hidden />
-          <select value={strat} onChange={(e) => setStrat(e.target.value)} aria-label="Strategy">
-            <option value="">All</option>{Object.entries(NAMES).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
-        <label className="bt-pick"><span className="muted">Sort</span>{SORTS[sort]}<ChevronDown size={14} strokeWidth={2} aria-hidden />
-          <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
-            {Object.entries(SORTS).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
-        </div>
-      </div>
-      <div className="bt-split">
-        <div>
-          {tab === 'closed' ? <ClosedList data={data} byId={byId} fits={fits} sort={sort} />
-            : bots.length ? <div className="bt-grid">{bots.map((b) => <Card key={b.id} b={b} now={now} bar={bar} onFocus={setFocus} />)}</div>
-              : <p className="muted">{{ alive: 'No bots alive. Extinct strategies come back every week.', trading: 'Nobody is in a trade right now.', dead: 'Nobody has died yet. A bot dies the moment its money drops under $50, after 30 trades with a loss on average, or after 14 days without one. The fast team also has to beat the random bots after 15.', closed: '' }[tab]}</p>}
-        </div>
-        <aside className="bt-log" aria-label="Live log">
-          <h2>Live log</h2>
-          {data.feed.length ? [...data.feed].map((e) => ({ ...e, t: e.t + step(byId.get(e.bot)) })).sort((a, b) => b.t - a.t).map((e, i) => <LogLine key={i} e={e} byId={byId} now={now} />) : <p className="muted">Quiet so far.</p>}
-        </aside>
+      <Chart name={coin} c={s.coins[coin]} open={s.open.find((o) => o.coin === coin)} />
+      <div className="ag-two">
+        <Money s={s} />
+        <section className="ag-box" aria-label="Finished trades">
+          <div className="ag-bar"><h2>Finished trades</h2>{s.n > 0 && <span>{s.n}</span>}</div>
+          {s.trades.length > 0 && <ol className="bt-trades scroll" tabIndex={0} aria-label="Newest first">
+            {s.trades.map((t) => <li key={t.id}><Mark coin={t.coin} /><span><b>{t.coin} {long(t).toLowerCase()}</b><small>{when(t.close_t)}. {WHY[t.why] ?? t.why}</small></span><b className={tone(t.pnl)}>{signed(t.pnl)}</b></li>)}
+          </ol>}
+          <p className="muted bt-note">{s.n ? '' : 'None yet. '}Expect three or four a month. On past prices one in three won, up to 14 lost in a row, and a few big winners paid for the rest.</p>
+        </section>
       </div>
     </div></div></section>
-  )
-}
-
-function Experiment({ name, about, p }: { name: string, about: string, p: Progress }) {
-  return (
-    <div className="srow bt-exp">
-      <span className="lbl">{name}<small>{about}</small></span>
-      <span className="bt-exp-v"><b className={p.tone}>{p.value}</b><small className="muted">{p.what}</small></span>
-      <span className="bt-exp-bar" role="progressbar" aria-label={`${name} progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p.done * 100)}><i style={{ width: `${p.done * 100}%` }} /></span>
-      <small className={'bt-exp-f ' + (p.bad ? 'down' : 'muted')}>{p.facts}</small>
-    </div>
-  )
-}
-
-function Card({ b, now, bar, onFocus }: { b: Bot, now: number, bar: number | null, onFocus: (id: number | null) => void }) {
-  const v = hp(b), low = b.alive && v < 30, warn = b.alive ? warning(b, now, bar) : ''
-  const [state, cls] = !b.alive ? ['dead', 'bad'] : b.pos ? ['in a trade', 'on'] : low || warn.startsWith('doomed') ? ['near death', 'bad'] : ['waiting', '']
-  const who = `${botName(b.id).toLowerCase()}@${b.team ?? 'slow'}`
-  const prompt = (cmd: string) => <div><span className="muted">{who} $</span> {cmd}</div>
-  const n = Math.round(v / 10)
-  const sub = `${tag(b)} ${NAMES[b.strategy] ?? b.strategy}${b.gen ? ', gen ' + b.gen : ''}${b.parent ? ', child of ' + botName(b.parent) : ''}`
-  const p = b.pos
-  return (
-    <article className={'bt-card' + (b.alive ? '' : ' dead')} style={{ ['--c' as string]: color(b.strategy) }} onPointerEnter={() => onFocus(b.id)} onPointerLeave={() => onFocus(null)}>
-      <div className="bt-top">
-        <span className={'bt-state ' + cls}>● {state}</span>
-        <span className={'bt-pnl ' + tone(b.pnl)}>{signed(b.pnl)}</span>
-        <span className="bt-face">{face(b)}</span>
-        <span className="bt-name"><span>{botName(b.id)}</span>{b.team === 'fast' && <span className="bt-fast">fast</span>}</span>
-        <span className="bt-sub muted" title={sub}>{sub}</span>
-        {b.alive && <span className={'bt-hp' + (low ? ' low' : '')}>HP <span className="bt-meter">{'█'.repeat(n)}<i>{'█'.repeat(10 - n)}</i></span> {v}</span>}
-      </div>
-      <div className="bt-term">
-        {!b.alive ? <>{prompt('exit')}<div className="muted">{DEATHS[b.reason ?? ''] ?? 'died'}{b.died ? `, ${span(now - b.died)} ago` : ''}</div></>
-          : p ? <>
-            {prompt('status')}
-            <div><span className={tone(p.upnl)}>●</span> {p.side > 0 ? 'long' : 'short'} {b.market} {usd.format(p.size)} @ {(p.size / Math.max(1, money(b))).toFixed(1)}x</div>
-            <div className="muted">  entry {p.entry}{p.stop === p.entry ? '  stop at entry' : <>{'\n'}  stop  {p.stop}</>}</div>
-            <div className="muted">  pnl <span className={tone(p.upnl)}>{signed(p.upnl)}</span>  open {span(now - p.since)}</div>
-          </> : <>{prompt('think')}<div className="bt-text">{b.thought || 'Waiting for my setup.'}</div></>}
-        {warn && <div className="bt-warn">! {warn}</div>}
-      </div>
-      <div className="bt-stats">
-        <div><small>Cash</small><b>{usd.format(money(b))}</b></div><div><small>Risk</small><b>{(b.risk * 100).toFixed(1)}%</b></div>
-        <div><small>Speed</small><b>{b.tf}</b></div><div><small>Trades</small><b>{b.trades}{b.alive && b.strategy !== 'random' && <span className="muted" title={`Real money needs ${LIVE_TRADES} trades, and a better average than the random bots`}>/{LIVE_TRADES}</span>}</b></div>
-      </div>
-    </article>
-  )
-}
-
-function ClosedList({ data, byId, fits, sort }: { data: Data, byId: Map<number, Bot>, fits: (b: Bot) => boolean, sort: Sort }) {
-  const now = data.updated
-  const by: Partial<Record<Sort, (a: Closed, b: Closed) => number>> = { win: (a, b) => b.pnl - a.pnl, loss: (a, b) => a.pnl - b.pnl, old: (a, b) => a.close - b.close }
-  const rows = (data.closed ?? []).filter((t) => { const b = byId.get(t.bot); return b && fits(b) }).sort(by[sort] ?? ((a, b) => b.close - a.close))
-  if (!rows.length) return <p className="muted">No finished trades yet. They show up here the moment a bot closes one.</p>
-  const won = rows.filter((t) => t.pnl > 0).length, sum = rows.reduce((s, t) => s + t.pnl, 0)
-  return <>
-    <p className="bt-tsum muted"><b>{rows.length}</b> trades · <b>{Math.round(won / rows.length * 100)}%</b> won · total <b className={tone(sum)}>{signed(sum)}</b>{data.trades > data.closed!.length && <> · from the newest {data.closed!.length} of {data.trades.toLocaleString('en-US')}, since {day(Math.min(...data.closed!.map((t) => t.close)))}</>}</p>
-    <div className="group bt-list">{rows.map((t, i) => {
-      const b = byId.get(t.bot)!, s = step(b), close = t.close + s
-      const why = t.reason === 'stop' && t.pnl > 0 ? 'locked profit' : REASONS[t.reason] ?? t.reason
-      return (
-        <div key={i} className="bt-row" style={{ ['--c' as string]: color(b.strategy) }}>
-          <span className="bt-rface">{face(b)}</span>
-          <span className="bt-rwho"><b>{botName(t.bot)}</b>{b.team === 'fast' && <span className="bt-fast">fast</span>}
-            <small className="muted">{t.side > 0 ? 'long' : 'short'} {t.market} · {why} · took {span(t.close - t.open)}</small></span>
-          <span className="bt-rpx muted"><small>{(+t.entry).toPrecision(5)} → {(+t.exit).toPrecision(5)}</small>
-            <small>{clock(t.open + s)} → {clock(close)}{day(close) !== day(now - 1) ? ', ' + day(close) : ''}</small></span>
-          <span className={'bt-rpnl ' + tone(t.pnl)}>{signed(t.pnl)}</span>
-        </div>
-      )
-    })}</div>
-  </>
-}
-
-function LogLine({ e, byId, now }: { e: Feed, byId: Map<number, Bot>, now: number }) {
-  const b = byId.get(e.bot), name = <b>{b ? botName(b.id) : `#${e.bot}`}</b>
-  let what: React.ReactNode = null, v = ''
-  if (e.kind === 'open') what = <>{name} opened {e.detail}</>
-  else if (e.kind === 'close') {
-    const [mk, pnl, reason] = e.detail.split(' ')
-    what = <>{name} closed {mk} <span className="muted">({REASONS[reason] ?? reason})</span></>
-    v = signed(+pnl)
-  } else if (e.kind === 'birth') what = b?.parent ? <>{name} was born, child of {botName(b.parent)}</> : <>{name} joined</>
-  else what = <>{name} {DEATHS[e.detail] ?? 'died'}</>
-  return <div className="bt-line"><time className="muted">{day(e.t) === day(now - 1) ? clock(e.t) : day(e.t)}</time><span>{what}</span><span className={tone(+v.replace(/[^\d.-]/g, '') * (v.startsWith('−') ? -1 : 1))}>{v}</span></div>
-}
-
-/** Every bot's money over time, one line each, hourly; the three leaders named at the end. */
-function Race({ bots, now, focus, setFocus }: { bots: Bot[], now: number, focus: number | null, setFocus: (id: number | null) => void }) {
-  // a callback ref: the empty note and the chart swap places, and the observer has to follow the one shown
-  const [el, setEl] = useState<HTMLElement | null>(null)
-  const [w, setW] = useState(800)
-  const [tip, setTip] = useState<{ x: number, y: number, text: string } | null>(null)
-  useEffect(() => {
-    if (!el) return
-    const ro = new ResizeObserver(() => setW(el.clientWidth))
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [el])
-  const lines = bots.filter((b) => (b.hist?.length ?? 0) > 1)
-  if (!lines.length) return <p className="muted bt-race-empty" ref={setEl}>The race starts after the bots' first full hour. Each bot becomes a line here.</p>
-  const H = w < 600 ? 220 : 300, L = 44, R = w < 600 ? 96 : 140, T = 10, B = 22
-  const n = Math.max(...lines.map((b) => b.hist!.length))
-  const all = lines.flatMap((b) => b.hist!)
-  let lo = Math.min(100, ...all), hi = Math.max(100, ...all)
-  const pad = Math.max(1, (hi - lo) * 0.06); lo -= pad; hi += pad
-  const x = (i: number) => L + (w - L - R) * i / (n - 1), y = (v: number) => T + (H - T - B) * (1 - (v - lo) / (hi - lo))
-  const t0 = now - (n - 1) * 36e5
-  const raw = (hi - lo) / 4, p10 = 10 ** Math.floor(Math.log10(raw)), f = raw / p10
-  const stepY = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p10
-  const ticks: number[] = []
-  for (let v = Math.ceil(lo / stepY) * stepY; v <= hi; v += stepY) ticks.push(v)
-  const lead = [...lines].sort((a, b) => b.pnl - a.pnl).slice(0, 3)
-  const tags = lead.map((b) => ({ b, y: y(b.hist!.at(-1)!) })).sort((a, c) => a.y - c.y)
-  for (let i = 1; i < tags.length; i++) tags[i].y = Math.max(tags[i].y, tags[i - 1].y + 16)
-  const move = (ev: React.PointerEvent) => {
-    const r = el!.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top
-    const i = Math.round((px - L) / (w - L - R) * (n - 1))
-    let best: Bot | null = null, val = 0, dist = 1e9
-    for (const b of lines) {
-      const v = b.hist![i - (n - b.hist!.length)]
-      if (v === undefined) continue
-      const d = Math.abs(y(v) - py)
-      if (d < dist) { dist = d; best = b; val = v }
-    }
-    if (!best || dist > 40) { setFocus(null); setTip(null); return }
-    setFocus(best.id)
-    setTip({ x: px, y: py, text: `${botName(best.id)} ${usd.format(val)} · ${day(t0 + i * 36e5)} ${clock(t0 + i * 36e5)}` })
-  }
-  return (
-    <div className={'bt-race' + (focus !== null ? ' focus' : '')} ref={setEl} style={{ height: H }}>
-      <svg width={w} height={H} role="img" aria-label={`Money of ${lines.length} bots over time`}>
-        {ticks.map((v) => <g key={v}><line className="bt-grid-l" x1={L} x2={w - R} y1={y(v)} y2={y(v)} /><text className="bt-axis" x={L - 8} y={y(v) + 4} textAnchor="end">${Math.round(v)}</text></g>)}
-        <line className="bt-base" x1={L} x2={w - R} y1={y(100)} y2={y(100)} />
-        {[0, 0.5, 1].map((fr) => <text key={fr} className="bt-axis" x={L + (w - L - R) * fr} y={H - 4} textAnchor={fr === 0 ? 'start' : fr === 1 ? 'end' : 'middle'}>{(n > 72 ? day : clock)(t0 + (now - t0) * fr)}</text>)}
-        {lines.map((b) => {
-          const off = n - b.hist!.length // younger bots start later
-          return <polyline key={b.id} className={'bt-l' + (lead.includes(b) ? ' lead' : '') + (b.team === 'fast' ? ' fast' : '') + (focus === b.id ? ' on' : '')}
-            stroke={color(b.strategy)} points={b.hist!.map((v, i) => `${x(i + off).toFixed(1)},${y(v).toFixed(1)}`).join(' ')} />
-        })}
-        {tags.map(({ b, y: ty }) => <g key={b.id}>
-          <circle className="bt-end" r={4} cx={x(n - 1)} cy={y(b.hist!.at(-1)!)} fill={color(b.strategy)} />
-          <text className="bt-tag" x={w - R + 10} y={ty + 4}>{botName(b.id)} <tspan className="bt-axis">{signed(b.pnl)}</tspan></text>
-        </g>)}
-        <rect x={L} width={w - L - R} height={H} fill="transparent" onPointerMove={move} onPointerLeave={() => { setFocus(null); setTip(null) }} />
-      </svg>
-      {tip && <div className="bt-tip" style={{ left: Math.min(tip.x + 14, w - 220), top: tip.y - 36 }}>{tip.text}</div>}
-    </div>
   )
 }

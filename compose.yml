@@ -5,7 +5,7 @@ services:
     # A volume that already existed before the container dropped to the node user is still owned by
     # root, and Docker never re-stamps one it did not just create. Once, on an existing deployment:
     #   docker compose run --rm --user root --entrypoint chown stash -R node:node /data
-    volumes: ['stash:/data']
+    volumes: ['stash:/data', 'bot:/bot:ro']
     # The server reads "9am" and "today" for Claude's captures, so it needs your clock, not UTC:
     # at 10:00 in Berlin "standup 9am" was still ahead by the container's, and filed overdue.
     environment:
@@ -22,9 +22,21 @@ services:
     # published ports, so the proxy is the only way in. Set PROXY_NET to the network's name
     # (`docker network ls`).
     networks: [proxy]
+  # The paper trading bot: the same image, its own container, so that the site can be down and its stops are still
+  # checked. It trades on paper only and has no keys. DISCORD_WEBHOOK is optional: where it tells of its trades.
+  bot:
+    build: .
+    command: ['python3', 'bot/solo.py']
+    init: true
+    restart: unless-stopped
+    mem_limit: 128m
+    volumes: ['bot:/bot']
+    environment:
+      DISCORD_WEBHOOK: ${DISCORD_WEBHOOK:-}
 networks:
   proxy:
     external: true
     name: ${PROXY_NET:-npm_default}
 volumes:
   stash:
+  bot:

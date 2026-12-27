@@ -71,7 +71,7 @@ const byPlace = (a: Note, b: Note) => {
   return at(a) - at(b) || titleOf(a).localeCompare(titleOf(b))
 }
 
-// the Bots page, restored for an account without bots, hands back to Notes
+// the Bot page, restored for an account without one, hands back to Notes
 const toNotes = () => setView({ kind: 'notes', folder: null, tag: null, only: 'inbox' })
 
 /** Under the open folder, if it has a todo: type, Enter, and it is a bullet in it. The field stays for the next one. */
@@ -145,8 +145,8 @@ function Sidebar({ s, off, dragging, act, cur, place, setPlace, into }: { place:
     ...(mac ? [{ key: 'writing', label: 'Writing', icon: SpellCheck2, on: v.kind === 'writing', go: () => setView({ kind: 'writing' }) }] : []),
     // the Claude Code sessions open on this Mac; the number is how many wait for an answer
     ...(mac ? [{ key: 'agents', label: 'Agents', icon: Orbit, n: waiting || undefined, on: v.kind === 'agents', go: () => setView({ kind: 'agents' }) }] : []),
-    // the owner's paper trading bots, on every device; the server answers only for that account
-    ...(bots ? [{ key: 'bots', label: 'Bots', icon: BotIcon, on: v.kind === 'bots', go: () => setView({ kind: 'bots' }) }] : []),
+    // the owner's paper trading bot, on every device; the server answers only for that account
+    ...(bots ? [{ key: 'bots', label: 'Bot', icon: BotIcon, on: v.kind === 'bots', go: () => setView({ kind: 'bots' }) }] : []),
     { key: 'subs', label: 'Subscriptions', icon: P.subs, on: v.kind === 'subs', go: () => setView({ kind: 'subs' }) },
     { key: 'trash', label: 'Trash', icon: P.trash, on: v.kind === 'trash', go: () => setView({ kind: 'trash' }) },
     { key: 'settings', label: 'Settings', icon: P.settings, on: v.kind === 'settings', go: () => setView({ kind: 'settings' }) },
@@ -272,7 +272,7 @@ function Rail({ s, off, act, into }: { into: string | null, s: State, off: boole
       {mac && btn('Clipboard', ClipboardList, v.kind === 'clips', () => setView({ kind: 'clips' }))}
       {mac && btn('Writing', SpellCheck2, v.kind === 'writing', () => setView({ kind: 'writing' }))}
       {mac && btn('Agents', Orbit, v.kind === 'agents', () => setView({ kind: 'agents' }))}
-      {bots && btn('Bots', BotIcon, v.kind === 'bots', () => setView({ kind: 'bots' }))}
+      {bots && btn('Bot', BotIcon, v.kind === 'bots', () => setView({ kind: 'bots' }))}
       {btn('Subscriptions', P.subs, v.kind === 'subs', () => setView({ kind: 'subs' }))}
       {btn('Trash', P.trash, v.kind === 'trash', () => setView({ kind: 'trash' }))}
       {btn('Settings', P.settings, v.kind === 'settings', () => setView({ kind: 'settings' }))}

@@ -26,7 +26,7 @@ note beside it. New puts a line in a note you keep, or makes a note. Notes are m
 - **Mac app**: a native window around the site, with the sidebar material behind it, that updates itself. It adds:
   - **Clipboard**: what you copy on this Mac, kept on this Mac only; `⌥⌘V` opens it from any app
   - **Writing**: checks your English as you type in any app, or on `⌥⌘E`, and keeps your mistakes to practise; set to Quiet it shows nothing while you type
-- **Bots**: the owner's paper trading bots (`~/dev/hyperevo`), shown only to the owner's account
+- **Bot**: the owner's paper trading bot (`bot/solo.py`), shown only to the owner's account
 
 ## Run it
 
@@ -102,7 +102,7 @@ What the server reads from its environment, all optional:
 | `STASH_DB` | the database file, `/data/stash.db` by default; backups go beside it |
 | `STASH_BACKUP_KEY` | seals the backups, see above |
 | `STASH_ROOT`, `PORT` | the built app to serve (`dist`), and the port (8787) |
-| `STASH_BOTS_URL`, `STASH_BOTS_USER` | where the bots' data is, and the one account that sees it |
+| `STASH_BOT`, `STASH_BOT_USER` | the page the bot writes (`/bot/page.json`), and the one account that sees it |
 | `TZ` | your clock, for "today" in what Claude writes |
 
 ## License

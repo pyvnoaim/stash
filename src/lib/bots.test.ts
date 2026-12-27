@@ -1,40 +1,28 @@
-// npm test — the Bots page's sums: strategies against random, and who is about to die
 import assert from 'node:assert/strict'
-import { censusProgress, percent, perTrade, shelfProgress, sides, verdict, warning } from './bots.ts'
+import { away, BAR, doing, gone, place, price, signed, stuck, type Solo } from './bots.ts'
 
-const b = (strategy: string, trades: number, avg: number, x = {}) => ({ team: 'fast' as const, strategy, alive: true, pnl: 99, trades, avg, pos: null, born: 0, last: 0, ...x })
-const of = perTrade([
-  b('trend', 10, -1), b('trend', 30, 0, { alive: false, avg: undefined, pnl: -30 }), b('trend', 50, 9, { team: 'slow' }),
-  b('random', 30, -0.5), b('scanner', 30, -0.4), b('funding', 29, 5), b('breakout', 0, 0),
-], 'fast')
-assert.deepEqual(of.get('trend'), { n: 40, avg: -1 }, 'the dead count, an open trade and the other team do not')
-assert.deepEqual(['trend', 'scanner', 'funding', 'random', 'breakout'].map((s) => verdict(of, s)), ['behind random', 'ahead of random', 'too early', 'the one to beat', ''])
-assert.equal(verdict(perTrade([b('trend', 40, 1), b('random', 12, 1)], 'fast'), 'trend'), 'random has too few')
+const T = 1_798_329_600_000
+const coin = { px: 150, candles: [], high: 200, low: 100, out_high: 190, out_low: 120 }
+const s: Solo = { start: T, beat: T, money: 100, begin: 100, n: 0, won: 0, day: 101, next: T + BAR, open: [], trades: [], coins: { BTC: coin, ETH: coin, SOL: coin }, checks: [], equity: [] }
+const at = () => '09:00'
 
-assert.match(warning(b('meanrev', 14, -2.2), 0, -0.66), /^in danger: no better/)
-assert.match(warning(b('meanrev', 15, -0.66), 0, -0.66), /^doomed: no better/, 'as good as random is not enough')
-assert.equal(warning(b('meanrev', 18, -0.06), 0, -0.66), '')
-assert.equal(warning(b('random', 18, -2), 0, -0.66), '', 'random is the yardstick')
-assert.equal(warning(b('meanrev', 18, -2, { team: 'slow' }), 0, -0.66), '', 'the slow team has no such rule')
-assert.equal(warning(b('meanrev', 18, -2), 0, null), '')
-assert.match(warning(b('random', 30, -2), 0, -0.66), /^doomed: loses/)
-assert.match(warning(b('trend', 1, 1), 11 * 864e5, null), /^starving: no trade for 11/)
-console.log('bots ok')
+assert.equal(place(coin), 0.5)
+assert.equal(place({ ...coin, px: 250 }), 1, 'beyond the range stays on the bar')
+assert.equal(place({ ...coin, high: 100 }), 0.5, 'no range is no crash')
+assert.equal(gone(s, T + BAR / 4), 0.25)
+assert.equal(gone(s, T + 2 * BAR), 1)
+assert.equal(stuck(s, T + 2e5), false)
+assert.equal(stuck(s, T + 4e5), true)
+assert.equal(stuck({ ...s, beat: null }, T + 4e5), true, 'a bot that never looked is stuck too')
+assert.deepEqual([away(100, 103.8), away(100, 90)], ['+3.8%', '−10.0%'])
+assert.deepEqual([price(49190.5), price(59.9325), price(0.0037521)], ['49,191', '59.93', '0.003752'])
+assert.deepEqual([signed(1.5), signed(-2), signed(0.001)], ['+$1.50', '−$2.00', '$0.00'])
 
-const D = 864e5
-const shelf = { start: 0, days: 14, fills: 0, need_fills: 40, bps: 0, need_bps: 15, net: 0, cost: 0, updates: 0, open: 0, seen: 2 * D, result: null }
-assert.deepEqual([percent(15), percent(-12.4), percent(0.1)], ['+0.15%', '−0.12%', '0.00%'])
-assert.equal(shelfProgress({ ...shelf, seen: 0 }, 3e5).value, 'Warming up')
-assert.equal(shelfProgress({ ...shelf, updates: 9 }, 2 * D).value, 'No fills yet')
-assert.deepEqual([shelfProgress({ ...shelf, updates: 9, fills: 5, bps: -20 }, 2 * D)].map((p) => [p.what, p.value, p.tone, p.facts]), [['Day 3 of 14', '−0.20% per fill', 'down', '5 fills. Needs 40 fills and +0.15% each after costs.']])
-assert.equal(shelfProgress(shelf, 2 * D + 7e5).value, 'Not recording', 'ten minutes without a price')
-assert.equal(shelfProgress({ ...shelf, updates: 9, fills: 50, bps: 20, result: 'passed' }, 20 * D).value, 'Passed', 'silence after the end is fine')
-assert.equal(shelfProgress({ ...shelf, result: 'failed' }, 20 * D).value, 'Failed', 'never placed an order')
-assert.equal(shelfProgress({ ...shelf, updates: 9 }, 15 * D).what, 'Time is up, adding up the result')
-assert.equal(shelfProgress({ ...shelf, updates: 9, fills: 50, bps: 20, result: 'failed' }, 20 * D).facts, '50 fills, +0.20% each. Without its 3 best fills it made no money.')
-const census = { phase: 'collect' as const, start: 0, collect_ms: D, days: 30, claims: 20, target: 1500, seen: 2400, wallets: 0, first: null, due: null, result: null, best: null, best_bps: null }
-assert.deepEqual([censusProgress(census, D / 2)].map((p) => [p.value, p.done]), [['2,400 found', 0.5]])
-assert.equal(censusProgress({ ...census, phase: 'half', wallets: 1500, first: 2 * D, due: 33 * D }, 4.5 * D).what, 'Step 3 of 3, day 3 of 30')
-assert.equal(censusProgress({ ...census, phase: 'done', result: 'failed', best: 'holds long', best_bps: 3 }, 40 * D).facts, 'Best kind: holds long, +0.03% of what they traded.')
-
-assert.deepEqual(sides([{ pnl: 5 }, { pnl: 2 }, { pnl: 0 }, { pnl: -0.001 }, { pnl: -3 }]), { up: { n: 2, sum: 7 }, down: { n: 1, sum: -3 }, even: 2 })
+assert.match(doing('scan', s, at), /BTC, ETH and SOL .* next at 09:00/)
+assert.match(doing('day', s, at), /Today: −\$1\.00/)
+assert.match(doing('stop', s, at), /Nothing to guard/)
+const held = { ...s, open: [{ id: 1, coin: 'BTC', side: 1 as const, open_t: T, entry: 150, sz: 0.2, stop: 140, now: 150, pnl: 0 }, { id: 2, coin: 'ETH', side: -1 as const, open_t: T, entry: 150, sz: 0.2, stop: 160, now: 150, pnl: 0 }] }
+assert.equal(doing('stop', held, at), 'Closes BTC at 140.00 and ETH at 160.00 if the price gets there.')
+assert.equal(doing('exit', held, at), 'Lets BTC and ETH run, 30 days at most. For now the stop is nearer.')
+const tight = { ...held, coins: { ...s.coins, BTC: { ...coin, out_low: 145 }, ETH: { ...coin, out_high: 155 } } }
+assert.equal(doing('exit', tight, at), 'Closes BTC when a candle ends under 145.00 and ETH when a candle ends over 155.00, or after 30 days.', 'a long leaves below, a short above')
