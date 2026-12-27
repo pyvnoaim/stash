@@ -12,11 +12,13 @@ export type { Doc, Folder, Note }
 export { FOLDER_COLORS, folderPath, linker, pathOf, tagsOf, titleOf }
 
 export type View = { kind: 'notes', folder: string | null, tag: string | null, /** Inbox: no folder yet. */ only?: 'inbox' }
-  | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' } | { kind: 'clips' } | { kind: 'writing' } | { kind: 'bots' }
+  | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' } | { kind: 'clips' } | { kind: 'writing' } | { kind: 'bots' } | { kind: 'agents' }
 
 export interface Ui {
   theme: 'system' | 'light' | 'dark'
   sidebar: boolean
+  /** the Agents page's cost; shown unless switched off */
+  cost?: boolean
 }
 
 export interface State {
@@ -52,10 +54,10 @@ function startAt(doc: Doc): { view: View, sel: string | null } {
   const v = at.view
   const inApp = !!(window as { webkit?: { messageHandlers?: { stash?: unknown } } }).webkit?.messageHandlers?.stash
   // by name: a page an older version saved (Focus, Waiting, Graph) may be gone
-  const ok = v && ['notes', 'subs', 'trash', 'settings', 'clips', 'writing', 'bots'].includes(v.kind)
+  const ok = v && ['notes', 'subs', 'trash', 'settings', 'clips', 'writing', 'bots', 'agents'].includes(v.kind)
     && (v.kind !== 'notes' || !v.only || v.only === 'inbox')
     && (v.kind !== 'notes' || !v.folder || doc.folders.some((f) => f.id === v.folder))
-    && ((v.kind !== 'clips' && v.kind !== 'writing') || inApp)
+    && ((v.kind !== 'clips' && v.kind !== 'writing' && v.kind !== 'agents') || inApp)
   const sel = doc.notes.some((n) => n.id === at.sel && !n.deletedAt) ? at.sel : null
   return { view: ok ? v : notesView, sel }
 }

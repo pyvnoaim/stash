@@ -1,12 +1,13 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import {
-  AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CircleCheck, Inbox, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, CornerUpLeft, SpellCheck2, ExternalLink, File as FileIcon, Image as ImageIcon, Link2, ListX, Lock, Palette, Phone, Pin, PinOff, CreditCard, Ellipsis, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, History, PanelLeft, Search, Settings2, Trash2, X, type LucideIcon,
+  AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CircleCheck, Inbox, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, CornerUpLeft, SpellCheck2, ExternalLink, File as FileIcon, Orbit, Image as ImageIcon, Link2, ListX, Lock, Palette, Phone, Pin, PinOff, CreditCard, Ellipsis, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, History, PanelLeft, Search, Settings2, Trash2, X, type LucideIcon,
 } from 'lucide-react'
 import { Editor, type ChipClick, type LinesMove } from './editor.tsx'
 import { linker, mentionIn, resolveDay } from '../lib/notes.ts'
 import { clearTicked, found, snippet } from '../lib/format.ts'
 import { sending, signIn, unsent } from './sync.ts'
+import { AgentsSetting, AgentsSheet, useNeedYou } from './agents.tsx'
 import { BotsSheet, useHasBots } from './bots.tsx'
 import { SubsSheet } from './subs.tsx'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingMode, type Clip, type WritingMode } from './mac.ts'
@@ -98,6 +99,7 @@ function TodoLine({ id, indent }: { id: string, indent: number }) {
 
 function Sidebar({ s, off, dragging, act, cur, place, setPlace, into }: { place: string | null, setPlace: (p: string | null) => void, into: string | null, s: State, off: boolean, dragging: string | null, act: RowActions, cur?: string }) {
   const bots = useHasBots(s.auth)
+  const waiting = useNeedYou()
   const [over, setOver] = useState<string | null>(null)
   // a folder being dragged, and which half of the row under it the drop would land beside
   const [fdrag, setFdrag] = useState<string | null>(null)
@@ -149,6 +151,8 @@ function Sidebar({ s, off, dragging, act, cur, place, setPlace, into }: { place:
     ...(mac ? [{ key: 'clips', label: 'Clipboard', icon: ClipboardList, on: v.kind === 'clips', go: () => setView({ kind: 'clips' }) }] : []),
     // the fixes kept from checking writing (⌥⌘E, or the pill while typing): Mac only, like the clipboard
     ...(mac ? [{ key: 'writing', label: 'Writing', icon: SpellCheck2, on: v.kind === 'writing', go: () => setView({ kind: 'writing' }) }] : []),
+    // the Claude Code sessions open on this Mac; the number is how many wait for an answer
+    ...(mac ? [{ key: 'agents', label: 'Agents', icon: Orbit, n: waiting || undefined, on: v.kind === 'agents', go: () => setView({ kind: 'agents' }) }] : []),
     // the owner's paper trading bots, on every device; the server answers only for that account
     ...(bots ? [{ key: 'bots', label: 'Bots', icon: BotIcon, on: v.kind === 'bots', go: () => setView({ kind: 'bots' }) }] : []),
     { key: 'subs', label: 'Subscriptions', icon: P.subs, on: v.kind === 'subs', go: () => setView({ kind: 'subs' }) },
@@ -275,6 +279,7 @@ function Rail({ s, off, act, into }: { into: string | null, s: State, off: boole
       <div style={{ flex: 1 }} />
       {mac && btn('Clipboard', ClipboardList, v.kind === 'clips', () => setView({ kind: 'clips' }))}
       {mac && btn('Writing', SpellCheck2, v.kind === 'writing', () => setView({ kind: 'writing' }))}
+      {mac && btn('Agents', Orbit, v.kind === 'agents', () => setView({ kind: 'agents' }))}
       {bots && btn('Bots', BotIcon, v.kind === 'bots', () => setView({ kind: 'bots' }))}
       {btn('Subscriptions', P.subs, v.kind === 'subs', () => setView({ kind: 'subs' }))}
       {btn('Trash', P.trash, v.kind === 'trash', () => setView({ kind: 'trash' }))}
@@ -1028,6 +1033,7 @@ function OtherSheet({ s }: { s: State }) {
           </div>
         </section>
         {mac && <WritingSetting />}
+        {mac && <AgentsSetting cost={s.ui.cost !== false} />}
         <Account />
         <section>
           <h2>About</h2>
@@ -1038,7 +1044,7 @@ function OtherSheet({ s }: { s: State }) {
               {s.update === 'new' && <button type="button" className="btn" onClick={reload}>Reload</button>}
             </div>
             {!mac && /Macintosh/.test(navigator.userAgent) && !navigator.maxTouchPoints && <div className="srow">
-              <div className="lbl">Stash for Mac<small>Adds the Clipboard, Writing and a menu bar icon. It updates itself.</small></div>
+              <div className="lbl">Stash for Mac<small>Adds the Clipboard, Writing, Agents and a menu bar icon. It updates itself.</small></div>
               <a className="btn" href="/Stash.zip" download>Download</a>
             </div>}
           </div>
@@ -1366,6 +1372,7 @@ export default function App() {
           {(v.kind === 'trash' || v.kind === 'subs' || v.kind === 'settings') && <OtherSheet s={s} />}
           {v.kind === 'clips' && <ClipsView q={s.q} />}
           {v.kind === 'writing' && <WritingSheet />}
+          {v.kind === 'agents' && <AgentsSheet cost={s.ui.cost !== false} />}
           {v.kind === 'bots' && <BotsSheet onGone={toNotes} />}
         </div>
       </div>

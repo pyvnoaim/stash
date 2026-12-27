@@ -10,7 +10,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 | Surface | Token | Used for |
 | --- | --- | --- |
 | Ground | `--bg`, `--glass` | the window. In the Mac app `--glass` is clear and the `.sidebar` material shows through (Stash.swift) |
-| Sheet | `--card` + `--edge` | the open note, Subscriptions, Trash, Settings, Writing, Bots: the solid panels, everything else is ground |
+| Sheet | `--card` + `--edge` | the open note, Subscriptions, Trash, Settings, Writing, Bots, Agents: the solid panels, everything else is ground |
 | Float | `--pop` + `--pop-edge` | menus and toasts, the only things with a shadow |
 | Panel | `--fg` at 3% + `--edge` | the note list and the Clipboard's: set apart from the sidebar, lighter than a sheet |
 | Hairline | `--line` | see-through, so it blends on any surface |
@@ -44,7 +44,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   under it, "Add to todo", puts what is typed in as a bullet there. No branch lines. It opens the folder of whatever note is open. Finished
   notes leave it. A folder's … (on hover; on a phone, on the open one) renames, colours
   or deletes it, and so does a right-click; a double-click renames. An empty folder opens on "New note". Drag a note
-  onto a folder to move it, a folder to reorder it. At the foot: Clipboard and Writing (Mac app), Bots
+  onto a folder to move it, a folder to reorder it. At the foot: Clipboard, Writing and Agents (Mac app), Bots
   (the owner), Subscriptions, Trash, Settings.
 - **Rail**: closing the sidebar (`⌘\`) lets the page slide over it and leaves 60px of icons: New,
   Inbox, Folders and Tags on top (the last three open a menu beside their icon; Folders lists the notes too), and at
@@ -106,6 +106,15 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   bots as character cards: a mono face for the mood, an HP bar for the money (dead under $50), a terminal strip with
   the open trade or what the bot waits for, and its stats, trades counted toward the 50 real money needs. Closed lists the newest finished trades with their exact times. Prices older than ten minutes are called out in red. The
   live log sits beside them. Strategy colours are marks only, like folder colours; profit green, loss `--red`.
+- **Agents** (Mac app only; `agents.tsx`, its words in `src/lib/agents.ts`): the Claude Code sessions open on this Mac, from the terminal
+  and the desktop app's Code tab, read every three seconds from `~/.claude` (Stash.swift, Sessions). Nothing of it leaves the Mac;
+  the page gets names, states, short labels and token counts, never a command, a message or a file's text. A card per session: a pixel creature
+  that stays the project's own, its helpers at work around it, the state and for how long, the last six steps, and what its tokens would cost at API prices (`PRICES` in `src/lib/agents.ts`, to update when Anthropic's change; a model without a price shows none). Who needs you comes first and waves
+  ("Needs you"), then who works, then who is done ("Your turn"). The sidebar's number is how many need you. A click on a card goes to
+  the session's window (VS Code, Ghostty, any terminal), where it is answered. The Mac says when one needs you, or is done after a minute's work or more,
+  unless its window is in front; a click on that goes there too. Settings → Agents has the choices: either notification, how long the work
+  must have been, the sound, and whether cost shows.
+  The creatures' colours are marks only, like the bots'.
 - **Trash**: each note with when it was deleted and the days it has left; Restore and Delete now
   show on hover.
 - **Narrow windows and phones** (760px and under): one thing at a time. The list, or the note with "‹ Notes"; the

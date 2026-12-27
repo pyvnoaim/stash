@@ -7,6 +7,78 @@ let t0 = Date(timeIntervalSince1970: 0)
 func at(_ s: Double) -> Date { t0.addingTimeInterval(s) }
 func expect(_ ok: Bool, _ what: String, line: Int = #line) { if !ok { print("FAILED line \(line): \(what)"); exit(1) } }
 
+if CommandLine.arguments.contains("--sessions") {
+  print(Sessions.json(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude"))); exit(0)
+}
+// the Agents page: a made-up ~/.claude, read the way the real one is
+do {
+  let fm = FileManager.default, root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? fm.removeItem(at: root) }
+  func put(_ path: String, _ text: String) {
+    let u = root.appendingPathComponent(path)
+    try! fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); try! Data(text.utf8).write(to: u)
+  }
+  let ids = (1...5).map { "00000000-0000-0000-0000-00000000000\($0)" }
+  func proc(_ n: Int, _ status: String, _ more: String = "") { put("sessions/\(n).json", #"{"pid":\#(n),"sessionId":"\#(ids[n - 1])","cwd":"/x/p\#(n)","status":"\#(status)","statusUpdatedAt":1000\#(more)}"#) }
+  func use(_ id: String, _ tool: String, _ input: String) -> String { #"{"type":"assistant","timestamp":"2026-12-27T01:00:00.000Z","message":{"content":[{"type":"tool_use","id":"\#(id)","name":"\#(tool)","input":\#(input)}]}}"# + "\n" }
+  func result(_ id: String) -> String { #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"\#(id)","content":"SECRET"}]}}"# + "\n" }
+  proc(1, "busy"); proc(2, "busy"); proc(3, "waiting", #","waitingFor":"permission prompt""#); proc(4, "busy"); proc(5, "busy", #","entrypoint":"sdk-cli""#)
+  let first = "projects/a/\(ids[0])"
+  put(first + ".jsonl", #"cut off "tool_use"}"# + "\n" + use("a", "Bash", #"{"command":"echo SECRET","description":"Run the tests"}"#) + result("a") + use("b", "Edit", #"{"file_path":"/x/SECRET/app.tsx","new_string":"SECRET"}"#))
+  put(first + "/subagents/agent-1.jsonl", ""); put(first + "/subagents/agent-1.meta.json", #"{"agentType":"Explore","description":"Find it"}"#)
+  put(first + "/subagents/agent-2.jsonl", ""); put(first + "/subagents/agent-2.meta.json", #"{"agentType":"Explore","finished":true}"#)
+  put("projects/b/\(ids[1]).jsonl", use("q", "AskUserQuestion", #"{"questions":["SECRET"]}"#))
+  let got = Sessions.all(root, alive: { $0 != 4 })
+  expect(got.map(\.project) == ["p1", "p2", "p3"], "the running ones, without a dead process or claude -p: \(got.map(\.project))")
+  expect(got.map(\.state) == ["busy", "waiting", "waiting"], "an open question or a permission prompt waits: \(got.map(\.state))")
+  expect(got[0].steps.map(\.what) == ["Run the tests", "app.tsx"] && got[0].steps[0].t == 1_798_333_200_000, "its steps: \(got[0].steps)")
+  expect(got[0].helpers.map(\.what) == ["Find it"], "a finished helper is gone")
+  expect(!String(decoding: try! JSONEncoder().encode(got), as: UTF8.self).contains("SECRET"), "no command, path, text or result leaves")
+  put("projects/b/\(ids[1]).jsonl", use("q", "AskUserQuestion", "{}") + result("q"))
+  expect(Sessions.all(root, alive: { $0 == 2 })[0].state == "busy", "answered, it works on")
+
+  put("projects/b/\(ids[1]).jsonl", use("q", "Bash", "{}") + use("q", "Read", "{}").replacingOccurrences(of: "assistant", with: "api-request"))
+  expect(Sessions.all(root, alive: { $0 == 2 })[0].steps.map(\.tool) == ["Bash"], "a record that repeats a step is none")
+  put("sessions/9.json", #"{"pid":9,"sessionId":"\#(ids[2])","cwd":"/x/p3","status":"idle","statusUpdatedAt":2000}"#)
+  let third = { (dead: Int32) in Sessions.open(root, alive: { $0 != dead }).filter { $0.live.id == ids[2] }.map(\.pid) }
+  expect(third(0) == [9] && third(9) == [3], "open twice, the newest; a process that is gone does not count")
+  // an open question the talk has gone past: the session was closed on it and resumed
+  let ask = use("q", "AskUserQuestion", "{}"), prompt = #"{"type":"user","message":{"content":"go on"}}"# + "\n"
+  expect(Sessions.steps(Data(ask.utf8)).asking && !Sessions.steps(Data((ask + prompt).utf8)).asking, "an old question")
+  expect(!Sessions.steps(Data((ask + use("z", "Bash", "{}").replacingOccurrences(of: #""message":{"#, with: #""message":{"id":"m2","#)).utf8)).asking, "or a later reply")
+
+  // the window: the project's own, not a file that is called like it
+  expect(Sessions.window(["stash.md — kova", "app.tsx — stash"], ["stash"], "") == 1 && Sessions.window(["kova"], ["kova"], "") == 0, "VS Code's titles")
+  expect(Sessions.window(["zsh", "✳ Todo list cleanup"], ["kova"], "Todo list cleanup") == 1 && Sessions.window(["~/dev/kova"], ["kova"], "") == 0, "Ghostty's")
+  expect(Sessions.window(["stashed", "zsh"], ["stash"], "") == nil && Sessions.window(["stash.md — kova"], ["stash"], "") == nil, "none of them, a file of that name neither")
+  expect(Sessions.folders("/u/me/dev/stash/server", home: "/u/me") == ["server", "stash", "dev"] && Sessions.folders("/tmp/x", home: "/u/me") == ["x"], "the folders around it")
+  expect(Sessions.window(["app.tsx — stash"], ["server", "stash", "dev"], "") == 0, "started below the open folder")
+
+  // what is announced: a question still open at the second look, and the end of long work
+  var w = Sessions.Watch()
+  func say(_ state: String, _ s: Double) -> [Bool] { w.news([Sessions.Live(id: "a", project: "p", name: "", state: state, since: 0)], now: s * 1000).map(\.needs) }
+  expect(say("waiting", 0) == [] && say("waiting", 3) == [], "what stood there at launch is no news")
+  expect(say("busy", 6) == [] && say("waiting", 9) == [] && say("busy", 12) == [], "a question answered at once")
+  expect(say("waiting", 15) == [] && say("waiting", 18) == [true] && say("waiting", 21) == [], "one left open, once")
+  expect(say("busy", 24) == [] && say("idle", 90) == [false] && say("idle", 93) == [], "done, once")
+  _ = say("busy", 96)
+  expect(w.news([Sessions.Live(id: "a", project: "p", name: "", state: "idle", since: 0)], now: 120_000).map(\.worked) == [24_000], "with how long it worked, from when it began")
+  func live(_ state: String, _ s: Double) -> [Double] { w.news([Sessions.Live(id: "a", project: "p", name: "", state: state, since: 0)], now: s * 1000).map(\.worked) }
+  _ = live("busy", 200); _ = live("waiting", 210); _ = live("waiting", 800); _ = live("busy", 810)
+  expect(live("idle", 815) == [15_000], "waiting for you is no work")
+  _ = live("busy", 900); _ = live("waiting", 990)
+  expect(live("idle", 993) == [], "a question turned down is not done")
+
+  // tokens: a reply's lines count once, a line still being written waits, and a helper's are its session's
+  func reply(_ id: String, _ out: Int, _ more: String = "") -> String { #"{"type":"assistant","message":{"id":"\#(id)","model":"m","content":[],"usage":{"input_tokens":1,"output_tokens":\#(out),"cache_read_input_tokens":10,"cache_creation_input_tokens":7,"cache_creation":{"ephemeral_1h_input_tokens":5}\#(more)}}}"# + "\n" }
+  let meter = Sessions.Meter(), half = String(reply("r3", 100).dropLast(20))
+  func sum() -> [Sessions.Used] { Sessions.all(root, meter: meter, alive: { $0 == 1 })[0].used }
+  put(first + ".jsonl", reply("r1", 1) + reply("r1", 8) + reply("r2", 2) + half); put(first + "/subagents/agent-1.jsonl", reply("h1", 30))
+  expect(sum() == [Sessions.Used(model: "m", fast: false, long: false, us: false, input: 3, output: 40, read: 30, write5m: 6, write1h: 15)], "counted once each: \(sum())")
+  put(first + ".jsonl", reply("r1", 1) + reply("r1", 8) + reply("r2", 2) + reply("r3", 100) + reply("r4", 5, #","speed":"fast""#))
+  expect(sum().map(\.output) == [140, 5] && sum().map(\.fast) == [false, true], "then only what is new, fast mode apart: \(sum())")
+}
+
 // the clipboard: what is let go of, and what is a picture
 func clip(_ id: String, _ kind: String, _ date: Double = 0, pinned: Bool? = nil, secret: Bool? = nil) -> Clip {
   Clip(id: id, kind: kind, text: "", app: nil, bundle: nil, date: date, pinned: pinned, secret: secret)

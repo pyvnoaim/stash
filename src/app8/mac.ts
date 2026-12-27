@@ -3,6 +3,7 @@
  * width of the strip over the sidebar that drags the window, and the menu keys the app catches
  * before the page sees them. In a browser none of it exists and startMac does nothing.
  */
+import type { Session } from '../lib/agents.ts'
 import type { Kept } from '../lib/writing.ts'
 import { getState, setUi, setView, toast } from './store.ts'
 
@@ -10,7 +11,7 @@ export type WritingMode = 'on' | 'quiet' | 'off'
 type Op = { op: 'relaunch' } | { op: 'hide' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number, free: number[][] }
   | { op: 'clips' } | { op: 'copyClip', id: string } | { op: 'removeClip', id: string } | { op: 'clearClips' }
   | { op: 'pinClip', id: string, on: boolean } | { op: 'clipImage', id: string } | { op: 'appIcon', bundle: string } | { op: 'writing' }
-  | { op: 'writingMode', mode?: WritingMode } | { op: 'writingAuto' }
+  | { op: 'writingMode', mode?: WritingMode } | { op: 'writingAuto' } | { op: 'sessions' } | { op: 'jump', id: string } | { op: 'notify', needs?: boolean, done?: number, sound?: boolean }
 const handler = (window as { webkit?: { messageHandlers?: { stash?: { postMessage(m: Op): Promise<unknown> } } } }).webkit?.messageHandlers?.stash
 export const mac = !!handler
 const native = (m: Op) => void handler?.postMessage(m).catch(() => {})
@@ -72,6 +73,24 @@ export const writingMode = async (mode?: WritingMode): Promise<WritingMode> => {
 export const onWriting = (f: () => void) => {
   addEventListener('stash:writing', f)
   return () => removeEventListener('stash:writing', f)
+}
+
+/* ---------- agents: the Claude Code sessions open on this Mac (Stash.swift, Sessions) ---------- */
+/** 'old' from an app that does not know the question yet. */
+export const readSessions = async (): Promise<Session[] | 'old'> => {
+  if (!handler) return []
+  try { return JSON.parse(String(await handler.postMessage({ op: 'sessions' }))) } catch { return 'old' }
+}
+
+/** Brings a session's window to the front. */
+export const jumpTo = async (id: string) => {
+  if (!await handler?.postMessage({ op: 'jump', id }).catch(() => false)) toast('Its window was not found')
+}
+/** What the Mac announces. `done`: after how many minutes of work, -1 for never; `denied`: macOS has them off for Stash. */
+export type Notify = { needs: boolean, done: number, sound: boolean, denied: boolean }
+/** How the notifications stand; given some of it, sets that first. */
+export const notifying = async (set: Partial<Omit<Notify, 'denied'>> = {}): Promise<Notify | null> => {
+  try { return JSON.parse(String(await handler?.postMessage({ op: 'notify', ...set }))) } catch { return null }
 }
 
 export function startMac(focusSearch: () => void) {

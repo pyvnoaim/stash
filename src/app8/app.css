@@ -672,3 +672,44 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
   button.sline:hover, .sfold:hover, .sday:not(.out, .on):hover, .scol:not(.on):hover { background: var(--hover); }
   .sday:hover .stile { translate: 0 -2px; }
 }
+
+/* Agents (agents.tsx): a pixel creature per Claude Code session. Their colours are marks, like the bots'. */
+.ag { width: 100%; max-width: 1240px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+.ag h1 { margin: 0 0 4px; font: 600 30px/1.25 var(--display); font-stretch: 114%; letter-spacing: -0.02em; }
+.ag p { margin: 0; }
+.ag-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 16px; }
+.ag-card { position: relative; transition: background-color 240ms var(--ease); min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 12px 16px 14px; border-radius: 12px; background: color-mix(in oklab, var(--fg) 3%, transparent); box-shadow: var(--edge); }
+.ag-card p { font-size: 14px; }
+.ag-t { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.ag-t h2 { margin: 0; font-size: 18px; font-weight: 600; }
+/* the project's name is the button, and the whole card its target */
+.ag-t h2 button { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.ag-t h2 button::after { content: ''; position: absolute; inset: 0; border-radius: 12px; }
+.ag-t h2 button:focus-visible { outline: none; } .ag-t h2 button:focus-visible::after { outline: 2px solid var(--acc); }
+@media (hover: hover) { .ag-card:hover { background: color-mix(in oklab, var(--fg) 6%, transparent); } }
+/* four choices are too wide beside their words on a narrow window */
+@media (max-width: 640px) { .ag-set .srow { flex-wrap: wrap; } .ag-set .lbl { flex-basis: 100%; } }
+.ag-state { flex: none; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.waiting .ag-state { padding: 2px 9px; border-radius: 7px; background: var(--fg); color: var(--card); font-weight: 600; }
+.ag-help { color: var(--muted); overflow-wrap: anywhere; } .ag-help b { font-weight: 600; color: var(--fg); }
+.ag-card ol { list-style: none; margin: 6px 0 0; padding: 8px 0 0; border-top: 1px solid var(--line); }
+.ag-card li { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 8px; padding: 3px 0; font-size: 14px; color: var(--muted); }
+.ag-card li.muted { display: block; }
+.ag-card.busy li:first-child { color: var(--fg); }
+.ag-card time { font-size: 13px; font-variant-numeric: tabular-nums; }
+.ag-card .ag-cost { margin-top: auto; padding-top: 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ag-ring { display: block; width: 100%; max-width: 420px; margin: 0 auto; }
+.ag-halo { fill: var(--c); opacity: 0.12; }
+.ag-disc { fill: var(--card); stroke: color-mix(in oklab, var(--c) 55%, var(--card)); stroke-width: 3; } .ag-disc.main { stroke: var(--c); stroke-width: 5; }
+.ag-beam { stroke: var(--c); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 2 12; animation: ag-flow 700ms linear infinite; }
+.ag-ring .ag-q { font: 700 23px var(--font); text-anchor: middle; fill: var(--card); }
+.busy .ag-ticks { animation: ag-turn 24s linear infinite; }
+.busy .ag-bob { animation: ag-bob 520ms ease-in-out infinite alternate; }
+.waiting .ag-arm { animation: ag-wave 280ms ease-in-out infinite alternate; } .waiting .ag-halo { animation: ag-glow 700ms infinite alternate; }
+/* done: it rests, its eyes still open */
+.idle > :is(.ag-halo, .ag-ticks) { opacity: 0; } .idle .ag-disc.main { stroke: var(--line); } .idle .ag-bob { opacity: 0.6; }
+@keyframes ag-flow { to { stroke-dashoffset: -14; } }
+@keyframes ag-turn { to { transform: rotate(360deg); } }
+@keyframes ag-bob { from { transform: translateY(-1.5px); } to { transform: translateY(1.5px); } }
+@keyframes ag-wave { from { transform: translateY(-4px); } to { transform: translateY(-15px); } }
+@keyframes ag-glow { to { opacity: 0.4; } }

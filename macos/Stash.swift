@@ -27,6 +27,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   var free: [DragStrip] = []
   var clipboard: Clipboard!
   var writing: Writing!
+  let herald = Herald()
 
   func applicationDidFinishLaunching(_ note: Notification) {
     let config = WKWebViewConfiguration()
@@ -114,6 +115,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     let center = UNUserNotificationCenter.current()
     center.removeAllPendingNotificationRequests()
     center.removeAllDeliveredNotifications()
+    herald.start()
     web.load(URLRequest(url: home))
     clipboard.changed = { [weak self] change in self?.send("stash:clips", change) }
     writing = Writing(clipboard: clipboard)
@@ -410,6 +412,14 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       // Settings' switch: set when `mode` is given, and answered with how it stands either way
       if let m = (body["mode"] as? String).flatMap(Writing.Mode.init) { writing.mode = m }
       return (writing.mode.rawValue, nil)
+    case "sessions":
+      // off the main thread: it reads the ends of files that can be large
+      return (await Task.detached(priority: .utility) { Sessions.json(Herald.claude) }.value, nil)
+    case "jump":
+      return (herald.jump(body["id"] as? String ?? ""), nil)
+    case "notify":
+      // Settings' switches: what is given is set, and answered with how they all stand
+      return (await herald.notify(body), nil)
     case "appIcon":
       return (Clipboard.icon(body["bundle"] as? String ?? ""), nil)
     default:
@@ -510,6 +520,362 @@ MainActor.assumeIsolated {
   NSApplication.shared.delegate = delegate
   NSApplication.shared.setActivationPolicy(.regular)
   NSApplication.shared.run()
+}
+
+// MARK: sessions core
+
+/// The Claude Code sessions open on this Mac, for the Agents page. Read from what Claude Code itself keeps in
+/// ~/.claude: one small file per running process (sessions), a transcript each (projects), and one per helper.
+/// The page gets names, states, short labels and token counts only. Never a command, a message or what is in a file: those can
+/// hold secrets, and the page has no use for them.
+enum Sessions {
+  struct Step: Codable, Equatable { let t: Double; let tool: String; let what: String }
+  struct Helper: Codable, Equatable { let id: String; let type: String; let what: String }
+  struct Live: Codable, Equatable {
+    let id: String, project: String, name: String
+    let state: String       // busy | waiting | idle
+    let since: Double       // ms since 1970, when it went into that state
+    var steps: [Step] = []  // the newest last
+    var helpers: [Helper] = []  // the ones at work now
+    var used: [Used] = []       // tokens so far, its helpers' too, one entry per price; the page has the prices
+  }
+  struct Used: Codable, Equatable {
+    let model: String
+    let fast: Bool, long: Bool, us: Bool  // fast mode, a prompt over 100,000 tokens, and US-only each have a price of their own
+    var input = 0, output = 0, read = 0, write5m = 0, write1h = 0
+  }
+
+  /// Tokens per session, counted once: transcripts only grow, so after the first look just what is new is read.
+  final class Meter {
+    private let lock = NSLock()
+    private var at: [String: UInt64] = [:]                 // how far each file has been read
+    private var replies: [String: [String: Used]] = [:]    // by session, then reply
+
+    func used(_ id: String, _ files: [URL]) -> [Used] {
+      lock.lock(); defer { lock.unlock() }
+      for f in files { read(f, id) }
+      var sum: [String: Used] = [:]
+      for u in (replies[id] ?? [:]).values {
+        let key = "\(u.model) \(u.fast) \(u.long) \(u.us)"
+        guard var s = sum[key] else { sum[key] = u; continue }
+        s.input += u.input; s.output += u.output; s.read += u.read; s.write5m += u.write5m; s.write1h += u.write1h
+        sum[key] = s
+      }
+      return sum.sorted { $0.key < $1.key }.map(\.value)
+    }
+
+    private func read(_ url: URL, _ id: String) {
+      guard let f = try? FileHandle(forReadingFrom: url), let size = try? f.seekToEnd() else { return }
+      defer { try? f.close() }
+      var from = at[url.path] ?? 0
+      if from > size { from = 0 }
+      guard from < size, (try? f.seek(toOffset: from)) != nil else { return }
+      var rest = Data()
+      // a pool per piece: what parsing leaves behind goes at once, not after the whole file
+      while autoreleasepool(invoking: {
+        guard let part = try? f.read(upToCount: 8_000_000), !part.isEmpty else { return false }
+        rest.append(part)
+        // the last line may still be being written: it waits for the next look
+        guard let end = rest.lastIndex(of: 10) else { return true }
+        for line in rest[...end].split(separator: 10) { count(line, id) }
+        from += UInt64(rest.distance(from: rest.startIndex, to: end) + 1)
+        rest = Data(rest[rest.index(after: end)...])
+        return true
+      }) {}
+      at[url.path] = from
+    }
+
+    /// A reply is logged a line per part, each with the reply's count so far: the last one stands.
+    private func count(_ line: Data, _ id: String) {
+      guard line.range(of: Data("\"usage\"".utf8)) != nil, let o = object(Data(line)), o["type"] as? String == "assistant",
+            let m = o["message"] as? [String: Any], let reply = m["id"] as? String, let model = m["model"] as? String,
+            let u = m["usage"] as? [String: Any] else { return }
+      let n = { (k: String) in u[k] as? Int ?? 0 }
+      let split = u["cache_creation"] as? [String: Any], hour = split?["ephemeral_1h_input_tokens"] as? Int ?? 0
+      let written = n("cache_creation_input_tokens"), prompt = n("input_tokens") + n("cache_read_input_tokens") + written
+      guard prompt + n("output_tokens") > 0 else { return }
+      replies[id, default: [:]][reply] = Used(model: model, fast: u["speed"] as? String == "fast", long: prompt > 100_000, us: u["inference_geo"] as? String == "us",
+        input: n("input_tokens"), output: n("output_tokens"), read: n("cache_read_input_tokens"), write5m: max(0, written - hour), write1h: hour)
+    }
+  }
+  static let meter = Meter()
+
+  static func object(_ d: Data) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] }
+
+  /// One process's file. Nil for what is no session of the user's own: `claude -p` runs, such as Writing's checks.
+  static func live(_ o: [String: Any]) -> Live? {
+    guard let id = o["sessionId"] as? String, UUID(uuidString: id) != nil, let cwd = o["cwd"] as? String,
+          !(o["entrypoint"] as? String ?? "").hasPrefix("sdk") else { return nil }
+    let status = o["status"] as? String ?? "idle"
+    let state = status == "waiting" || o["waitingFor"] is String ? "waiting" : status == "idle" ? "idle" : "busy"
+    let since = (o["statusUpdatedAt"] ?? o["startedAt"]) as? Double ?? 0
+    return Live(id: id, project: (cwd as NSString).lastPathComponent, name: o["name"] as? String ?? "", state: state, since: since)
+  }
+
+  /// What a tool was used on, in a word or two: a file's name, or the label Claude gave it.
+  static func what(_ tool: String, _ input: [String: Any]) -> String {
+    let s: String?
+    switch tool {
+    case "Read", "Edit", "Write": s = (input["file_path"] as? String).map { ($0 as NSString).lastPathComponent }
+    case "NotebookEdit": s = (input["notebook_path"] as? String).map { ($0 as NSString).lastPathComponent }
+    case "Bash", "Agent", "Task": s = input["description"] as? String
+    case "Skill": s = input["skill"] as? String
+    default: s = nil
+    }
+    return String((s ?? "").prefix(120))
+  }
+
+  static let clock: ISO8601DateFormatter = {
+    let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
+  }()
+
+  /// The last steps in a transcript's end, and whether the newest is a question nobody has answered yet.
+  static func steps(_ tail: Data, keep: Int = 6) -> (steps: [Step], asking: Bool) {
+    var out: [Step] = [], asked = Set<String>(), asker: String?
+    for line in tail.split(separator: 10) {
+      // the end was cut mid-line, and most lines are neither: only what can matter is parsed
+      guard line.range(of: Data("\"tool_use".utf8)) != nil || line.range(of: Data("\"tool_result".utf8)) != nil || !asked.isEmpty,
+            let o = object(Data(line)), o["isSidechain"] as? Bool != true,
+            ["assistant", "user"].contains(o["type"] as? String ?? ""),   // other records repeat old steps
+            o["isMeta"] as? Bool != true, let m = o["message"] as? [String: Any] else { continue }
+      let id = m["id"] as? String, parts = m["content"] as? [[String: Any]] ?? []
+      // the talk went on without an answer: asked by a session that was closed then, and resumed since
+      if o["type"] as? String == "assistant" ? id != asker : !parts.contains(where: { $0["type"] as? String == "tool_result" }) { asked = [] }
+      let t = (o["timestamp"] as? String).flatMap(clock.date(from:)).map { $0.timeIntervalSince1970 * 1000 } ?? 0
+      for p in parts {
+        if p["type"] as? String == "tool_use", let tool = p["name"] as? String {
+          out.append(Step(t: t, tool: String(tool.prefix(120)), what: what(tool, p["input"] as? [String: Any] ?? [:])))
+          if ["AskUserQuestion", "ExitPlanMode"].contains(tool), let q = p["id"] as? String { asked.insert(q); asker = id }
+        } else if p["type"] as? String == "tool_result", let id = p["tool_use_id"] as? String { asked.remove(id) }
+      }
+    }
+    return (out.suffix(keep), !asked.isEmpty)
+  }
+
+  /// Transcripts grow to a hundred megabytes: only the end is read.
+  static func tail(_ url: URL, bytes: UInt64 = 2_000_000) -> Data {
+    guard let f = try? FileHandle(forReadingFrom: url) else { return Data() }
+    defer { try? f.close() }
+    let size = (try? f.seekToEnd()) ?? 0
+    try? f.seek(toOffset: size > bytes ? size - bytes : 0)
+    return (try? f.readToEnd()) ?? Data()
+  }
+
+  static func changed(_ url: URL) -> Date? { try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date }
+
+  /// A helper is at work until its own file says finished; one silent for ten minutes was cut off with its session.
+  static func helpers(_ dir: URL, now: Date) -> [Helper] {
+    let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+    return files.filter { $0.lastPathComponent.hasSuffix(".meta.json") }.compactMap { f -> Helper? in
+      let id = String(f.lastPathComponent.dropLast(10))
+      guard let at = changed(dir.appendingPathComponent(id + ".jsonl")), now.timeIntervalSince(at) < 600,
+            let o = (try? Data(contentsOf: f)).flatMap(object), o["finished"] as? Bool != true else { return nil }
+      return Helper(id: id, type: o["agentType"] as? String ?? "", what: String((o["description"] as? String ?? "").prefix(120)))
+    }.sorted { $0.id < $1.id }
+  }
+
+  /// The open sessions' processes. One left behind by a crash is skipped, and of two with the same session (resumed
+  /// in a second terminal) the one that changed last stands.
+  // ponytail: a crashed session whose pid was given to another process shows until that ends; compare procStart if it happens
+  static func open(_ claude: URL, alive: (Int32) -> Bool = { kill($0, 0) == 0 }) -> [(pid: Int32, cwd: String, live: Live)] {
+    let files = (try? FileManager.default.contentsOfDirectory(at: claude.appendingPathComponent("sessions"), includingPropertiesForKeys: nil)) ?? []
+    var out: [String: (pid: Int32, cwd: String, live: Live)] = [:]
+    for f in files where f.pathExtension == "json" {
+      guard let o = (try? Data(contentsOf: f)).flatMap(object), let pid = o["pid"] as? Int32, alive(pid),
+            let cwd = o["cwd"] as? String, let l = live(o) else { continue }
+      if let had = out[l.id], had.live.since >= l.since { continue }
+      out[l.id] = (pid, cwd, l)
+    }
+    return out.values.sorted { $0.live.id < $1.live.id }
+  }
+
+  /// Every open session, read. `claude` is ~/.claude; `brief` leaves out its helpers and tokens.
+  static func all(_ claude: URL, now: Date = Date(), meter: Meter = meter, brief: Bool = false, alive: (Int32) -> Bool = { kill($0, 0) == 0 }) -> [Live] {
+    let fm = FileManager.default
+    let projects = (try? fm.contentsOfDirectory(at: claude.appendingPathComponent("projects"), includingPropertiesForKeys: nil)) ?? []
+    return open(claude, alive: alive).map { p -> Live in
+      var s = p.live
+      guard let dir = projects.first(where: { fm.fileExists(atPath: $0.appendingPathComponent(s.id + ".jsonl").path) }) else { return s }
+      let own = dir.appendingPathComponent(s.id + ".jsonl"), folder = dir.appendingPathComponent(s.id + "/subagents")
+      let read = steps(tail(own, bytes: brief ? 400_000 : 2_000_000))
+      if read.asking && s.state == "busy" { s = Live(id: s.id, project: s.project, name: s.name, state: "waiting", since: read.steps.last?.t ?? s.since) }
+      s.steps = read.steps
+      if brief { return s }
+      s.helpers = helpers(folder, now: now)
+      let theirs = (fm.enumerator(at: folder, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "jsonl" }
+      s.used = meter.used(s.id, [own] + theirs)
+      return s
+    }
+  }
+
+  /// The names a session's window may have: the folder it was started in, then those around it up to the home folder,
+  /// since `claude` can be started below the folder VS Code has open.
+  static func folders(_ cwd: String, home: String = NSHomeDirectory()) -> [String] {
+    var out: [String] = [], at = cwd as NSString
+    repeat { out.append(at.lastPathComponent); at = at.deletingLastPathComponent as NSString }
+    while at.length > 1 && (at as String).hasPrefix(home + "/")
+    return out
+  }
+  /// The folder to open for a session: its repository, else where it was started.
+  static func root(_ cwd: String) -> String {
+    var at = cwd as NSString
+    while at.length > 1 {
+      if FileManager.default.fileExists(atPath: at.appendingPathComponent(".git")) { return at as String }
+      at = at.deletingLastPathComponent as NSString
+    }
+    return cwd
+  }
+
+  /// Whether a window's title names the project: VS Code writes "file — project", so a part of its own, not
+  /// a word in a file's name.
+  static func names(_ title: String, _ project: String) -> Bool {
+    title.components(separatedBy: " — ").contains { $0.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(project) == .orderedSame }
+  }
+  /// The window a session is in, by its title: the nearest folder's, else one that says the session's name, as
+  /// Ghostty's does, else a terminal's that has the folder in its path. Never a word in an editor's title: that is a file.
+  static func window(_ titles: [String], _ folders: [String], _ name: String) -> Int? {
+    for f in folders { if let i = titles.firstIndex(where: { names($0, f) }) { return i } }
+    if !name.isEmpty, let i = titles.firstIndex(where: { $0.localizedCaseInsensitiveContains(name) }) { return i }
+    guard let own = folders.first else { return nil }
+    return titles.firstIndex { t in
+      !t.contains(" — ") && t.split { !$0.isLetter && !$0.isNumber && $0 != "-" && $0 != "_" }.contains { $0.caseInsensitiveCompare(own) == .orderedSame }
+    }
+  }
+
+  /// What could be announced, from one look to the next, with how long it had worked (ms). Which of it is, Settings says.
+  struct Watch {
+    private struct Was { var state: String, from: Double, worked = 0.0, told = true }   // `from`: since when it is busy
+    private var was: [String: Was] = [:]
+
+    mutating func news(_ list: [Live], now: Double) -> [(session: Live, needs: Bool, worked: Double)] {
+      var out: [(session: Live, needs: Bool, worked: Double)] = [], next: [String: Was] = [:]
+      for s in list {
+        // what stood there at the first look is no news
+        guard var w = was[s.id] else { next[s.id] = Was(state: s.state, from: now); continue }
+        if s.state == w.state {
+          // a question still open at the second look: one answered at once was seen
+          if s.state == "waiting" && !w.told { w.told = true; out.append((s, true, w.worked)) }
+        } else {
+          // waiting for you is no work, and a question turned down is no end of it
+          if w.state == "busy" { w.worked += now - w.from }
+          if s.state == "idle" && w.state == "busy" { out.append((s, false, w.worked)) }
+          if s.state == "busy" { w.from = now; if w.state == "idle" { w.worked = 0 } }
+          w.state = s.state; w.told = false
+        }
+        next[s.id] = w
+      }
+      was = next
+      return out
+    }
+  }
+
+  static func json(_ claude: URL) -> String {
+    (try? JSONEncoder().encode(all(claude))).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+  }
+}
+// MARK: sessions core end
+
+/// Says when a Claude Code session needs you or is done, and brings its window to the front.
+@MainActor
+final class Herald: NSObject, UNUserNotificationCenterDelegate {
+  nonisolated static let claude = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
+  private var watch = Sessions.Watch(), looking = false
+
+  func start() {
+    UNUserNotificationCenter.current().delegate = self
+    let t = Timer(timeInterval: 3, repeats: true) { _ in Task { @MainActor in await self.look() } }
+    t.tolerance = 1
+    RunLoop.main.add(t, forMode: .common)
+  }
+
+  /// What to announce, as set in Stash's Settings. `done`: after how many minutes of work, -1 for never.
+  struct Prefs: Codable { var needs = true, done = 1, sound = true, denied = false }
+  private var prefs: Prefs {
+    let d = UserDefaults.standard
+    return Prefs(needs: d.object(forKey: "agentsNeeds") as? Bool ?? true, done: d.object(forKey: "agentsDone") as? Int ?? 1, sound: d.object(forKey: "agentsSound") as? Bool ?? true)
+  }
+  /// Sets what `body` names and answers with how it all stands; `denied` when macOS has Stash's notifications off.
+  func notify(_ body: [String: Any]) async -> String {
+    let d = UserDefaults.standard, center = UNUserNotificationCenter.current()
+    if let v = body["needs"] as? Bool { d.set(v, forKey: "agentsNeeds") }
+    if let v = body["done"] as? Int { d.set(v, forKey: "agentsDone") }
+    if let v = body["sound"] as? Bool { d.set(v, forKey: "agentsSound") }
+    var p = prefs
+    if body["needs"] as? Bool == true || body["done"] as? Int ?? -1 >= 0 { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
+    p.denied = await center.notificationSettings().authorizationStatus == .denied
+    return (try? JSONEncoder().encode(p)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+  }
+
+  private func look() async {
+    let want = prefs
+    // switched off, it forgets: on again, what ended meanwhile is no news
+    guard want.needs || want.done >= 0 else { watch = Sessions.Watch(); return }
+    guard !looking else { return }
+    looking = true; defer { looking = false }
+    let list = await Task.detached(priority: .utility) { Sessions.all(Self.claude, brief: true) }.value
+    for n in watch.news(list, now: Date().timeIntervalSince1970 * 1000) where (n.needs ? want.needs : want.done >= 0 && n.worked >= Double(want.done) * 60_000) && !inFront(n.session) {
+      let center = UNUserNotificationCenter.current()
+      // asked with the first one to show, not at launch
+      guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
+      let c = UNMutableNotificationContent()
+      c.title = n.needs ? "\(n.session.project) needs you" : "\(n.session.project) is done"
+      c.body = n.session.name
+      if n.needs && want.sound { c.sound = .default }
+      // by session: its next one takes the last one's place
+      try? await center.add(UNNotificationRequest(identifier: n.session.id, content: c, trigger: nil))
+    }
+  }
+
+  /// The app a process runs in: the first of its parents that has windows, VS Code or a terminal.
+  private func host(_ pid: pid_t) -> NSRunningApplication? {
+    var p = pid
+    for _ in 0..<30 where p > 1 {
+      if let a = NSRunningApplication(processIdentifier: p), a.activationPolicy == .regular { return a }
+      var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride, mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, p]
+      guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+      p = info.kp_eproc.e_ppid
+    }
+    return nil
+  }
+  private func get(_ el: AXUIElement, _ name: String) -> AnyObject? {
+    var v: AnyObject?
+    return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
+  }
+  private func windows(_ app: NSRunningApplication) -> AXUIElement {
+    let ax = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(ax, 0.5)
+    return ax
+  }
+
+  /// Already on screen in front of you: nothing to announce.
+  private func inFront(_ s: Sessions.Live) -> Bool {
+    guard let p = Sessions.open(Self.claude).first(where: { $0.live.id == s.id }), let app = host(p.pid), app.isActive,
+          let w = get(windows(app), kAXFocusedWindowAttribute) else { return false }
+    return Sessions.window([get(w as! AXUIElement, kAXTitleAttribute) as? String ?? ""], Sessions.folders(p.cwd), s.name) != nil
+  }
+
+  /// False when the session has ended or runs in no app's window (tmux, ssh).
+  func jump(_ id: String) -> Bool {
+    guard let p = Sessions.open(Self.claude).first(where: { $0.live.id == id }), let app = host(p.pid) else { return false }
+    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
+    let list = get(windows(app), kAXWindowsAttribute) as? [AXUIElement] ?? []
+    if let i = Sessions.window(list.map { get($0, kAXTitleAttribute) as? String ?? "" }, Sessions.folders(p.cwd), p.live.name) {
+      AXUIElementSetAttributeValue(list[i], kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+      AXUIElementPerformAction(list[i], kAXRaiseAction as CFString)
+    } else if app.bundleIdentifier == "com.microsoft.VSCode", let at = app.bundleURL {
+      // in another space, where Accessibility does not see it: VS Code goes to the window that has the folder open
+      NSWorkspace.shared.open([URL(fileURLWithPath: Sessions.root(p.cwd))], withApplicationAt: at, configuration: NSWorkspace.OpenConfiguration())
+      return true
+    }
+    return app.activate()
+  }
+
+  nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
+    let id = r.notification.request.identifier
+    await MainActor.run { _ = jump(id) }
+  }
+  // Stash in front is no reason to keep quiet: you are in your notes
+  nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
 }
 
 // MARK: clipboard core
