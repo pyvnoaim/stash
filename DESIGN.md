@@ -21,7 +21,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 - Folder colours (`--f-red`…, eight clear ones, set per theme) are the one exception, and only as a
   mark: the folder's icon (sidebar, the note list's rows, the note's Folder chip). Never a fill or a text colour. A sub-folder without its own
   takes its parent's. Picked from the folder's right-click menu.
-- Subscription tiles are the other: a filled square in the subscription's colour with a white picture, and its slice or bar in Costs and Year.
+- Subscription tiles are the other: a filled square in the brand's colour with its logo, or else in the subscription's own with a white picture, and its slice or bar in Costs and Year.
 - `--red` is a passed date, a delete or a loss.
 - Hover is a faint fill (`--hover`), selection a slightly stronger one (`--sel`). No side bars, ever.
 
@@ -85,7 +85,8 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   Enter or leaving, and Esc drops the change. "Pick a day" makes the next click on the calendar its day. **Costs**: the income as one bar with each
   subscription's slice, then each by what it takes in an average month; a click leaves it out, to see the month without it (nothing is stored). **Year**: twelve
   months from this one as columns, yearly and quarterly bills in colour on top, and the clicked month's list. What has no day is named there, not guessed.
-  A tile's picture and colour come from the name (`kindOf`), a card when nothing fits.
+  A tile's logo comes from the name (`logoOf` in `src/lib/logos.ts`, shipped with the app and never fetched), else a picture
+  and colour (`kindOf`), a card when nothing fits. A charge stands on its own day, weekends too.
 - **Clipboard** (Mac app only): a list beside a sheet, like search. Newest first, by day, with filter
   chips; the search field filters it. `⌥⌘V` opens it from any app but the Finder (where that moves
   files), and pressed again goes back. ↑↓ move and Enter copies, while searching too; P pins, ⌫ removes.

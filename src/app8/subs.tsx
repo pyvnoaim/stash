@@ -6,21 +6,24 @@ import {
   ShoppingBag, Smartphone, Sparkles, TrainFront, TrendingUp, Umbrella, Users, Wallet, Wifi, Zap, type LucideIcon,
 } from 'lucide-react'
 import { CYCLES, monthlyCost, nextCharge } from '../lib/core.ts'
+import { logoOf } from '../lib/logos.ts'
 import { addMonths, anchorOn, chargesIn, daysIn, kindOf, sumOf, type Charge, type SubKind } from '../lib/subs.ts'
 import { addSub, removeSub, TODAY, updateSub, type State, type Sub } from './store.ts'
 
-/** The picture and the hue of each kind of subscription. A name nothing fits gets a card, in a hue of its own. */
+/** The picture and the hue of each kind of subscription, for one without a logo. A name nothing fits gets a card, in a hue of its own. */
 const LOOK: Record<SubKind, [LucideIcon, number]> = {
   income: [Wallet, 130], car: [Car, 28], health: [HeartPulse, 5], cover: [Umbrella, 270], saving: [TrendingUp, 255], address: [Mail, 85], home: [House, 60], power: [Zap, 95],
   net: [Wifi, 320], phone: [Smartphone, 200], ai: [Sparkles, 50], music: [Music, 145], video: [Play, 20], cloud: [Cloud, 235], server: [Server, 300], domain: [Globe, 350],
   chat: [MessageCircle, 280], gym: [Dumbbell, 155], shop: [ShoppingBag, 70], game: [Gamepad2, 170], read: [BookOpen, 110], travel: [TrainFront, 220], code: [Code, 265],
   family: [Users, 340], other: [CreditCard, 0],
 }
-const lookOf = (x: Sub): { icon: LucideIcon, color: string } => {
+const lookOf = (x: Sub): { pic: (size?: number) => React.ReactNode, color: string } => {
+  const logo = x.kind === 'income' ? null : logoOf(x.name)
+  if (logo) return { color: logo.color, pic: (size) => <svg viewBox="0 0 24 24" width={size} height={size} fill={logo.dark ? '#000' : '#fff'}><path d={logo.path} /></svg> }
   const kind = x.kind === 'income' ? 'income' : kindOf(x.name)
-  const [icon, own] = LOOK[kind]
+  const [I, own] = LOOK[kind]
   const hue = kind === 'other' ? [...x.name].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 360, 7) : own
-  return { icon, color: `oklch(57% ${kind === 'income' ? 0.03 : 0.15} ${hue})` }
+  return { pic: (size) => <I size={size} strokeWidth={2} />, color: `oklch(57% ${kind === 'income' ? 0.03 : 0.15} ${hue})` }
 }
 
 const exact = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'EUR', trailingZeroDisplay: 'stripIfInteger' })
@@ -32,8 +35,8 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
 
 /** The square with a subscription's picture; grey once its day has passed. */
 function Tile({ x, past, small, more, style }: { x: Sub, past?: boolean, small?: boolean, more?: number, style?: React.CSSProperties }) {
-  const { icon: I, color } = lookOf(x)
-  return <span aria-hidden="true" className={'stile' + (past || more ? ' past' : '') + (small ? ' small' : '')} style={{ ...(!past && !more && { background: color }), ...style }}>{more ? '+' + more : <I size={small ? 15 : 19} strokeWidth={2} />}</span>
+  const { pic, color } = lookOf(x)
+  return <span aria-hidden="true" className={'stile' + (past || more ? ' past' : '') + (small ? ' small' : '')} style={{ ...(!past && !more && { background: color }), ...style }}>{more ? '+' + more : pic(small ? 15 : 19)}</span>
 }
 
 /** One subscription being changed, or a new one (`sub` null). It is kept as a draft and saved once, on Done, Enter or
@@ -178,11 +181,7 @@ function Month({ subs, all, today, at, go, picked, setPicked, open, setOpen, set
   const click = (d: string) => {
     if (moving) {
       const due = anchorOn(moving, d, today)
-      updateSub(moving.id, { due }); setPlacing(null)
-      // a weekend's charge comes on the Monday, which can be in the next month
-      const real = nextCharge({ ...moving, due }, d) ?? d
-      if (real.slice(0, 7) !== month) go(real.slice(0, 7))
-      setPicked(real)
+      updateSub(moving.id, { due }); setPlacing(null); setPicked(d)
     } else setPicked(picked === d ? null : d)
     setOpen(null)
   }
@@ -277,7 +276,7 @@ function Costs({ expenses, income, out, off, setOff }: { expenses: Sub[], income
     <section aria-label="Costs" className="scosts">
       <div>
         <div className="sbar" role="img" aria-label={income ? `${round.format(out)} of ${round.format(income)} goes out` : `${round.format(out)} goes out`}>
-          {on.map((x) => { const { icon: I, color } = lookOf(x); return <span key={x.id} title={x.name} style={{ flexGrow: monthlyCost(x), background: color }}>{monthlyCost(x) / whole > 0.04 && <I strokeWidth={2} />}</span> })}
+          {on.map((x) => { const { pic, color } = lookOf(x); return <span key={x.id} title={x.name} style={{ flexGrow: monthlyCost(x), background: color }}>{monthlyCost(x) / whole > 0.04 && pic()}</span> })}
           {income > out && <span className="yours" style={{ flexGrow: income - out }}>Yours</span>}
         </div>
         <div className="sbarfoot"><span>{round.format(out)} goes out</span>{income > 0 && <span>{round.format(income)} comes in</span>}</div>
@@ -313,7 +312,7 @@ function Year({ year, missing, onOpen }: { year: { month: string, list: Charge[]
             <button key={m.month} type="button" aria-pressed={i === sel} aria-label={`${monthName(m.month, { month: 'long', year: 'numeric' })}, ${round.format(m.sum)}`} className={'scol' + (i === sel ? ' on' : '')} onClick={() => setSel(i)}>
               <span>{round.format(m.sum)}</span>
               <span className="sstack" aria-hidden="true">
-                {big.map((c) => { const { icon: I, color } = lookOf(c.sub); return <i key={c.sub.id + c.day} style={{ height: h(c.sub.cost), background: color }}>{h(c.sub.cost) > 22 && <I size={17} strokeWidth={2} />}</i> })}
+                {big.map((c) => { const { pic, color } = lookOf(c.sub); return <i key={c.sub.id + c.day} style={{ height: h(c.sub.cost), background: color }}>{h(c.sub.cost) > 22 && pic(17)}</i> })}
                 <i style={{ height: h(m.sum - sumOf(big)) }} />
               </span>
               <span>{monthName(m.month, { month: 'short' })}</span>

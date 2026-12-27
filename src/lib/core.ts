@@ -96,12 +96,7 @@ function chargeAt(anchor: string, cycle: Cycle, n: number): string {
     d.setMonth(d.getMonth() + n * (cycle === 'monthly' ? 1 : cycle === 'quarterly' ? 3 : 12))
     if (d.getDate() !== day) d.setDate(0) // the 31st has no answer in a 30-day month — clamp to its end
   }
-  // banks don't debit on weekends — a charge landing Sat/Sun clears the next business day (Mon).
-  // Each n steps off the anchor, so rolling the result never drifts the following charge.
-  // ponytail: no bank-holiday calendar — that's a per-country dataset; add one if a user needs it.
-  const wd = d.getDay()
-  if (wd === 6) d.setDate(d.getDate() + 2)
-  else if (wd === 0) d.setDate(d.getDate() + 1)
+  // the day itself, weekends too: cards are charged on a Sunday, only direct debits wait for the Monday
   return d.toLocaleDateString('sv')
 }
 
