@@ -100,3 +100,9 @@ export function censusProgress(c: Census, now: number): Progress {
     done: clamp((now - (c.first ?? now)) / (c.days * DAY)), facts: `Watching ${count(c.wallets)} wallets. ${claims}.`,
   }
 }
+
+/** How many are in plus and in minus, and with how much in all. Less than half a cent either way is neither. */
+export function sides(bots: { pnl: number }[]) {
+  const up = bots.filter((b) => b.pnl >= 0.005), down = bots.filter((b) => b.pnl <= -0.005), sum = (l: { pnl: number }[]) => l.reduce((n, b) => n + b.pnl, 0)
+  return { up: { n: up.length, sum: sum(up) }, down: { n: down.length, sum: sum(down) }, even: bots.length - up.length - down.length }
+}

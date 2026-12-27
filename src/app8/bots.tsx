@@ -3,7 +3,7 @@
    with its open trade or what it is waiting for. Closed lists finished trades, the log every move. */
 import { useEffect, useMemo, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
-import { censusProgress, ENOUGH, LIVE_TRADES, perTrade, shelfProgress, verdict, warning } from '../lib/bots'
+import { sides, censusProgress, ENOUGH, LIVE_TRADES, perTrade, shelfProgress, verdict, warning } from '../lib/bots'
 import type { Census, Progress, Shelf } from '../lib/bots'
 
 type Pos = { side: number, entry: string, stop: string, since: number, upnl: number, size: number }
@@ -104,6 +104,7 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
   const total = teamPnl('slow') + teamPnl('fast')
   const rand = scores.fast.get('random'), bar = rand && rand.n >= ENOUGH ? rand.avg : null
   const inTrades = trading.reduce((s, b) => s + (b.pos?.size ?? 0), 0)
+  const side = sides(alive)
   const fits = (b: Bot) => (team === 'all' || (b.team ?? 'slow') === team) && (!strat || b.strategy === strat)
   const order: Record<Sort, (a: Bot, b: Bot) => number> = {
     win: (a, b) => b.pnl - a.pnl, loss: (a, b) => a.pnl - b.pnl, hp: (a, b) => hp(a) - hp(b),
@@ -120,6 +121,14 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
         </div>
         <span className={'bt-updated ' + (down || stale ? 'down' : 'muted')}>{down || stale ? '' : 'Paper money on real Hyperliquid prices · '}{down ? 'The bots are not answering right now' : stale ? `No new prices since ${day(fresh) === day(data.at) ? '' : day(fresh) + ', '}${clock(fresh)}. The bots may be stuck.` : `prices ${data.prices && data.prices > now ? secs(data.prices) : clock(now)}`}</span>
       </div>
+      {alive.length > 0 && <section className="group bt-sides" aria-label="Living bots in plus and in minus">
+        <div>
+          <span><b className={side.up.n ? 'up' : ''}>{side.up.n} in plus</b><small>{signed(side.up.sum)} together</small></span>
+          {side.even > 0 && <span><b className="muted">{side.even} at zero</b><small>No trade yet, or even</small></span>}
+          <span><b className={side.down.n ? 'down' : ''}>{side.down.n} in minus</b><small>{signed(side.down.sum)} together</small></span>
+        </div>
+        <i aria-hidden="true">{([[side.up.n, '--bt-up'], [side.even, '--line'], [side.down.n, '--red']] as const).map(([n, c]) => n > 0 && <u key={c} style={{ flex: n, background: `var(${c})` }} />)}</i>
+      </section>}
       {(x?.twinshelf || x?.census) && <div>
         <h2 className="bt-h">Experiments</h2>
         <div className="group bt-teams">

@@ -403,6 +403,9 @@ export function start({
 
   /** MCP contexts by user and password hash — built and bounded in the /mcp route. */
   const mcps = new Map<string, ReturnType<typeof createStash>>()
+  /** Shuts Claude's way in: its key, and the sessions it opened, which would otherwise read in Settings as a Claude signed
+   *  in by password. One that has the password signs in again by itself. */
+  const endClaude = (user: number) => { q.dropKeys.run(user); q.dropStaleDevice.run(user, MCP_DEVICE, Date.now() + 1); mcps.clear() }
 
   if (!q.anyUser.get()) console.log('no account yet: node server/index.ts passwd <name>, password on stdin')
 
@@ -553,8 +556,7 @@ export function start({
       const salt = randomBytes(16)
       q.setPass.run(salt, await hashPass(next, salt, SCRYPT_N), SCRYPT_N, user.id)
       // a new password is the moment to shut every other way in, the Claude key included
-      q.dropKeys.run(user.id)
-      mcps.clear()
+      endClaude(user.id)
       // every other device keeps its session; this one is fine, and a changed password is not a theft
       log('password', user.name, via(req))
       return send(res, 200, {})
@@ -794,10 +796,10 @@ export function start({
       const user = auth(req)
       if (!user) return send(res, 401, { error: 'unauthorized' })
       if (req.method === 'GET') return send(res, 200, { key: q.keyInfo.get(user.id) ?? null })
-      if (req.method === 'DELETE') { q.dropKeys.run(user.id); log('claude-key-revoked', user.name, via(req)); return send(res, 200, { key: null }) }
+      if (req.method === 'DELETE') { endClaude(user.id); log('claude-key-revoked', user.name, via(req)); return send(res, 200, { key: null }) }
       if (req.method === 'POST') {
         const token = 'stk_' + randomBytes(32).toString('hex')
-        q.dropKeys.run(user.id)
+        endClaude(user.id)
         q.addKey.run(hashToken(token), user.id, Date.now())
         log('claude-key', user.name, via(req))
         return send(res, 200, { token, key: q.keyInfo.get(user.id) })

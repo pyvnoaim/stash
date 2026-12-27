@@ -3,7 +3,7 @@
    this Mac (Stash.swift, Sessions) and nothing of it goes to the server. Answering happens in the session's own window. */
 import { memo, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { ClipboardList, FlaskConical, Globe, Hammer, Package, Plug, Search, Users, type LucideIcon } from 'lucide-react'
-import { allSteps, costOf, inOrder, lasted, needYou, nowOf, ROLES, spans, stepText, tokens, type Role, type Session } from '../lib/agents.ts'
+import { allSteps, costOf, inOrder, lasted, minutes, needYou, nowOf, ROLES, stepText, tokens, type Role, type Session } from '../lib/agents.ts'
 import { jumpTo, mac, restartApp, readSessions } from './mac.ts'
 
 /* One reader for the page and the sidebar's count. null: not read yet; 'old': an app from before this page. */
@@ -62,9 +62,14 @@ const Wheel = memo(function Wheel({ lit, ask, share, label }: { lit: string, ask
   const on = lit.split(' ')
   return (
     <svg className={'ag-wheel' + (lit ? ' live' : '')} viewBox="-282 -280 564 584" role="img" aria-label={on[0] ? `At work: ${on.map((r) => CAST[r as Role].name).join(', ')}` : 'Nobody is at work'}>
+      {/* light runs from the middle to whoever works: out of the ring, into the creature, seen only in between */}
+      <clipPath id="ag-gap"><rect x="112" y="-6" width="60" height="12" /></clipPath>
       <circle r="272" className="ag-wash" />
       <circle r="218" className="ag-orbit" />
-      {ROLES.map((r, i) => <g key={r} transform={`rotate(${i * 45 - 90})`} className={'ag-beam' + (on.includes(r) ? ' on' : '')} style={{ '--c': CAST[r].color } as React.CSSProperties}><path d="M114 0H170" /><circle cx="116" r="8" /></g>)}
+      {ROLES.map((r, i) => <g key={r} transform={`rotate(${i * 45 - 90})`} className={'ag-beam' + (on.includes(r) ? ' on' : '')} style={{ '--c': CAST[r].color } as React.CSSProperties}>
+        <path d="M114 0H172" />
+        <g clipPath="url(#ag-gap)">{[0, 1].map((n) => <g key={n} className="ag-run">{[0.15, 0.35, 0.65, 1].map((o, k) => <rect key={o} x={78 + k * 9} y="-3.5" width="7" height="7" rx="1.5" opacity={o} />)}</g>)}</g>
+      </g>)}
       <circle r="112" className="ag-glow" />
       <g className="ag-ticks">{TICKS}</g>
       <circle r="90" className="ag-hub" />
@@ -91,7 +96,15 @@ const Wheel = memo(function Wheel({ lit, ask, share, label }: { lit: string, ask
 const WORDS = { waiting: 'Needs you', busy: 'Working', idle: 'Your turn' }
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
-const HOUR = 3600_000
+
+/** A session's hour: a column of pixels a minute, one for each step, on a dotted ground. */
+const Skyline = ({ mins, busy }: { mins: Role[][], busy: boolean }) => (
+  <svg className={'ag-sky' + (busy ? ' live' : '')} viewBox="0 0 600 60" aria-hidden="true">
+    {mins.map((m, x) => m.length
+      ? <g key={x}>{m.map((r, y) => <rect key={y} x={x * 10 + 1} y={51 - y * 10} width="8" height="8" rx="1.5" fill={CAST[r].color} />)}</g>
+      : <rect key={x} x={x * 10 + 3.5} y="55.5" width="3" height="3" rx="1" className="ag-rest" />)}
+  </svg>
+)
 
 export function AgentsSheet({ cost }: { cost: boolean }) {
   const got = useSessions()
@@ -111,7 +124,7 @@ export function AgentsSheet({ cost }: { cost: boolean }) {
   const helpers = seen.flatMap((s) => s.helpers), costs = seen.map((s) => costOf(s.used)), total = costs.includes(null) ? null : costs.reduce<number>((n, c) => n + c!, 0)
   const lit = [...new Set([...seen.map(nowOf), helpers.length ? 'helper' : null])].filter(Boolean).join(' ')
   // the headline: what is being done now, else the last thing that was
-  const top = did.find((x) => x.s.state === 'busy') ?? did[0], start = at - HOUR
+  const top = did.find((x) => x.s.state === 'busy') ?? did[0], hour = list.map((s) => ({ s, mins: minutes(s, at) }))
   const names = seen.length === 1 ? seen[0].project : seen.length === 2 ? `${seen[0].project} and ${seen[1].project}` : `${seen.length} sessions`
   return (
     <section className="sheet" aria-label="Agents"><div className="sheet-scroll scroll"><div className="ag">
@@ -146,11 +159,12 @@ export function AgentsSheet({ cost }: { cost: boolean }) {
         </section>
       </div>
       <section className="ag-box" aria-label="The last hour">
-        <div className="ag-bar"><h2>The last hour</h2></div>
-        {list.map((s) => (
+        <div className="ag-bar"><h2>The last hour</h2><ul className="ag-key">{ROLES.filter((r) => hour.some((x) => x.mins.some((m) => m.includes(r)))).map((r) => <li key={r} style={{ '--c': CAST[r].color } as React.CSSProperties}>{CAST[r].name}</li>)}</ul></div>
+        {hour.map(({ s, mins }) => (
           <div key={s.id} className={'ag-lane ' + s.state}>
-            <button type="button" className="ag-pick" aria-pressed={only === s.id} title={only === s.id ? 'Show all' : `Only ${s.project}`} onClick={() => setOnly(only === s.id ? null : s.id)}><b className="one">{s.project}</b><span className="one">{WORDS[s.state]}{s.since > 0 && ` · ${lasted(at - s.since)}`}</span></button>
-            <div className="ag-track" aria-hidden="true">{spans(s, start, at).map((x) => <u key={x.from + x.role} title={CAST[x.role].name} style={{ left: `${(x.from - start) / HOUR * 100}%`, width: `${(x.to - x.from) / HOUR * 100}%`, background: CAST[x.role].color }} />)}</div>
+            <button type="button" className="ag-pick" aria-pressed={only === s.id} title={only === s.id ? 'Show all' : `Only ${s.project}`} onClick={() => setOnly(only === s.id ? null : s.id)}>
+              <span className={'ag-who' + (s.state === 'waiting' ? ' ask' : '')}><Face r={nowOf(s) ?? undefined} /></span><span><b className="one">{s.project}</b><small className="one">{WORDS[s.state]}{s.since > 0 && ` · ${lasted(at - s.since)}`}</small></span></button>
+            <Skyline key={s.id} mins={mins} busy={s.state === 'busy'} />
             <button type="button" className="btn" onClick={() => void jumpTo(s.id)}>Open window</button>
           </div>
         ))}

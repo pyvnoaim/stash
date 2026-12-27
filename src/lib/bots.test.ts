@@ -1,6 +1,6 @@
 // npm test — the Bots page's sums: strategies against random, and who is about to die
 import assert from 'node:assert/strict'
-import { censusProgress, percent, perTrade, shelfProgress, verdict, warning } from './bots.ts'
+import { censusProgress, percent, perTrade, shelfProgress, sides, verdict, warning } from './bots.ts'
 
 const b = (strategy: string, trades: number, avg: number, x = {}) => ({ team: 'fast' as const, strategy, alive: true, pnl: 99, trades, avg, pos: null, born: 0, last: 0, ...x })
 const of = perTrade([
@@ -36,3 +36,5 @@ const census = { phase: 'collect' as const, start: 0, collect_ms: D, days: 30, c
 assert.deepEqual([censusProgress(census, D / 2)].map((p) => [p.value, p.done]), [['2,400 found', 0.5]])
 assert.equal(censusProgress({ ...census, phase: 'half', wallets: 1500, first: 2 * D, due: 33 * D }, 4.5 * D).what, 'Step 3 of 3, day 3 of 30')
 assert.equal(censusProgress({ ...census, phase: 'done', result: 'failed', best: 'holds long', best_bps: 3 }, 40 * D).facts, 'Best kind: holds long, +0.03% of what they traded.')
+
+assert.deepEqual(sides([{ pnl: 5 }, { pnl: 2 }, { pnl: 0 }, { pnl: -0.001 }, { pnl: -3 }]), { up: { n: 2, sum: 7 }, down: { n: 1, sum: -3 }, even: 2 })

@@ -101,7 +101,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   and time. The check's popover is native (Stash.swift), drawn as a Float.
 - **Bots** (`bots.tsx`, only for the owner's account, which `/api/bots` answers; every device): the paper trading bots
   from `~/dev/hyperevo`, read over the Docker network. The sheet's full width, not the 720px column, so a wide window
-  shows more cards in a row. On top the total, the two experiments (Twin Shelf and The Census: result or step on the right, a bar for the time gone, one line of facts; `shelfProgress` and `censusProgress` hold the words), the two teams, a table of each strategy's average per finished trade against the random bots
+  shows more cards in a row. On top the total, how many living bots are in plus and in minus with their money together, the two experiments (Twin Shelf and The Census: result or step on the right, a bar for the time gone, one line of facts; `shelfProgress` and `censusProgress` hold the words), the two teams, a table of each strategy's average per finished trade against the random bots
   (`src/lib/bots.ts` holds the bots' rules; under 30 trades it says too early) and a race chart (every living bot's money a line in its strategy's colour, the
   three leaders named, hover lights one). Random (control), the coin-flip traders the strategies have to beat, is grey. Then the filters (Alive, Trading, Dead, Closed; team; strategy; sort) and the
   bots as character cards: a mono face for the mood, an HP bar for the money (dead under $50), a terminal strip with
@@ -116,7 +116,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   figures (`PRICES` in `src/lib/agents.ts`, to update when Anthropic's change; a model without a price shows none). Then the wheel: eight pixel creatures,
   one for each kind of work (`roleOf`: by the tool, for a command by the words of its label), lit and joined to the middle while a session does it; the
   ring in the middle is the share of sessions at work, and the line under it the newest step. Beside it the log of everything they did, newest first, and
-  under both the last hour, a bar per session in the creatures' colours. A click on a session's name shows only that one; Open window goes to
+  under both the last hour, a pixel skyline per session: a column a minute, a pixel for each step in its creature's colour, dots for a rest. A click on a session's name shows only that one; Open window goes to
   its window (VS Code, Ghostty, any terminal), where it is answered. A session that needs you is a coral bar across the top, the one loud thing here, and the
   sidebar's number is how many do. The Mac says when one needs you, or is done after a minute's work or more,
   unless its window is in front; a click on that goes there too. Settings → Agents has the choices.

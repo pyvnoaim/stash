@@ -101,7 +101,10 @@ const okKey = await viaKey(made8.token)
 assert.equal(okKey.status, 200)
 assert.equal(JSON.parse(((await okKey.json()) as any).result.content[0].text).count, 1)
 assert.ok(((await (await fetch(`${url}/api/claude-key`, { headers: { cookie } })).json()) as any).key.used > 0)
+const claudes = async () => ((await (await fetch(`${url}/api/sessions`, { headers: { cookie } })).json()) as any).sessions.filter((x: any) => x.device === 'Claude, over MCP').length
+assert.ok(await claudes() > 0)
 await fetch(`${url}/api/claude-key`, { method: 'DELETE', headers: { cookie, origin: url } })
+assert.equal(await claudes(), 0)   // the key's sessions go with it, or Settings would say Claude came in by password
 assert.equal((await viaKey(made8.token)).status, 401)
 assert.equal((await viaKey('stk_' + '0'.repeat(64))).status, 401)
 

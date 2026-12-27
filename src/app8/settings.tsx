@@ -33,12 +33,17 @@ export function SettingsSheet({ s }: { s: State }) {
             <div className="looks" role="group" aria-label="Theme">
               {(['system', 'light', 'dark'] as const).map((t) => (
                 <button key={t} type="button" aria-pressed={s.ui.theme === t} onClick={() => setUi({ theme: t })}>
-                  <span className="look" aria-hidden="true">{(t === 'system' ? ['light', 'dark'] : [t]).map((x) => <i key={x} data-theme={x}><b><u /><u /><u /></b><b><u /><u /><u /></b></i>)}</span>
+                  <span className="look" aria-hidden="true"><span>{(t === 'system' ? ['light', 'dark'] : [t]).map((x) => <i key={x} data-theme={x}><b><u /><u /><u /></b><b><u /><u /><u /></b></i>)}</span></span>
                   {t[0].toUpperCase() + t.slice(1)}
                 </button>
               ))}
             </div>
             <Row name="Text size" small="In your notes."><Seg label="Text size" at={s.ui.text ?? 'normal'} of={[['small', 'Small'], ['normal', 'Normal'], ['large', 'Large']]} set={(text) => setUi({ text })} /></Row>
+            <div className="sample" aria-hidden="true"><div>
+              <h3>Weekend</h3>
+              <p>Repot the big plant and call about the bike.</p>
+              <p><span className="chk" />Buy soil</p>
+            </div></div>
           </div>
         </section>
         {mac ? <><ThisMac /><Agents cost={s.ui.cost !== false} /></> : /Macintosh/.test(navigator.userAgent) && !navigator.maxTouchPoints && (
@@ -119,10 +124,15 @@ function ClaudeKey() {
   const [token, setToken] = useState<string | null>(null)
   const api = (method: string) => fetch('/api/claude-key', { method, credentials: 'same-origin' }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json() })
   const failed = () => toast('The server did not answer, so the key is as it was.')
-  useEffect(() => { void api('GET').then((j) => setKey(j.key)).catch(() => {}) }, [])
+  // Claude Code can also be set up with the password itself: then there is no key, but a session of its own
+  const [byPassword, setByPassword] = useState(false)
+  useEffect(() => {
+    void api('GET').then((j) => setKey(j.key)).catch(() => {})
+    void fetch('/api/sessions', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((j) => setByPassword(!!j?.sessions?.some((o: { device: string | null }) => o.device === 'Claude, over MCP'))).catch(() => {})
+  }, [])
   if (key === undefined) return null
   const make = () => void api('POST').then((j) => { setToken(j.token); setKey(j.key) }).catch(failed)
-  const cmd = token && `claude mcp add --transport http stash ${location.origin}/mcp --header "Authorization: Bearer ${token}"`
+  const cmd = token && `claude mcp remove -s local stash; claude mcp remove -s user stash; claude mcp add -s user --transport http stash ${location.origin}/mcp --header "Authorization: Bearer ${token}"`
   const when = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
   return (
     <section>
@@ -130,14 +140,14 @@ function ClaudeKey() {
       <div className="group">
         {cmd ? (
           <div className="srow" style={{ flexWrap: 'wrap' }}>
-            <div className="lbl">Your new Claude key<small>Run this once in a terminal. The key is shown only now; copy it before you leave this page.</small></div>
+            <div className="lbl">Your new Claude key<small>Run this once in a terminal, in the project where you added Stash before, if you did. The key is shown only now; copy it before you leave this page.</small></div>
             <code className="cmd" onClick={(e) => getSelection()?.selectAllChildren(e.currentTarget)}>{cmd}</code>
             <button type="button" className="btn primary" style={{ height: 32, marginTop: 0 }} onClick={() => { void navigator.clipboard?.writeText(cmd); toast('Command copied') }}>Copy</button>
           </div>
         ) : (
           <div className="srow">
-            <div className="lbl">Connect Claude Code
-              <small>{key ? `Key made ${when(key.created)}, ${key.used ? 'last used ' + ago(key.used).toLowerCase() : 'not used yet'}.` : 'Make a key and Claude can search, write and tick off notes here. It is not your password, and you can revoke it any time.'}</small>
+            <div className="lbl">{key ? 'Claude Code' : byPassword ? 'Give Claude Code a key' : 'Connect Claude Code'}
+              <small>{key ? `Key made ${when(key.created)}, ${key.used ? 'last used ' + ago(key.used).toLowerCase() : 'not used yet'}.` : byPassword ? 'Claude Code has signed in with your password. With a key it does not need it, and you can cut it off on its own.' : 'So Claude can read and write your notes. A key lets it in without your password, and you can revoke it any time.'}</small>
             </div>
             {key && <Sure label="Revoke" ask="Cut Claude off?" del act={() => void api('DELETE').then(() => { setKey(null); toast('Claude key revoked') }).catch(failed)} />}
             {key ? <Sure label="Replace key" ask="Old one stops. Sure?" act={make} /> : <button type="button" className="btn" onClick={make}>Make a key</button>}
@@ -181,7 +191,7 @@ function Account({ changed }: { changed: () => void }) {
       <div className="group">
         <Row name={`Signed in as ${user}`} small="Signing out keeps your notes on the server and takes them off this device.">
           <button type="button" className="btn" onClick={() => void out('/api/logout')}>Sign out</button></Row>
-        <Row name="Password" small="A new one also ends the Claude key. Your devices stay signed in.">
+        <Row name="Password" small="A new one also cuts Claude off until you connect it again. Your devices stay signed in.">
           <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Cancel' : 'Change…'}</button></Row>
         {open && <Password user={user} done={() => { setOpen(false); changed(); toast('Password changed') }} />}
         {seen.size > 0 && <Row name="Also signed in" small={`${[...seen].map(([d, t]) => `${d}, ${ago(t).toLowerCase()}`).join(' · ')}. Signing out everywhere takes this device and the Claude key too. A lost device gets nothing new, but keeps the notes it already has.`}>
@@ -235,13 +245,14 @@ function Backup({ s }: { s: State }) {
     <section>
       <h2>Backup</h2>
       <div className="group">
+        <Row name="Export" small={`${count(n, 'note')}, ${count(s.doc.folders.length, 'folder')} and your subscriptions, as one file.${pics ? ' Pictures stay on the server.' : ''}`}>
+          <button type="button" className="btn" onClick={exportDoc}>Export</button></Row>
         {backup ? <Row name="Replace everything here?" small={`${count(n, 'note')} here and on your other devices make way for the ${live(backup).length} in this file.`}>
           <button type="button" className="btn" onClick={() => setBackup(null)}>Cancel</button>
           <button type="button" className="btn del" onClick={() => { if (!settled()) return; const back = importDoc(backup); setUndo(() => back); setBackup(null) }}>Replace</button>
-        </Row> : <Row name="Everything as one file" small={`${count(n, 'note')}, ${count(s.doc.folders.length, 'folder')} and your subscriptions.${pics ? ' Pictures stay on the server.' : ''} Importing replaces what is here, after asking.`}>
+        </Row> : <Row name="Import" small="Replaces everything here. It asks first.">
           {undo && <button type="button" className="btn" onClick={() => { if (settled()) { undo(); setUndo(null) } }}>Undo import</button>}
           <button type="button" className="btn" onClick={() => file.current?.click()}>Import…</button>
-          <button type="button" className="btn" onClick={exportDoc}>Export</button>
         </Row>}
           <input ref={file} type="file" accept="application/json" hidden onChange={async (e) => {
             const f = e.target.files?.[0]

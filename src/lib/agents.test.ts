@@ -1,6 +1,6 @@
 // npm test — the Agents page: a step in words, who comes first, and what the wheel and the timeline show
 import assert from 'node:assert/strict'
-import { allSteps, costOf, inOrder, lasted, needYou, nowOf, roleOf, spans, stepText, tokens, type Session, type Used } from './agents.ts'
+import { allSteps, costOf, inOrder, lasted, needYou, minutes, nowOf, roleOf, spans, stepText, tokens, type Session, type Used } from './agents.ts'
 
 assert.equal(stepText({ tool: 'Edit', what: 'app.tsx' }), 'Edited app.tsx')
 assert.equal(stepText({ tool: 'Bash', what: 'Run the tests' }), 'Run the tests')
@@ -32,6 +32,10 @@ assert.equal(nowOf(run), 'tester'); assert.equal(nowOf({ ...run, state: 'idle' }
 assert.deepEqual(spans(run, 60 * M, 100 * M), [{ role: 'explorer', from: 70 * M, to: 72 * M }, { role: 'builder', from: 72 * M, to: 75 * M }, { role: 'tester', from: 90 * M, to: 100 * M }])
 assert.equal(spans({ ...run, state: 'idle', since: 92 * M }, 60 * M, 100 * M).at(-1)!.to, 92 * M)                 // until it stopped
 assert.equal(spans({ ...run, state: 'busy', since: 99 * M }, 60 * M, 100 * M).at(-1)!.to, 93 * M)                 // a new turn: the rest before it is no work
+const by = minutes({ ...run, since: 80 * M }, 100.5 * M)   // minutes 41 to 100
+assert.deepEqual([by.length, by[29], by[31], by[33], by[34], by[59]], [60, ['explorer'], ['builder'], ['builder'], [], ['tester']])
+assert.deepEqual(minutes({ ...run, steps: Array.from({ length: 9 }, (_, i) => ({ t: 100 * M + i, tool: i % 2 ? 'Edit' : 'Read', what: '' })) }, 100.5 * M)[59], ['explorer', 'explorer', 'explorer', 'builder', 'builder', 'builder'])
+assert.deepEqual(minutes({ ...run, state: 'idle', since: 90 * M + 59_000, steps: [{ t: 90 * M + 58_000, tool: 'Read', what: '' }] }, 100.5 * M).slice(49, 51), [['explorer'], []])   // done before the minute was: the next is a rest
 const twice = { t: 1, tool: 'mcp__a__b', what: '' }
 assert.equal(new Set(allSteps([{ ...run, steps: [twice, twice] }]).map((x) => x.key)).size, 2)
 assert.deepEqual(allSteps([run, { ...s('stash', 'idle'), steps: [{ t: 80 * M, tool: 'Read', what: '' }] }]).slice(0, 2).map((x) => x.s.project), ['kova', 'stash'])

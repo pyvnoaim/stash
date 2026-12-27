@@ -87,7 +87,7 @@ export function spans(s: Session, start: number, now: number): Span[] {
     if (!x.t) return
     const next = s.steps[i + 1]?.t, on = s.state === 'busy' && x.t >= s.since   // not a step of the turn before
     const end = next === undefined && on ? now : Math.min(next ?? (s.since > x.t ? s.since : x.t), x.t + 180_000)
-    const to = Math.min(now, Math.max(x.t + 4000, end))
+    const to = Math.min(now, end)
     if (to <= start) return
     const role = roleOf(x), from = Math.max(start, x.t), last = out.at(-1)
     if (last && last.role === role && from - last.to < 2000) last.to = Math.max(last.to, to)
@@ -95,6 +95,15 @@ export function spans(s: Session, start: number, now: number): Span[] {
   })
   return out
 }
+/** The last hour by the minute, oldest first: a role for each step begun in it, at most `most`, alike ones together. A minute
+ *  inside a longer step has that step's one; a rest has none. */
+export function minutes(s: Session, now: number, most = 6): Role[][] {
+  const first = Math.floor(now / 60_000) - 59, out: Role[][] = Array.from({ length: 60 }, () => [])
+  for (const x of s.steps) out[Math.floor(x.t / 60_000) - first]?.push(roleOf(x))
+  for (const x of spans(s, first * 60_000, now)) for (let m = Math.floor(x.from / 60_000) - first; m <= Math.floor((x.to - 1) / 60_000) - first; m++) if (out[m] && !out[m].length) out[m].push(x.role)
+  return out.map((r) => r.slice(-most).sort((a, b) => ROLES.indexOf(a) - ROLES.indexOf(b)))
+}
+
 /** Tokens in short: 940K, 91.2M. */
 export function tokens(list: Session[]): string {
   const n = list.reduce((a, s) => a + s.used.reduce((b, u) => b + u.input + u.output + u.read + u.write5m + u.write1h, 0), 0)
