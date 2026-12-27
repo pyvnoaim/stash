@@ -11,11 +11,12 @@ import { AgentsSheet, useNeedYou } from './agents.tsx'
 import { BotsSheet, useHasBots } from './bots.tsx'
 import { SubsSheet } from './subs.tsx'
 import { SettingsSheet } from './settings.tsx'
+import { TrashSheet } from './trash.tsx'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingMode, type Clip, type WritingMode } from './mac.ts'
 import { patterns, type Kept, drills, sameSentence } from '../lib/writing.ts'
 import {
   addFolder, addTo, isTodo, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, removeFolder, renameFolder, create, ago, dayLabel, folderPath, getState, live, move,
-  linkMention, relinkAll, remove, removeTag, restore, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
+  linkMention, relinkAll, remove, removeTag, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
   useStore, visibleNotes, type Note, type State,
 } from './store.ts'
 
@@ -937,26 +938,6 @@ function ClipPreview({ c, hidden, onReveal, onCopy, onRemove, arm, onClear }: { 
   )
 }
 
-function TrashSheet({ s }: { s: State }) {
-  const gone = s.doc.notes.filter((n) => n.deletedAt).sort((a, b) => b.deletedAt! - a.deletedAt!)
-  return (
-    <section className="sheet"><div className="sheet-scroll scroll"><div className="tasks">
-      <div><h1>Trash</h1><p className="muted" style={{ margin: '6px 0 0' }}>Deleted notes wait here for 14 days.</p></div>
-      <div className="gone-list">{gone.map((n) => {
-        const days = Math.floor((Date.now() - n.deletedAt!) / 864e5)
-        return (
-          <div key={n.id} className="gone">
-            <span className="gt"><span className="one">{titleOf(n) || 'Untitled'}</span>
-              <small>{days < 1 ? 'Deleted today' : `Deleted ${days} day${days === 1 ? '' : 's'} ago`} · {Math.max(0, 14 - days)} days left</small></span>
-            <button type="button" className="src" onClick={() => restore(n.id)}>Restore</button>
-            <button type="button" className="src del" onClick={() => purge(n.id)}>Delete now</button>
-          </div>
-        )
-      })}{!gone.length && <p className="muted">Trash is empty.</p>}</div>
-    </div></div></section>
-  )
-}
-
 /* ---------- signing in: only ever seen when the server says this device is not ---------- */
 function SignIn() {
   const [user, setUser] = useState('')
@@ -1171,7 +1152,7 @@ export default function App() {
             </>
           )}
           {v.kind === 'subs' && <SubsSheet s={s} />}
-          {v.kind === 'trash' && <TrashSheet s={s} />}
+          {v.kind === 'trash' && <TrashSheet s={s} go={(id) => { const n = s.doc.notes.find((x) => x.id === id); goNote(id, n && !homeless(s.doc)(n) ? n.folder : null); setReading(true) }} />}
           {v.kind === 'settings' && <SettingsSheet s={s} />}
           {v.kind === 'clips' && <ClipsView q={s.q} />}
           {v.kind === 'writing' && <WritingSheet />}

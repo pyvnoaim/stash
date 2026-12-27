@@ -126,9 +126,9 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   The PNGs are drawn from it: the phone's fills its square, the Mac's (`macos/icon.png`) has the Dock's margin.
 - **Settings** (`settings.tsx`): on top the icon, both versions, how updates stand and the one button for it, if any. Then Appearance (the themes as small windows
   in their own colours, the notes' text size), This Mac (open at login, checking English) and Agents in the Mac app, Claude, Account and Backup. On and off is a
-  switch, ink when on, never the accent; more than two choices are a segmented control. A row says in one line what it does.
-- **Trash**: each note with when it was deleted and the days it has left; Restore and Delete now
-  show on hover.
+  switch, ink when on, never the accent; more than two choices are a segmented control, least on the left and most on the right (Off, Quiet, On). A row says in one line what it does.
+- **Trash** (`trash.tsx`): notes in cards by the day they were deleted, with the days left said once per day, red for the last two. A row has the title, its folder
+  and first line, and Restore, always there; a click opens its text to read, and Delete for good under it. Empty trash on top. Both ask first.
 - **Narrow windows and phones** (760px and under): one thing at a time. The list, or the note with "‹ Notes"; the
   sidebar is a drawer under the bar.
 

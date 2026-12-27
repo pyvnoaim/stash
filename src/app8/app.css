@@ -264,18 +264,16 @@ button.pc { border: 0; background: transparent; font: inherit; }
 @media (hover: hover) { .trow .src:hover { background: var(--hover); color: var(--fg); } }
 .trow .chip { position: relative; margin-top: 4px; }
 .trow.on { background: var(--sel); }
-.gone-list { display: flex; flex-direction: column; gap: 2px; margin: 0 -12px; }
-.gone { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 12px; border-radius: 9px; }
-.gone .gt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
-.gone .gt small { color: var(--muted); font-size: 12px; }
-.gone .src { flex: none; height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
-@media (hover: hover) {
-  .gone:hover { background: var(--hover); }
-  .gone .src { opacity: 0; transition: opacity 240ms var(--ease), background-color 240ms var(--ease); }
-  .gone:hover .src, .gone .src:focus-visible { opacity: 1; }
-  .gone .src:hover { background: var(--hover); color: var(--fg); }
-  .gone .src.del:hover { color: var(--red); }
-}
+/* the trash (trash.tsx): by the day a note went, since they mostly go together */
+.trash header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; } .trash header p { margin: 6px 0 0; }
+.trash h2 { display: flex; justify-content: space-between; margin: 0 0 8px; padding: 0 4px; font-size: 14px; font-weight: 600; } .trash h2 span { color: var(--muted); font-weight: 400; } .trash h2 .soon { color: var(--red); }
+.tnote + .tnote { border-top: 1px solid var(--line); } .tnote .srow { padding: 0 12px 0 0; gap: 12px; }
+.tnote .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.tread { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 8px 0 8px 14px; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+.tread .one { display: block; } .srow .tread small.one { text-wrap: nowrap; } .tread svg { flex: none; color: var(--muted); transition: transform 240ms var(--ease); } .tread[aria-expanded='true'] svg { transform: rotate(90deg); }
+.tbody { padding: 0 14px 14px 39px; animation: fade 200ms var(--ease); }
+.tbody pre { max-height: 320px; margin: 0 0 12px; overflow: auto; font: 14px/1.6 var(--font); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (hover: hover) { .tread:hover svg { color: var(--fg); } }
 
 .plain { display: grid; place-items: center; height: 100%; text-align: center; }
 .plain p { margin: 8px 0 0; color: var(--muted); }
@@ -347,7 +345,12 @@ button.pc { border: 0; background: transparent; font: inherit; }
 .signin .err { margin: 0; color: var(--red); font-size: 13px; }
 .btn.primary { height: 40px; margin-top: 4px; background: var(--acc); color: var(--ink); box-shadow: none; font-weight: 600; }
 .btn.primary:disabled { opacity: 0.5; cursor: default; }
+.btn:not(:disabled):active { transform: scale(0.96); } .btn { transition: background-color 240ms var(--ease), transform 120ms var(--ease); }
+@media (hover: hover) { .btn.primary:not(:disabled):hover { background: color-mix(in oklab, var(--acc) 88%, var(--fg)); } }
+.did { display: inline-flex; align-items: center; gap: 6px; animation: fade 200ms var(--ease); }
+.cmd-say { order: 4; flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; } .cmd-say:empty { display: none; }
 .cmd { flex-basis: 100%; order: 3; padding: 10px 12px; border-radius: 8px; background: var(--card); box-shadow: var(--edge); font: 12px/1.5 ui-monospace, 'SF Mono', Menlo, monospace; color: var(--muted); word-break: break-all; cursor: text; user-select: all; }
+.cmd.covered { cursor: default; user-select: none; -webkit-user-select: none; }
 /* the clipboard */
 .chips { display: flex; gap: 4px; padding: 0 8px 8px; flex-wrap: wrap; }
 .fchip { height: 26px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; transition: background-color 240ms var(--ease), color 240ms var(--ease); }

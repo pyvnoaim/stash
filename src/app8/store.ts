@@ -510,7 +510,7 @@ export function sweepTrash(days = 14) {
   set({ doc: { ...state.doc, notes: state.doc.notes.filter((n) => !(n.deletedAt && n.deletedAt < cut)) } })
 }
 /** Delete now, from the trash: not undoable, and it says so. */
-export const purge = (id: string) => set({ doc: { ...state.doc, notes: state.doc.notes.filter((n) => n.id !== id) } })
+export const purge = (...ids: string[]) => { const gone = new Set(ids); set({ doc: { ...state.doc, notes: state.doc.notes.filter((n) => !gone.has(n.id)) } }) }
 
 /* ---------- pictures ---------- */
 

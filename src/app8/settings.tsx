@@ -1,11 +1,12 @@
 /* Settings: what this is and how it stands, then the choices. The Mac app's own are only there inside it. */
 import { useEffect, useRef, useState } from 'react'
 import { askApp, atLogin, mac, notifying, restartApp, writingMode, type Notify, type WritingMode } from './mac.ts'
+import { Check } from 'lucide-react'
 import { ago, flushDoc, getState, importDoc, live, readBackup, reload, setUi, titleOf, toast, type Doc, type State } from './store.ts'
 import { sending, unsent } from './sync.ts'
 
 /** A button for what cannot be taken back: the first click asks, a second within four seconds does it. */
-function Sure({ label, ask, del, act }: { label: string, ask: string, del?: boolean, act: () => void }) {
+export function Sure({ label, ask, del, act }: { label: string, ask: string, del?: boolean, act: () => void }) {
   const [on, setOn] = useState(false)
   useEffect(() => { if (!on) return; const t = setTimeout(() => setOn(false), 4000); return () => clearTimeout(t) }, [on])
   return <button type="button" className={'btn' + (del || on ? ' del' : '')} onClick={() => { setOn(!on); if (on) act() }}>{on ? ask : label}</button>
@@ -91,8 +92,8 @@ function ThisMac() {
       <div className="group">
         {login && <Row name="Open at login" small={login === 'ask' ? 'macOS wants you to allow it: System Settings, General, Login Items.' : 'In the background, without its window. The Clipboard, Writing and notifications work only while Stash is open.'}>
           <Switch label="Open at login" on={login !== 'off'} set={(on) => void atLogin(on).then((v) => { setLogin(v ?? login); if (on && v === 'off') toast('macOS did not allow it') })} /></Row>}
-        <Row name="Check English while typing" small="On underlines mistakes in any app. Quiet only keeps them for the Writing page. ⌥⌘E checks either way.">
-          <Seg label="Check English while typing" at={english} of={[['on', 'On'], ['quiet', 'Quiet'], ['off', 'Off']]} set={(v) => v && void writingMode(v).then(setEnglish)} /></Row>
+        <Row name="Check English while typing" small="Quiet only keeps mistakes for the Writing page. On also underlines them in any app. ⌥⌘E checks either way.">
+          <Seg label="Check English while typing" at={english} of={[['off', 'Off'], ['quiet', 'Quiet'], ['on', 'On']]} set={(v) => v && void writingMode(v).then(setEnglish)} /></Row>
       </div>
     </section>
   )
@@ -111,7 +112,7 @@ function Agents({ cost }: { cost: boolean }) {
         {n.denied && <Row name="Notifications are off for Stash" small="Allow them in System Settings, under Notifications, or none of these is shown." />}
         <Row name="Notify when a session needs you" small="A question or a permission, unless its window is in front."><Switch label="Notify when a session needs you" on={n.needs} set={(needs) => set({ needs })} /></Row>
         {n.needs && <Row name="With a sound"><Switch label="With a sound" on={n.sound} set={(sound) => set({ sound })} /></Row>}
-        <Row name="Notify when a session is done" small="Always, or only after it worked this long. No sound."><Seg label="Notify when a session is done" at={n.done} of={[[0, 'Always'], [1, '1 min'], [5, '5 min'], [-1, 'Never']]} set={(done) => set({ done })} /></Row>
+        <Row name="Notify when a session is done" small="Only after it worked this long, or always. No sound."><Seg label="Notify when a session is done" at={n.done} of={[[-1, 'Never'], [5, '5 min'], [1, '1 min'], [0, 'Always']]} set={(done) => set({ done })} /></Row>
         <Row name="Show cost" small="What the tokens would cost at API prices. On a plan you pay the plan."><Switch label="Show cost" on={cost} set={(v) => setUi({ cost: v })} /></Row>
       </div>
     </section>
@@ -130,9 +131,13 @@ function ClaudeKey() {
     void api('GET').then((j) => setKey(j.key)).catch(() => {})
     void fetch('/api/sessions', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((j) => setByPassword(!!j?.sessions?.some((o: { device: string | null }) => o.device === 'Claude, over MCP'))).catch(() => {})
   }, [])
+  // the key stays covered, so a screenshot does not give it away; only where copying fails is it shown, to be copied by hand
+  const [copied, setCopied] = useState<boolean | null>(null)
+  useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(null), 2500); return () => clearTimeout(t) }, [copied])
   if (key === undefined) return null
   const make = () => void api('POST').then((j) => { setToken(j.token); setKey(j.key) }).catch(failed)
   const cmd = token && `claude mcp remove -s local stash; claude mcp remove -s user stash; claude mcp add -s user --transport http stash ${location.origin}/mcp --header "Authorization: Bearer ${token}"`
+  const copy = async () => { try { await navigator.clipboard.writeText(cmd!); setCopied(true) } catch { setCopied(false) } }
   const when = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
   return (
     <section>
@@ -140,9 +145,10 @@ function ClaudeKey() {
       <div className="group">
         {cmd ? (
           <div className="srow" style={{ flexWrap: 'wrap' }}>
-            <div className="lbl">Your new Claude key<small>Run this once in a terminal, in the project where you added Stash before, if you did. The key is shown only now; copy it before you leave this page.</small></div>
-            <code className="cmd" onClick={(e) => getSelection()?.selectAllChildren(e.currentTarget)}>{cmd}</code>
-            <button type="button" className="btn primary" style={{ height: 32, marginTop: 0 }} onClick={() => { void navigator.clipboard?.writeText(cmd); toast('Command copied') }}>Copy</button>
+            <div className="lbl">Your new Claude key<small>Run this once in a terminal, in the project where you added Stash before, if you did. Copy it before you leave this page; there is no second look at the key.</small></div>
+            <code className={copied === false ? 'cmd' : 'cmd covered'} onClick={copied === false ? (e) => getSelection()?.selectAllChildren(e.currentTarget) : undefined}>{copied === false ? cmd : cmd.replace(token!, 'stk_' + '•'.repeat(12))}</code>
+            <button type="button" className="btn primary" style={{ height: 32, marginTop: 0 }} onClick={() => void copy()}>{copied ? <span className="did"><Check size={15} strokeWidth={2.6} aria-hidden="true" />Copied</span> : 'Copy'}</button>
+            <p role="status" className="cmd-say">{copied ? 'Now paste it into a terminal and press Enter.' : copied === false ? 'Copying did not work. Click the command to select it, then press ⌘C.' : ''}</p>
           </div>
         ) : (
           <div className="srow">
