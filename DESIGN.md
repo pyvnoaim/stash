@@ -124,6 +124,8 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   Motion only while something works. The creatures' colours are marks only, like the bots'; the coral is Claude's.
 - **The icon** (`public/favicon.svg`): a circle cut in half, its halves shifted along the cut into an S. Black and white, nothing else, never tilted or coloured.
   The PNGs are drawn from it: the phone's fills its square, the Mac's (`macos/icon.png`) has the Dock's margin.
+  In the app the S (`mark.tsx`) stands in two places only: beside the name at the top left, and larger on the sign-in page. There it starts as a whole circle, a cut runs through, and the
+  halves slide apart, once, in about a second, while everything else is already there; under the pointer it draws in a little. Not on empty pages, not as a spinner: this is an editor first.
 - **Settings** (`settings.tsx`): on top the icon, both versions, how updates stand and the one button for it, if any. Then Appearance (the themes as small windows
   in their own colours, the notes' text size), This Mac (open at login, checking English) and Agents in the Mac app, Claude, Account and Backup. On and off is a
   switch, ink when on, never the accent; more than two choices are a segmented control, least on the left and most on the right (Off, Quiet, On). A row says in one line what it does.

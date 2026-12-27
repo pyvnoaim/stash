@@ -63,7 +63,20 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--acc); outl
 .top .brand { width: 212px; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 12px; }
 html.mac .top .brand { padding-left: 84px; }
 html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the sidebar's icons */
-.wordmark { margin-right: auto; font: 600 15px/1 var(--display); font-stretch: 114%; letter-spacing: -0.01em; }
+.lockup { display: flex; align-items: center; gap: 7px; margin-right: auto; } .mark { display: block; flex: none; width: 19px; height: 19px; fill: currentColor; overflow: visible; }
+/* a whole circle comes in (to 240ms), a cut runs through it (250 to 420), then the halves slide, turn and settle; the name follows */
+.mark { --spring: linear(0,0.067,0.223,0.412,0.598,0.759,0.885,0.975,1.031,1.061,1.072,1.069,1.059,1.046,1.032,1.02,1.01,1.003,0.998,0.996,0.995,0.995,0.996,0.996,0.997,0.998,0.999,1,1); animation: m-pop 240ms cubic-bezier(0.2, 0.8, 0.3, 1) backwards; }
+.m-turn { transform-origin: 50px 50px; animation: m-turn 680ms var(--spring) 400ms backwards; }
+.m-a { transform: translate(9px, 0); } .m-b { transform: translate(-9px, 0); }
+.m-a, .m-b { animation: m-from 680ms var(--spring) 400ms backwards; transition: transform 520ms var(--spring); }
+.m-cut { transform: scaleX(0); transform-origin: 77px 50px; animation: m-from 170ms cubic-bezier(0.5, 0, 0.3, 1) 250ms backwards; }
+.mark + .wordmark { animation: m-name 420ms cubic-bezier(0.2, 0.8, 0.3, 1) 470ms backwards; }
+@keyframes m-pop { from { opacity: 0; transform: scale(0.7); } }
+@keyframes m-turn { from { transform: rotate(-24deg); } }
+@keyframes m-from { from { transform: none; } }
+@keyframes m-name { from { opacity: 0; transform: translateX(-7px); } }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) { .lockup:hover .m-a { transform: translate(5px, 0); } .lockup:hover .m-b { transform: translate(-5px, 0); } }
+.wordmark { font: 600 15px/1 var(--display); font-stretch: 114%; letter-spacing: -0.01em; }
 .search { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; -webkit-app-region: no-drag; }
 .search > svg { position: absolute; left: 13px; color: var(--muted); }
 .search input { width: 100%; height: 32px; padding: 0 64px 0 40px; border: 0; border-radius: 9px; background: color-mix(in oklab, var(--fg) 6%, transparent); outline: none; font-size: 15px; box-shadow: var(--edge); transition: box-shadow 240ms var(--ease); }
@@ -335,7 +348,7 @@ button.pc { border: 0; background: transparent; font: inherit; }
 .signin { flex: 1; display: grid; place-items: center; padding: 16px; -webkit-app-region: drag; }
 .signin form { -webkit-app-region: no-drag; }
 .signin form { width: min(320px, 100%); display: flex; flex-direction: column; gap: 14px; }
-.signin .wordmark { align-self: center; margin: 0 0 12px; }
+.lockup.tall { flex-direction: column; align-self: center; gap: 18px; margin: 0 0 12px; } .tall .mark { width: 60px; height: 60px; } .tall .wordmark { font-size: 22px; }
 .signin label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 13px; font-weight: 500; }
 .signin input { height: 40px; padding: 0 12px; border: 0; border-radius: 9px; background: var(--hover); box-shadow: var(--edge); color: var(--fg); font-size: 15px; outline: none; }
 .signin input:focus { box-shadow: inset 0 0 0 1px var(--acc); }

@@ -10,6 +10,7 @@ import { signIn } from './sync.ts'
 import { AgentsSheet, useNeedYou } from './agents.tsx'
 import { BotsSheet, useHasBots } from './bots.tsx'
 import { SubsSheet } from './subs.tsx'
+import { Mark } from './mark.tsx'
 import { SettingsSheet } from './settings.tsx'
 import { TrashSheet } from './trash.tsx'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, onWriting, pinClip, readClips, readWriting, removeClip, thumbUrl, writingMode, type Clip, type WritingMode } from './mac.ts'
@@ -950,7 +951,7 @@ function SignIn() {
       <form onSubmit={async (e) => {
         e.preventDefault(); setBusy(true); setErr(await signIn(user.trim(), pass)); setBusy(false)
       }}>
-        <span className="wordmark" style={{ fontSize: 22 }}>stash</span>
+        <span className="lockup tall"><Mark /><span className="wordmark">stash</span></span>
         <label>Name<input autoFocus autoComplete="username" value={user} onChange={(e) => setUser(e.target.value)} /></label>
         <label>Password
           <span className="pw">
@@ -1027,6 +1028,9 @@ export default function App() {
   useEffect(() => { shown.current = sel })
   const list = useMemo(() => visibleNotes({ ...s, q: dq }), [s.doc, s.view, dq]) // eslint-disable-line react-hooks/exhaustive-deps
   const cur = s.view.kind === 'notes' ? (s.doc.notes.find((n) => n.id === sel && !n.deletedAt) ?? list[0]) : undefined
+  // the note being read is gone: the next one to arrive must not open by itself
+  const none = !cur
+  useEffect(() => { if (none) setReading(false) }, [none])
   const q = s.q.trim()
   const typed = useMemo(() => (dq.trim() ? { q: dq } : null), [dq])
   const find = opened && opened.id === cur?.id && (!q || opened.q === s.q) ? opened : typed
@@ -1117,7 +1121,7 @@ export default function App() {
     <div className={'app' + (narrow ? ' small' : '')}>
       <header className="top">
         <div className="brand">
-          <span className="wordmark">stash</span>
+          <span className="lockup"><Mark /><span className="wordmark">stash</span></span>
           <button type="button" className="icon" aria-label="Show or hide the sidebar" title="Sidebar ⌘\" onClick={() => (narrow ? setDrawer(!drawer) : setUi({ sidebar: !s.ui.sidebar }))}><Icon d={P.side} size={17} /></button>
         </div>
         <label className="search">
@@ -1134,7 +1138,7 @@ export default function App() {
         {narrow && drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
         <Sidebar s={s} off={narrow ? !drawer : !s.ui.sidebar} dragging={dragging} act={rowAct} cur={cur?.id} place={place} setPlace={setPlace} into={into} />
         {!narrow && <Rail s={s} off={s.ui.sidebar} act={rowAct} into={into} />}
-        <div className={'page' + (s.ui.sidebar ? '' : ' narrow') + (reading ? ' reading' : '')}>
+        <div className={'page' + (s.ui.sidebar ? '' : ' narrow') + (reading && cur ? ' reading' : '')}>
           {v.kind === 'notes' && (
             <>
               {/* the notes are in the sidebar now: the list is for a search, a tag, and a phone's one column */}
@@ -1148,7 +1152,7 @@ export default function App() {
                 <div className={'keys' + (focus ? ' on' : '')}><span><b>⏎</b> open</span><span><b>↑↓</b> move</span><span><b>esc</b> clear</span></div>
               </section>}
               {cur ? <NoteSheet key={cur.id} s={s} note={cur} find={find} focusRef={editorFocus} onBack={narrow ? () => setReading(false) : undefined} />
-                : <section className="sheet"><div className="plain"><div><h1>No note open</h1><p><button type="button" className="btn" onClick={() => rowAct.add(into)}>New note</button></p></div></div></section>}
+                : !narrow && <section className="sheet"><div className="plain"><div><h1>No note open</h1><p><button type="button" className="btn" onClick={() => rowAct.add(into)}>New note</button></p></div></div></section>}
             </>
           )}
           {v.kind === 'subs' && <SubsSheet s={s} />}
