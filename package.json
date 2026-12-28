@@ -1,7 +1,7 @@
 {
   "name": "stash",
   "private": true,
-  "version": "8.34.0",
+  "version": "8.35.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,7 +11,7 @@
     "server": "node --experimental-strip-types --disable-warning=ExperimentalWarning server/index.ts",
     "mcp": "node --experimental-strip-types --disable-warning=ExperimentalWarning server/mcp.ts",
     "preview": "vite preview",
-    "test": "node --test --experimental-strip-types --disable-warning=ExperimentalWarning 'src/**/*.test.ts' 'server/*.test.ts' && python3 bot/test_solo.py"
+    "test": "node --test --experimental-strip-types --disable-warning=ExperimentalWarning 'src/**/*.test.ts' 'server/*.test.ts' && python3 bot/test_rider.py"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

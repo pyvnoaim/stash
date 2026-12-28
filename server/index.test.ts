@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -86,17 +86,33 @@ const mia = jar(await account('mia'))
 assert.deepEqual(await (await get('/api/me', leon)).json(), { user: 'leon', avatar: null })
 assert.deepEqual(await (await get('/api/me', mia)).json(), { user: 'mia', avatar: null })
 
-// the bot's page: the owner named in the environment reads what the bot wrote, nobody else knows it exists
+// the bot's page: the owner named in the environment reads what the bot wrote and presses its buttons, nobody else knows it exists
 {
-  const file = join(tmpdir(), `stash-bot-${process.pid}.json`)
-  process.env.STASH_BOT = file
+  const dir = mkdtempSync(join(tmpdir(), 'stash-bot-'))
+  process.env.STASH_BOT = dir
   process.env.STASH_BOT_USER = 'leon'
+  const press = (body: unknown, cookie?: string) => fetch(`${url}/api/bot`, { method: 'POST', headers: cookie ? { cookie } : {}, body: JSON.stringify(body) })
   assert.equal((await get('/api/bot', leon)).status, 502, 'no page yet is a bot that does not answer')
-  writeFileSync(file, '{"money":100}')
-  assert.equal((await get('/api/bot')).status, 404, 'signed out, the route showed itself')
-  assert.equal((await get('/api/bot', mia)).status, 404, 'another account saw the bot')
-  assert.deepEqual(await (await get('/api/bot', leon)).json(), { money: 100 })
-  rmSync(file)
+  assert.equal((await press({ do: 'pause' }, leon)).status, 502, 'a button without a bot says so')
+  writeFileSync(join(dir, 'page.json'), '{"rev":1}')
+  writeFileSync(join(dir, 'live.json'), '{"beat":2}')
+  mkdirSync(join(dir, 'asks'))
+  for (const path of ['/api/bot', '/api/bot/live']) {
+    assert.equal((await get(path)).status, 404, 'signed out, the route showed itself')
+    assert.equal((await get(path, mia)).status, 404, 'another account saw the bot')
+  }
+  assert.deepEqual(await (await get('/api/bot', leon)).json(), { rev: 1 })
+  assert.deepEqual(await (await get('/api/bot/live', leon)).json(), { beat: 2 })
+  assert.equal((await press({ do: 'pause' })).status, 404)
+  assert.equal((await press({ do: 'pause' }, mia)).status, 404, 'another account pressed a button')
+  for (const bad of [null, {}, { do: 'rm' }, { do: 'close', id: '../1' }, { do: 'open', coin: 'x'.repeat(50) }, { do: 'open', side: [1] }]) assert.equal((await press(bad, leon)).status, 400)
+  assert.deepEqual(readdirSync(join(dir, 'asks')), [], 'a refused button reached the bot')
+  const { key } = await (await press({ do: 'open', coin: 'BTC', side: 1, usd: 50, extra: 'x' }, leon)).json() as { key: string }
+  assert.deepEqual(readdirSync(join(dir, 'asks')), [`${key}.json`])
+  const { t, ...asked } = JSON.parse(readFileSync(join(dir, 'asks', `${key}.json`), 'utf8'))
+  assert.deepEqual(asked, { do: 'open', coin: 'BTC', side: 1, usd: 50 })
+  assert.ok(Math.abs(Date.now() - t) < 5000)
+  rmSync(dir, { recursive: true })
   delete process.env.STASH_BOT; delete process.env.STASH_BOT_USER
 }
 

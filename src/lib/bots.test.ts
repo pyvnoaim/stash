@@ -1,43 +1,53 @@
 import assert from 'node:assert/strict'
-import { away, BAR, dayMove, doing, gone, nearest, place, plan, price, signed, stuck, type Solo } from './bots.ts'
+import { BAR, big, dayMove, doing, gone, lean, nearest, next, percent, place, plan, price, signed, stuck, wayOut, why, type Closed, type Coin, type Live, type Open, type Page } from './bots.ts'
 
 const T = 1_798_329_600_000
-const coin = { px: 150, candles: [], high: 200, low: 100, out_high: 190, out_low: 120 }
-const s: Solo = { start: T, beat: T, money: 100, begin: 100, n: 0, won: 0, day: 101, next: T + BAR, open: [], trades: [], coins: { BTC: coin, ETH: coin, SOL: coin }, checks: [], equity: [] }
-const at = () => '09:00'
+const coin: Coin = { candles: Array.from({ length: 30 }, (_, i) => [T + i * 36e5, 150, 151, 149, 150]), high: 200, low: 100, out_high: 190, out_low: 120, atr: 2, trend: 1 }
+const both = { n: 0, won: 0 }
+const s: Page = {
+  rev: 1, start: T, begin: 100, paused: false, day: { bot: 101 }, done: { bot: both, you: both, whale: both }, open: [], trades: [], coins: { BTC: coin, ETH: { ...coin, trend: -1 } }, checks: [],
+  equity: { bot: [], you: [], whale: [] }, whales: { n: 100, lean: {}, avg: null, moves: [] },
+}
+const l: Live = { rev: 1, beat: T + 1000, px: { BTC: 150, ETH: 150 }, money: { bot: 100, you: 100, whale: 100 }, pnl: {}, answers: {} }
+const at = (t: number) => String((t - T) / 6e4)
 
-assert.equal(place(coin), 0.5)
-assert.equal(place({ ...coin, px: 250 }), 1, 'beyond the range stays on the bar')
-assert.equal(place({ ...coin, high: 100 }), 0.5, 'no range is no crash')
-assert.equal(gone(s, T + BAR / 4), 0.25)
-assert.equal(gone(s, T + 2 * BAR), 1)
-assert.equal(stuck(s, T + 2e5), false)
-assert.equal(stuck(s, T + 4e5), true)
-assert.equal(stuck({ ...s, beat: null }, T + 4e5), true, 'a bot that never looked is stuck too')
-assert.deepEqual([away(100, 103.8), away(100, 90)], ['+3.8%', '−10.0%'])
+assert.equal(place(coin, 150), 0.5)
+assert.equal(place(coin, 250), 1, 'beyond the range stays on the bar')
+assert.equal(place({ ...coin, high: 100 }, 150), 0.5, 'no range is no crash')
+assert.deepEqual([gone(T + BAR / 4), next(T), next(T + 1)], [0.25, T + BAR, T + BAR])
+assert.deepEqual([stuck(l, T + 6e4), stuck(l, T + 2e5)], [false, true])
 assert.deepEqual([price(49190.5), price(59.9325), price(0.0037521)], ['49,191', '59.93', '0.003752'])
 assert.deepEqual([signed(1.5), signed(-2), signed(0.001)], ['+$1.50', '−$2.00', '$0.00'])
+assert.deepEqual([percent(0.012), percent(-0.1), percent(0.0001), big(1_250_000)], ['+1.2%', '−10.0%', '0.0%', '$1.3M'])
 
-assert.match(doing('scan', s, at), /BTC, ETH and SOL .* next at 09:00/)
-assert.match(doing('day', s, at), /Today: −\$1\.00/)
-assert.match(doing('stop', s, at), /Nothing to guard/)
-const held = { ...s, open: [{ id: 1, coin: 'BTC', side: 1 as const, open_t: T, entry: 150, sz: 0.2, stop: 140, now: 150, pnl: 0 }, { id: 2, coin: 'ETH', side: -1 as const, open_t: T, entry: 150, sz: 0.2, stop: 160, now: 150, pnl: 0 }] }
-assert.equal(doing('stop', held, at), 'Closes BTC at 140.00 and ETH at 160.00 if the price gets there.')
-assert.equal(doing('exit', held, at), 'Lets BTC and ETH run, 30 days at most. For now the stop is nearer.')
-const tight = { ...held, coins: { ...s.coins, BTC: { ...coin, out_low: 145 }, ETH: { ...coin, out_high: 155 } } }
-assert.equal(doing('exit', tight, at), 'Closes BTC when a candle ends under 145.00 and ETH when a candle ends over 155.00, or after 30 days.', 'a long leaves below, a short above')
+// only the breakout with the trend counts, never less than nothing away
+const near = nearest(coin, 160), down = nearest(s.coins.ETH, 125)
+assert.deepEqual([near.side, near.far, down.side, +down.far.toFixed(6)], [1, 25, -1, 20])
+assert.equal(nearest(coin, 210).far, 0)
+assert.equal(dayMove(coin, 153).toFixed(2), '0.02')
+assert.equal(dayMove({ ...coin, candles: [] }, 153), 0)
 
-// what the next trade would be: every candle 2 wide, so the stop is 6 from the breakout at 200
-const calm = { ...coin, candles: Array.from({ length: 20 }, (_, i): [number, number, number, number, number] => [T + i * BAR, 150, 151, 149, 150]) }
-const buy = plan(calm, 1, 100)!, short = plan(calm, -1, 100)!
-assert.equal(buy.stop, 194)
-assert.ok(Math.abs(buy.usd * (6 / 200 + 0.001) - 1) < 1e-9, 'the stop costs 1% of the money')
-assert.equal(short.stop, 106, 'a short has its stop above')
-assert.equal(plan({ ...calm, low: 40 }, -1, 100), null, 'a stop over 12% away is refused')
-assert.equal(plan(coin, 1, 100), null, 'too few candles')
-assert.equal(plan(calm, 1, 100, 285)!.usd, 15, 'no more than the open trades leave')
-assert.equal(plan(calm, 1, 100, 295), null, 'under the least there is to trade')
-assert.equal(dayMove({ ...calm, px: 153 }).toFixed(1), '2.0')
+// the next trade, as rider.py would size it: the stop ten below the breakout at 200
+const buy = plan(coin, 150, 1000)!
+assert.equal(buy.stop, 190)
+assert.ok(Math.abs(buy.usd * (10 / 200 + 0.0011) - 5) < 1e-9, 'the stop costs half a percent of the money')
+assert.equal(plan(s.coins.ETH, 150, 1000)!.stop, 110, 'a short has its stop above')
+assert.equal(plan(coin, 150, 100), null, 'under the least there is to trade')
+assert.equal(plan(coin, 150, 1000, 2950)!.usd, 50, 'no more than the open trades leave')
 
-// the breakout a price is closer to, never less than nothing away
-assert.deepEqual([105, 92, 111].map((px) => { const n = nearest({ ...coin, px, high: 110, low: 90 }); return [n.side, +n.far.toFixed(1)] }), [[1, 4.8], [-1, 2.2], [1, 0]])
+assert.deepEqual([lean([3, 1]), lean([0, 0]), lean(undefined)], [0.75, null, null])
+
+const p = (o: Partial<Open>): Open => ({ id: 1, who: 'bot', coin: 'BTC', side: 1, open_t: T, entry: 150, sz: 0.2, stop: 140, ...o })
+assert.equal(wayOut(p({}), coin), null, 'the stop is nearer')
+assert.equal(wayOut(p({ stop: 110 }), coin), 120)
+assert.equal(wayOut(p({ stop: 110, who: 'you' }), coin), null, 'your own trade has only its stop')
+assert.match(doing('scan', s, l, at), /2 coins .* next at 15\./)
+assert.match(doing('scan', { ...s, paused: true }, l, at), /paused/)
+assert.match(doing('check', s, l, at), /1 of 2 coins are up, so that one/)
+assert.match(doing('stop', s, l, at), /Nothing to guard/)
+const held = { ...s, open: [p({ stop: 110 }), p({ coin: 'ETH', side: -1, stop: 160, who: 'you' }), p({ who: 'whale', stop: null })] }
+assert.match(doing('stop', held, l, at), /^Closes BTC at 110\.00 and ETH at 160\.00 if/, 'whale copies have no stop')
+assert.equal(doing('exit', held, l, at), 'Closes BTC when a candle ends under 120.00, or after 10 days.')
+assert.match(doing('trade', held, l, at), /holds BTC long for \$30\.00, on paper/)
+const shut = (o: Partial<Closed>) => why({ ...p({}), close_t: T, exit: 1, pnl: 1, why: 'time', ...o })
+assert.deepEqual([shut({}), shut({ who: 'whale' }), shut({ why: 'you' })], ['10 days were over', '4 hours were over', 'You closed it'])

@@ -107,11 +107,14 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   Settings lists what was called no mistake, each to be flagged again.
   A sentence is asked about half a second after a pause, several side by side, and an edit elsewhere in it keeps its hints until the new answer.
 - **Bot** (`bots.tsx`, its words in `src/lib/bots.ts`; only for the owner's account, which `/api/bot` answers; every device): the one paper trading bot,
-  `bot/solo.py`, which writes the page's data to a volume the server reads. On top the bare creature and Solo, what it is doing, and its money in large
-  figures. Under it one box: its figures on the left, the wheel from Agents in the middle, the coin picked on the right. Of the bot's eight steps, lit is the scanner while it waits, the stop guard and
-  the way out while a trade is open; a click on one says what it does, with today's numbers; the ring in the middle is how much of the running 4-hour candle is over. The coin on the right is the one
-  clicked, else the open trade's, else the one closest to a trade: its trade on solid blue with stop and way out, or how far it is from one and what that would be. Below, its chart, with only the prices that decide
-  something as lines, and the money over time; beside them the coins and the trades, open ones first, with what past prices let you expect. Blue is this page's own colour, for what is running, and its only glow. Prices older than five minutes are called out in red.
+  `bot/rider.py`, which writes the page's data to a volume it shares with the server; prices and results come every three seconds, the rest when it changed. On top the bare creature and Rider, what it is doing, and
+  the money in large figures, with a switch under it for whose: Rider's, yours or the whales', each $100 of its own. It decides whose figures, money line and trades show. Under it one box: the figures on the left, the
+  wheel from Agents in the middle, the coin picked on the right. Of the bot's eight steps, lit is the scanner while it waits, the stop guard and the way out while a trade is open, and the whale watch while it follows
+  anyone; a click on one says what it does, with today's numbers; the ring in the middle is how much of the running 15-minute candle is over. The coin on the right is the one clicked, else an open trade's, else the one
+  closest to a trade: its trade on solid blue with its stop and Close, or how far it is from one and what that would be; then buying or shorting it yourself. Below, its chart, with only the prices that decide something
+  as lines, what the top traders opened, each with Copy, and the money over time; beside them the coins and the trades, open ones first, with what past prices let you expect. A button says what happened only once the
+  bot has answered, about three seconds. Pause stops new trades, never a stop. The whales' line says it can be luck until 200 copies are done. Blue is this page's own colour, for what is running, and its only glow.
+  Prices older than two minutes are called out in red.
 - **Updates** of the Mac app (`update()` in Stash.swift, `askApp` in `mac.ts`): it asks the site at launch, on coming to the front and every
   quarter hour, and installs on its own. With the window closed and the Mac at rest for a minute, or in the first seconds after opening, it restarts by
   itself, a closed window staying closed, unless something here is not saved yet. Otherwise a message offers Restart, which brings the site's new version too; Reload shows only when the Mac app itself has nothing new, never one after the other. Restart is also in the top of Settings, which also says what went wrong, and Agents when the app is too old for it.

@@ -7,8 +7,8 @@ notarization or App Store concerns.
 - Web app: React + Vite + CodeMirror in `src/app8/`, plain CSS on tokens (`src/app8/app.css`); the
   document's shape and the Stash 7 conversion in `src/lib/notes.ts`. Sync server and MCP in `server/`
   (`sync8.ts` the records, `mcp8.ts` Claude's tools).
-- Bot: `bot/solo.py`, one paper trading bot, Python's standard library only. Same image as the site, its own container (`bot` in
-  compose), so a push restarts it too; it picks its trades up from `solo.db`. Its rules are frozen: a change is a new bot.
+- Bot: `bot/rider.py`, one paper trading bot (with a whale score and the owner's own paper trades), Python's standard library only. Same image as the site, its own container (`bot` in
+  compose), so a push restarts it too; it picks its trades up from `rider.db`. Its rules are frozen: a change is a new bot. The page's buttons reach it as files in `/bot/asks`, so the site needs that volume writable.
 - Mac app: `macos/Stash.swift`, a WKWebView around the live site, plus a menu bar, file and save
   panels, the local Clipboard, Writing (an English check in any app, by Accessibility and Claude through the
   signed-in `claude` command, or Apple's on-device model where that is missing), and self-update. The page's half is `src/app8/mac.ts`.

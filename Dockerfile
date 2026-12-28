@@ -36,7 +36,7 @@ WORKDIR /app
 # Docker stamps a freshly created named volume with the ownership the image has on that path, so
 # /data belongs to node from the first `up`. An existing volume keeps whatever it already had —
 # see compose.yml for the one-time chown. The app itself stays root-owned and read-only to node.
-# /bot is the paper bot's: the same image runs it as a second container (bot/solo.py), which needs python3.
+# /bot is the paper bot's: the same image runs it as a second container (bot/rider.py), which needs python3.
 RUN apk add --no-cache python3 && mkdir -p /data /bot && chown node:node /data /bot
 ENV NODE_ENV=production BOT_DIR=/bot STASH_DB=/data/stash.db STASH_ROOT=/app/dist PORT=8787
 EXPOSE 8787
@@ -46,7 +46,7 @@ COPY src/lib/core.ts src/lib/parse.ts src/lib/ink.ts src/lib/notes.ts src/lib/fo
 # The Mac app's release: only a Mac release changes these.
 COPY public/Stash.zip public/Stash.zip.sig public/mac.json ./dist/
 COPY server/index.ts server/blob.ts server/mcp.ts server/mcp8.ts server/sync8.ts ./server/
-COPY bot/solo.py ./bot/
+COPY bot/rider.py ./bot/
 # Last, since nearly every release changes it. Copying from the build stage also makes this image
 # wait for that stage's lint and tests.
 COPY --from=build /app/dist ./dist

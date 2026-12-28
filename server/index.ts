@@ -807,14 +807,32 @@ export function start({
       return send(res, 405, { error: 'method not allowed' })
     }
 
-    /* The owner's paper trading bot (bot/solo.py): the page it writes beside its database, on a volume this
-       server can only read. Only the one account named here sees it; for everyone else the route does not exist. */
-    if (path === '/api/bot' && req.method === 'GET') {
-      const user = auth(req)
+    /* The owner's paper trading bot (bot/rider.py), on a volume the two containers share: the page it writes beside its database, the
+       prices in it that move (live), and its buttons (POST), each a file it picks up within seconds and answers in live. Only the one
+       account named here sees any of it; for everyone else the route does not exist. */
+    if (path === '/api/bot' || path === '/api/bot/live') {
+      const user = auth(req), dir = process.env.STASH_BOT ?? '/bot'
       // ponytail: one owner by name, read from the environment; a list when a second person trades
       if (!user || user.name !== (process.env.STASH_BOT_USER ?? 'pyvno')) return send(res, 404, { error: 'not found' })
+      if (req.method === 'POST' && path === '/api/bot') {
+        let b: any
+        try { b = await readBody(req) } catch (e) { return send(res, 400, { error: String((e as Error).message) }) }
+        // the bot checks what it means (`ask`); here only that nothing else gets on the volume
+        const { do: what, id, coin, side, usd } = b ?? {}
+        if (!['open', 'close', 'pause', 'go'].includes(what) || ![id, side, usd].every((v) => v === undefined || Number.isFinite(v)) || !(coin === undefined || (typeof coin === 'string' && coin.length < 12))) return send(res, 400, { error: 'bad request' })
+        const t = Date.now(), key = `${t}-${randomBytes(6).toString('hex')}`, file = join(dir, 'asks', key)
+        try {
+          // renamed when whole, so the bot never reads half of one
+          await writeFile(file, JSON.stringify({ do: what, id, coin, side, usd, t }))
+          await rename(file, file + '.json')
+          return send(res, 200, { key })
+        } catch {
+          return send(res, 502, { error: 'the bot is not answering' })
+        }
+      }
+      if (req.method !== 'GET') return send(res, 405, { error: 'method not allowed' })
       try {
-        return send(res, 200, JSON.parse(await readFile(process.env.STASH_BOT ?? '/bot/page.json', 'utf8')))
+        return send(res, 200, JSON.parse(await readFile(join(dir, path === '/api/bot' ? 'page.json' : 'live.json'), 'utf8')))
       } catch {
         return send(res, 502, { error: 'the bot is not answering' })
       }
