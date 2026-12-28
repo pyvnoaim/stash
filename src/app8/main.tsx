@@ -5,6 +5,7 @@ import '@fontsource-variable/funnel-sans'
 import '@fontsource-variable/archivo/wdth.css'
 import './app.css'
 import App from './app.tsx'
+import { Broke } from './broke.tsx'
 import { startSync } from './sync.ts'
 import { registerSW } from 'virtual:pwa-register'
 import { checkUpdate, leave, reload, reloadHook, toSearch } from './store.ts'
@@ -38,4 +39,4 @@ if (localStorage.getItem(RESTARTED)) {
   void fetch('/version.json', { cache: 'no-store' }).then((r) => r.json()).then((v: { build?: string }) => { if (v.build && v.build !== __BUILD__ && leave()) reload() }).catch(() => {})
 }
 startSync()
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)
+createRoot(document.getElementById('root')!).render(<StrictMode><Broke><App /></Broke></StrictMode>)

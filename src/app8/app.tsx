@@ -9,6 +9,7 @@ import { clearTicked, found, snippet } from '../lib/format.ts'
 import { signIn } from './sync.ts'
 import { AgentsSheet, useNeedYou } from './agents.tsx'
 import { BotsSheet, useHasBots } from './bots.tsx'
+import { Broke } from './broke.tsx'
 import { SubsSheet } from './subs.tsx'
 import { Mark } from './mark.tsx'
 import { SettingsSheet } from './settings.tsx'
@@ -1090,7 +1091,7 @@ export default function App() {
         {narrow && drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
         <Sidebar s={s} off={narrow ? !drawer : !s.ui.sidebar} dragging={dragging} act={rowAct} cur={cur?.id} place={place} setPlace={setPlace} into={into} field={!narrow && field} />
         {!narrow && <Rail s={s} off={s.ui.sidebar} act={rowAct} into={into} onSearch={toSearch} />}
-        <div className={'page' + (s.ui.sidebar ? '' : ' narrow') + (reading && cur ? ' reading' : '')}>
+        <div className={'page' + (s.ui.sidebar ? '' : ' narrow') + (reading && cur ? ' reading' : '')}><Broke key={v.kind}>
           {v.kind === 'notes' && (
             <>
               {/* the notes are in the sidebar now: the list is for a search, a tag, and a phone's one column */}
@@ -1103,7 +1104,7 @@ export default function App() {
                 </div>
                 <div className={'keys' + (focus ? ' on' : '')}><span><b>⏎</b> open</span><span><b>↑↓</b> move</span><span><b>esc</b> clear</span></div>
               </section>}
-              {cur ? <NoteSheet key={cur.id} s={s} note={cur} find={find} focusRef={editorFocus} onBack={narrow ? () => setReading(false) : undefined} />
+              {cur ? <Broke key={cur.id} note onBack={narrow ? () => setReading(false) : undefined}><NoteSheet s={s} note={cur} find={find} focusRef={editorFocus} onBack={narrow ? () => setReading(false) : undefined} /></Broke>
                 : !narrow && <section className="sheet"><div className="plain"><div><h1>No note open</h1><p><button type="button" className="btn" onClick={() => rowAct.add(into)}>New note</button></p></div></div></section>}
             </>
           )}
@@ -1114,7 +1115,7 @@ export default function App() {
           {v.kind === 'writing' && <WritingSheet />}
           {v.kind === 'agents' && <AgentsSheet cost={s.ui.cost !== false} />}
           {v.kind === 'bots' && <BotsSheet onGone={toNotes} />}
-        </div>
+        </Broke></div>
       </div>
 
       {menu && <NoteMenu s={s} at={menu} id={menu.id} onClose={() => setMenu(null)} />}
