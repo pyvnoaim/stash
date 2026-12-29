@@ -155,3 +155,20 @@ export function clearTicked(text: string): { text: string, n: number } {
   }
   return { text: out.join('\n'), n }
 }
+
+/** An address written out in a text, without the punctuation after it; brackets only in pairs. */
+export const BARE_URL = /https?:\/\/(?:\([^\s()<>]*\)|[^\s()<>])*(?:\([^\s()<>]*\)|[^\s()<>.,;:!?'"\]*`…–—“”„‘’‚«»‹›])/u
+
+/** What of a long address is put out of sight: its https:// and www. (`lead`), and the middle of its path
+ *  and the end of a very long last part (`cuts`), so the site and the page's own name are left. */
+export function urlCuts(url: string): { lead: number, cuts: [number, number][] } {
+  const lead = url.match(/^https?:\/\/(?:www\.(?=[^/?#]))?/)![0].length
+  const path = lead + url.slice(lead).search(/[/?#]|$/) + 1
+  if (url.length - path <= 28) return { lead, cuts: [] }
+  const query = path + url.slice(path).search(/[?#]|$/)
+  const last = Math.max(path, url.slice(0, query).replace(/\/$/, '').lastIndexOf('/') + 1)
+  const cuts: [number, number][] = []
+  if (last > path + 1) cuts.push([path, last - 1])
+  if (url.length - last > 40) cuts.push([last + 36, url.length])
+  return { lead, cuts }
+}

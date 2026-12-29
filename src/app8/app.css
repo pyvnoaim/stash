@@ -251,7 +251,10 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 .cm-em { font-style: italic; }
 .cm-code { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 0.88em; padding: 1px 4px; border-radius: 4px; background: var(--hover); }
 .cm-tag { color: var(--muted); }
-.cm-link { cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; text-decoration-color: color-mix(in oklab, var(--fg) 30%, transparent); }
+.cm-link { cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; text-decoration-color: color-mix(in oklab, var(--fg) 50%, transparent); }
+.cm-link:hover { text-decoration-color: currentColor; }
+.cm-open { display: inline-grid; place-items: center; width: 16px; height: 20px; margin: 0 0 0 1px; padding: 0; vertical-align: -2px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.cm-open:hover { background: var(--hover); color: var(--fg); }
 .cm-done { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--muted) 60%, transparent); }
 .cm-task { padding-left: calc(var(--d, 0) * 24px + 28px) !important; }
 .cm-pic { display: inline-block; vertical-align: top; max-width: 100%; max-height: 480px; margin: 6px 0; border-radius: 9px; box-shadow: var(--edge); transition: box-shadow 240ms var(--ease); }

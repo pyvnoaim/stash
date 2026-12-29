@@ -62,7 +62,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   one above it and Shift+Tab takes it back out, its sub-points with it. Selected text has a small bar over it: Bold,
   Heading, Bullet, Checkbox, Link and Move to (the lines go into another
   note's list, code, headings and paragraphs to its end as they stand, with Undo). A link pasted onto
-  words makes them the link. A click on a date chip opens the same picker as Date. Nothing stands under the text. A slim bar
+  words makes them the link. Links, a bare address too, are underlined in ink, never coloured. A bare address is short (`beui.dev/…/shader-background`) and whole on the line you are on. The small arrow after a link to a page opens it; so does ⌘-click, or a plain click while you only read. A click on a date chip opens the same picker as Date. Nothing stands under the text. A slim bar
   (40px, 13px, a hairline above) runs along the sheet's bottom edge and stays while the note scrolls: on the left how many notes
   link to or mention this one, which opens the list upwards (a mention has a link icon to make it a link; notes that share a title are linked by path, `[[Projects / kova / todo]]`, and show no mentions); on the right the word
   count and when it was edited, which opens the older versions.

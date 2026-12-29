@@ -13,7 +13,7 @@ import { EditorState, Prec, RangeSetBuilder, StateEffect, StateField, type Range
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder, showTooltip, type DecorationSet, type Tooltip, type ViewUpdate } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { resolveDay } from '../lib/notes.ts'
-import { boldSpan, changed, found, indent, indentOf, linkSpan, linkTo, markLen, setKind, withChildren, wordsIn, type LineKind } from '../lib/format.ts'
+import { BARE_URL, boldSpan, changed, found, indent, indentOf, linkSpan, linkTo, markLen, setKind, urlCuts, withChildren, wordsIn, type LineKind } from '../lib/format.ts'
 import { mac, readClips } from './mac.ts'
 import { english } from './english.ts'
 import { bucket, dayLabel, factsOf, folderPath, getState, linker, live, titleOf, toast, uploadPicture } from './store.ts'
@@ -96,11 +96,39 @@ class Picture extends WidgetType {
   }
 }
 
+/** Where the middle of a long address is out of sight. */
+class Gap extends WidgetType {
+  eq() { return true }
+  toDOM() { const s = document.createElement('span'); s.textContent = '…'; return s }
+}
+
+/** The arrow after a link to a page: a plain click opens it, also while you type. */
+class Open extends WidgetType {
+  readonly url: string
+  constructor(url: string) { super(); this.url = url }
+  eq(o: Open) { return o.url === this.url }
+  toDOM() {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'cm-open'
+    b.title = 'Open link'
+    b.setAttribute('aria-label', `Open ${this.url}`)
+    b.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l6-6M4 3h5v5"/></svg>'
+    b.onmousedown = (e) => e.preventDefault() // the cursor stays where it is
+    b.onclick = () => window.open(this.url, '_blank', 'noreferrer')
+    return b
+  }
+}
+
 const hide = Decoration.replace({})
+const gap = Decoration.replace({ widget: new Gap() })
+const open = (url: string) => Decoration.widget({ widget: new Open(url), side: 1 })
 const mark = (cls: string, attrs?: Record<string, string>) => Decoration.mark({ class: cls, attributes: attrs })
 const line = (cls: string, attrs?: Record<string, string>) => Decoration.line({ class: cls, attributes: attrs })
 /** How deep a list line hangs, for its padding; its own spaces are put away. */
 const deep = (text: string) => ({ style: `--d: ${indentOf(text) / 2}` })
+
+const INLINE = new RegExp(/\*\*([^*]+)\*\*|`([^`]+)`|\[\[([^\]]+)\]\]|(?<![\p{L}\p{N}])#(\p{L}[\p{L}\p{N}_-]*)|@(\d{4}-\d{2}-\d{2})(?: (\d{1,2}:\d{2})(?!\d))?|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/u.source + `|(${BARE_URL.source})`, 'gu')
 
 function decorate(view: EditorView): DecorationSet {
   const out: Range<Decoration>[] = []
@@ -110,6 +138,11 @@ function decorate(view: EditorView): DecorationSet {
   const ranges = view.hasFocus ? sel.ranges : []
   const active = new Set(ranges.map((r) => view.state.doc.lineAt(r.head).number))
   const cursorIn = (from: number, to: number) => ranges.some((r) => r.head >= from && r.head <= to)
+  const marked = (from: number, to: number) => {
+    let hit = false
+    view.state.field(foundMarks, false)?.between(from, to, (a, b) => { if (a < to && b > from) hit = true })
+    return hit
+  }
   for (const { from, to } of view.visibleRanges) {
     for (let pos = from; pos <= to;) {
       const ln = view.state.doc.lineAt(pos)
@@ -155,8 +188,7 @@ function decorate(view: EditorView): DecorationSet {
         if (!on) out.push(hide.range(ln.from, ln.from + 2))
         body = 2
       }
-      const inline = /\*\*([^*]+)\*\*|`([^`]+)`|\[\[([^\]]+)\]\]|(?<![\p{L}\p{N}])#(\p{L}[\p{L}\p{N}_-]*)|@(\d{4}-\d{2}-\d{2})(?: (\d{1,2}:\d{2})(?!\d))?|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/gu
-      for (const m of text.slice(body).matchAll(inline)) {
+      for (const m of text.slice(body).matchAll(INLINE)) {
         const s = ln.from + body + m.index!
         const e = s + m[0].length
         if (m[1] !== undefined) {
@@ -176,6 +208,16 @@ function decorate(view: EditorView): DecorationSet {
           if (!on) out.push(hide.range(s, s + 1))
           out.push(mark('cm-link', { 'data-url': m[8], title: m[8] }).range(s + 1, s + 1 + m[7].length))
           if (!on) out.push(hide.range(s + 1 + m[7].length, e))
+          out.push(open(m[8]).range(e))
+        } else if (m[9] !== undefined) {
+          // a bare address: short off the line you are on, whole on it and where a search found something in it
+          out.push(mark('cm-link', { 'data-url': m[9], title: m[9] }).range(s, e))
+          if (!on && !marked(s, e)) {
+            const { lead, cuts } = urlCuts(m[9])
+            out.push(hide.range(s, s + lead))
+            for (const [a, b] of cuts) out.push(gap.range(s + a, s + b))
+          }
+          out.push(open(m[9]).range(e))
         }
       }
       pos = ln.to + 1
@@ -193,14 +235,42 @@ function decorate(view: EditorView): DecorationSet {
   return b.finish()
 }
 
+const settle = StateEffect.define<null>()
+
 const styling = ViewPlugin.fromClass(class {
   decorations: DecorationSet
-  constructor(view: EditorView) { this.decorations = decorate(view) }
-  update(u: ViewUpdate) { if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged) this.decorations = decorate(u.view) }
+  atoms: DecorationSet
+  /* While the mouse is down, and a moment after for a double click, the line it is on stays as it was:
+     an address growing to its full length under the pointer would turn a click into a selection. */
+  held = false
+  timer = 0
+  readonly view: EditorView
+  readonly up = () => {
+    if (!this.held) return
+    clearTimeout(this.timer)
+    this.timer = window.setTimeout(() => { this.held = false; this.view.dispatch({ effects: settle.of(null) }) }, 250)
+  }
+  constructor(view: EditorView) {
+    this.view = view
+    this.decorations = decorate(view)
+    this.atoms = this.solid()
+    addEventListener('mouseup', this.up); addEventListener('dragend', this.up)
+  }
+  /** What is replaced, without the marks: a link's or bold text's own letters are typed in one by one. */
+  solid() { return this.decorations.update({ filter: (_a, _b, d) => d.point }) }
+  update(u: ViewUpdate) {
+    const settled = u.transactions.some((t) => t.effects.some((e) => e.is(settle) || e.is(findFx)))
+    if (u.docChanged || u.viewportChanged || settled || (!this.held && (u.selectionSet || u.focusChanged))) {
+      this.decorations = decorate(u.view)
+      this.atoms = this.solid()
+    }
+  }
+  destroy() { clearTimeout(this.timer); removeEventListener('mouseup', this.up); removeEventListener('dragend', this.up) }
 }, {
   decorations: (v) => v.decorations,
+  eventHandlers: { mousedown(e) { if (e.button === 0 && !e.ctrlKey) { clearTimeout(this.timer); this.held = true } } },
   // the cursor steps over a picture and a delete removes all of it, rather than eating its markdown a letter at a time
-  provide: (p) => EditorView.atomicRanges.of((view) => view.plugin(p)?.decorations ?? Decoration.none),
+  provide: (p) => EditorView.atomicRanges.of((view) => view.plugin(p)?.atoms ?? Decoration.none),
 })
 
 const dates = EditorView.inputHandler.of((view, from, to, text) => {
@@ -593,6 +663,7 @@ export function Editor({ id, text, find, onChange, onLink, onTag, onDate, onMove
             paste: (e, v) => insertPictures(v, [...(e.clipboardData?.files ?? [])], e) || pasteLink(e, v),
             drop: (e, v) => insertPictures(v, [...(e.dataTransfer?.files ?? [])], e, v.posAtCoords({ x: e.clientX, y: e.clientY }) ?? undefined),
             mousedown: (e) => {
+              if (e.button !== 0) return false // a right-click is for the menu
               const t = e.target as HTMLElement
               const link = t.closest('[data-link]')?.getAttribute('data-link')
               const tag = t.closest('[data-tag]')?.getAttribute('data-tag')

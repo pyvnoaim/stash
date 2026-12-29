@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { boldSpan, changed, clearTicked, fold, found, plain, snippet, indent, linkSpan, linkTo, setKind, withChildren, wordsIn } from './format.ts'
+import { BARE_URL, boldSpan, changed, clearTicked, fold, found, plain, snippet, indent, linkSpan, linkTo, setKind, urlCuts, withChildren, wordsIn } from './format.ts'
 import { addLines, resolveDay, takeLines } from './notes.ts'
 
 assert.deepEqual(setKind(['a', '', '- b'], 'bullet'), ['- a', '', '- b'])
@@ -79,3 +79,25 @@ assert.equal(snippet('- one', 'zebra'), '')
 const far = snippet('word '.repeat(30) + 'zebra crossing', 'zebra')
 assert.ok(far.startsWith('…word') && far.indexOf('zebra') < 40, far)
 assert.equal(snippet('x'.repeat(60) + 'zebra end', 'zebra'), '…zebra end')
+
+const url = (t: string) => t.match(BARE_URL)?.[0]
+assert.equal(url('idea: https://beui.dev/a/toast-stack'), 'https://beui.dev/a/toast-stack')
+assert.equal(url('see https://x.y/a?b=1#c, then'), 'https://x.y/a?b=1#c')
+assert.equal(url('(https://x.y/a).'), 'https://x.y/a')
+assert.equal(url('https://en.wikipedia.org/wiki/Ink_(disambiguation).'), 'https://en.wikipedia.org/wiki/Ink_(disambiguation)')
+assert.equal(url('https:// alone'), undefined)
+
+const short = (u: string) => {
+  const { lead, cuts } = urlCuts(u)
+  let out = '', at = lead
+  for (const [a, b] of cuts) { out += u.slice(at, a) + '…'; at = b }
+  return out + u.slice(at)
+}
+assert.equal(short('https://beui.dev/components/motion/shader-background'), 'beui.dev/…/shader-background')
+assert.equal(short('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'youtube.com/watch?v=dQw4w9WgXcQ')
+assert.equal(short('https://x.y'), 'x.y')
+assert.equal(short('https://www.'), 'www.')
+assert.equal(short('https://x.y/one-folder/another-folder/page/'), 'x.y/…/page/')
+assert.equal(short('https://x.y/a/b?next=/' + 'q'.repeat(60)), 'x.y/…/b?next=/' + 'q'.repeat(28) + '…')
+assert.equal(url('„https://x.y/a“'), 'https://x.y/a')
+assert.equal(url('see https://x.y/a…'), 'https://x.y/a')
