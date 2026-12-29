@@ -859,8 +859,9 @@ struct BarView: View {
           BarRow(act: { model.act(.go(s.id)) }) {
             Creature(needs: s.state == "waiting").opacity(s.state == "idle" ? 0.5 : 1)
             VStack(alignment: .leading, spacing: 1) {
-              Text(s.project).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
-              Text(Sessions.line(s, now: model.now)).font(.system(size: 12)).foregroundStyle(WritingView.muted).lineLimit(1)
+              title(s.project, s)
+              let l = Sessions.line(s, now: model.now)
+              timed(l.what, l.time)
             }
           }
         }
@@ -880,13 +881,27 @@ struct BarView: View {
   }
   static func rank(_ s: Sessions.Live) -> Int { s.state == "waiting" ? 0 : s.state == "busy" ? 1 : 2 }
 
+  func title(_ text: String, _ s: Sessions.Live?) -> some View {
+    HStack(spacing: 6) {
+      Text(text).font(.system(size: 13.5, weight: .semibold)).lineLimit(1).layoutPriority(1)
+      if let name = s.flatMap({ Sessions.apart($0, in: model.list) }) { Text(name).font(.system(size: 12)).foregroundStyle(WritingView.muted).lineLimit(1) }
+    }
+  }
+  func timed(_ what: String, _ time: String?) -> some View {
+    HStack(spacing: 0) {
+      Text(what).lineLimit(1)
+      if let time { Text(" · \(time)").fixedSize() }
+    }.font(.system(size: 12)).foregroundStyle(WritingView.muted)
+  }
+
   func ask(_ a: Asks.Ask) -> some View {
     VStack(alignment: .leading, spacing: 9) {
       HStack(spacing: 10) {
         Creature(needs: true)
         VStack(alignment: .leading, spacing: 1) {
-          Text((model.list.first { $0.id == a.session }?.project ?? "Claude") + " needs you").font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
-          Text(a.title).font(.system(size: 12)).foregroundStyle(WritingView.muted)
+          let s = model.list.first { $0.id == a.session }
+          title((s?.project ?? "Claude") + " needs you", s)
+          timed(a.title, s.flatMap { $0.state == "waiting" ? Sessions.line($0, now: model.now).time : nil })
         }
       }
       Text(a.text).font(.system(size: 12, design: .monospaced)).fixedSize(horizontal: false, vertical: true)
@@ -973,6 +988,8 @@ enum Sessions {
     var used: [Used] = []       // tokens so far, its helpers' too, one entry per price; the page has the prices
     var ask: String? = nil      // what it wants of you, while it waits
     var running: Bool? = nil    // its turn is over, a command it started is not
+    var opened: Double? = nil   // ms since 1970, when it was opened
+    var doing: String? = nil    // what it does now, while it works
   }
   /// What a waiting session wants, in words. `open`: the calls nobody has answered yet; of several, or with
   /// helpers at work, it is not known which one asks.
@@ -1113,7 +1130,7 @@ enum Sessions {
     // "shell": it has answered, and only a command in the background still runs. That is your turn, not work
     let state = status == "waiting" || o["waitingFor"] is String ? "waiting" : status == "idle" || status == "shell" ? "idle" : "busy"
     let since = (o["statusUpdatedAt"] ?? o["startedAt"]) as? Double ?? 0
-    return Live(id: id, project: (cwd as NSString).lastPathComponent, name: o["name"] as? String ?? "", state: state, since: since, running: status == "shell" && state == "idle" ? true : nil)
+    return Live(id: id, project: (cwd as NSString).lastPathComponent, name: o["name"] as? String ?? "", state: state, since: since, running: status == "shell" && state == "idle" ? true : nil, opened: o["startedAt"] as? Double)
   }
 
   /// What a tool was used on, in a word or two: a file's name, or the label Claude gave it.
@@ -1146,13 +1163,14 @@ enum Sessions {
     var out: [Step] = [], asked = Set<String>(), asker: String?, open: [(id: String, step: Step)] = [], caller: String?
     for line in tail.split(separator: 10) {
       // the end was cut mid-line, and most lines are neither: only what can matter is parsed
-      guard line.range(of: Data("\"tool_use".utf8)) != nil || line.range(of: Data("\"tool_result".utf8)) != nil || !asked.isEmpty,
+      guard line.range(of: Data("\"tool_use".utf8)) != nil || line.range(of: Data("\"tool_result".utf8)) != nil || !asked.isEmpty || !open.isEmpty,
             let o = object(Data(line)), o["isSidechain"] as? Bool != true,
             ["assistant", "user"].contains(o["type"] as? String ?? ""),   // other records repeat old steps
             o["isMeta"] as? Bool != true, let m = o["message"] as? [String: Any] else { continue }
       let id = m["id"] as? String, parts = m["content"] as? [[String: Any]] ?? []
       // the talk went on without an answer: asked by a session that was closed then, and resumed since
       if o["type"] as? String == "assistant" ? id != asker : !parts.contains(where: { $0["type"] as? String == "tool_result" }) { asked = [] }
+      if o["type"] as? String == "assistant" ? id != caller : !parts.contains(where: { $0["type"] as? String == "tool_result" }) { open = [] }
       let new = steps(o, m)
       out += new
       // the newest reply's calls, less those that have come back
@@ -1216,8 +1234,9 @@ enum Sessions {
       guard let dir = projects.first(where: { fm.fileExists(atPath: $0.appendingPathComponent(s.id + ".jsonl").path) }) else { return s }
       let own = dir.appendingPathComponent(s.id + ".jsonl"), folder = dir.appendingPathComponent(s.id + "/subagents")
       let read = steps(tail(own, bytes: brief ? 400_000 : 2_000_000))
-      if read.asking && s.state == "busy" { s = Live(id: s.id, project: s.project, name: s.name, state: "waiting", since: read.steps.last?.t ?? s.since) }
+      if read.asking && s.state == "busy" { s = Live(id: s.id, project: s.project, name: s.name, state: "waiting", since: read.steps.last?.t ?? s.since, opened: s.opened) }
       s.steps = read.steps
+      if s.state == "busy" { s.doing = doing(read.steps, open: read.open, since: s.since) }
       if s.state == "waiting" { s.ask = ask(read.open, permission: p.permission, helpers: !helpers(folder, now: now).isEmpty) }
       if brief { return s }
       s.helpers = helpers(folder, now: now)
@@ -1334,14 +1353,33 @@ enum Sessions {
     }
     mutating func opened() { ended = [] }
   }
-  /// A session's line in that menu.
-  static func line(_ s: Live, now: Double) -> String {
+  /// A session's line in that menu: what it does or wants, and for how long. Apart, so a long label is cut and the time is not.
+  static func line(_ s: Live, now: Double) -> (what: String, time: String) {
     let t = lasted(max(0, now - s.since))
+    // that time alone reads as the session's. It starts anew after a permission or a question
+    let open = s.opened.map { lasted(max(0, now - $0)) }.flatMap { $0 == t ? nil : ", open \($0)" } ?? ""
     switch s.state {
-    case "waiting": return s.ask ?? "Needs you"
-    case "busy": return "Working for \(t)"
-    default: return s.running == true ? "Your turn, a command still runs" : "Your turn for \(t)"
+    case "waiting": return (s.ask ?? "Needs you", t)
+    case "busy": return (s.doing ?? "Working", t + open)
+    default: return s.running == true ? ("Your turn, a command still runs", t) : ("Your turn", t + open)
     }
+  }
+  /// What a working session does now: the call still running, else its newest step, but none from before this turn.
+  static func doing(_ steps: [Step], open: [Step], since: Double) -> String? {
+    guard let s = open.last ?? steps.last.flatMap({ $0.t >= since ? $0 : nil }) else { return nil }
+    switch s.tool {
+    case "Bash": return s.what.isEmpty ? "Running a command" : s.what
+    case "Edit", "Write", "NotebookEdit": return s.what.isEmpty ? "Editing a file" : "Editing \(s.what)"
+    case "Read": return s.what.isEmpty ? "Reading a file" : "Reading \(s.what)"
+    case "Grep", "Glob": return "Searching the files"
+    case "WebFetch", "WebSearch": return "Looking something up on the web"
+    case "Agent", "Task": return s.what.isEmpty ? "Using a helper" : "Helper: \(s.what)"
+    default: return nil
+    }
+  }
+  /// The session's name, when another one of the same project is open: else the two look alike.
+  static func apart(_ s: Live, in list: [Live]) -> String? {
+    !s.name.isEmpty && list.contains { $0.id != s.id && $0.project == s.project } ? s.name : nil
   }
   static func lasted(_ ms: Double) -> String {
     let m = Int(ms / 60_000)

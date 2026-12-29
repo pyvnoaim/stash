@@ -134,7 +134,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 - **The menu bar** (Mac app, `Bar` in Stash.swift; switch in Settings, on by default): the S, in macOS's own colour, dim when no session works.
   When one needs you its halves slide apart, once, and a coral number says how many; when one is done it has a dot until the menu is opened. No loop, no cost, no bot money.
   A click opens a small menu: a quick note (Enter puts it in the Inbox), a permission with Deny and Allow under the same rules as on the notification, the open sessions
-  (a click goes to the window), New note, Clipboard, Open Stash. A session whose reply is there counts as your turn even while a command it started still runs.
+  (what each does now or wants, for how long since it last began work, stopped or asked (so anew after a permission), and how long the session has been open; its name too when two are of one project; a click goes to the window), New note, Clipboard, Open Stash. A session whose reply is there counts as your turn even while a command it started still runs.
 - **The icon** (`public/favicon.svg`): a circle cut in half, its halves shifted along the cut into an S. Black and white, nothing else, never tilted or coloured.
   The PNGs are drawn from it: the phone's fills its square, the Mac's (`macos/icon.png`) has the Dock's margin.
   In the app the S (`mark.tsx`) stands in two places only: beside the name at the top left, and larger on the sign-in page. There it starts as a whole circle, a cut runs through, and the

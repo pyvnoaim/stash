@@ -161,10 +161,25 @@ do {
   func back(_ id: String) -> String { #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"\#(id)"}]}}"# + "\n" }
   let one = call("m1", "a", "Read", #"{"file_path":"/x/a.ts"}"#), pipe = call("m2", "b", "Bash", #"{"description":"Make a test pipe"}"#)
   expect(wants(one + back("a") + pipe) == "Wants to run: Make a test pipe", "the call that is open")
+  let typed = #"{"type":"user","message":{"content":"go on"}}"# + "\n", spoke = #"{"type":"assistant","message":{"id":"m9","content":[{"type":"text","text":"hi"}]}}"# + "\n"
+  expect(Sessions.steps(Data((pipe + typed).utf8)).open.isEmpty && Sessions.steps(Data((pipe + spoke).utf8)).open.isEmpty, "a call cut off by a crash is not open once the talk goes on")
   expect(wants(pipe + call("m2", "c", "Edit", #"{"file_path":"/x/b.ts"}"#)) == "Asks for permission", "one of two: not known which")
   expect(wants(pipe + call("m2", "c", "Edit", #"{"file_path":"/x/b.ts"}"#) + back("b")) == "Wants to change b.ts", "the one left")
   expect(wants(call("m3", "q", "AskUserQuestion", "{}"), false) == "Has a question for you" && wants(pipe, false) == nil, "a question, or nothing known")
   expect(Sessions.ask([Sessions.Step(t: 0, tool: "Bash", what: "Run the tests")], permission: true, helpers: true) == "Asks for permission", "with a helper at work it may be the helper")
+  let line = { (status: String, opened: Double) in
+    Sessions.live(["sessionId": UUID().uuidString, "cwd": "/x/p", "status": status, "statusUpdatedAt": 19_620_000.0, "startedAt": opened]).map { Sessions.line($0, now: 19_800_000) }.map { "\($0.what) · \($0.time)" }
+  }
+  expect(line("busy", 0) == "Working · 3 min, open 5h 30m" && line("idle", 0) == "Your turn · 3 min, open 5h 30m" && line("waiting", 0) == "Needs you · 3 min", "the turn's time and the session's")
+  expect(line("busy", 19_619_000) == "Working · 3 min", "the same time is said once")
+  let edit = Sessions.Step(t: 5, tool: "Edit", what: "a.ts"), run = Sessions.Step(t: 5, tool: "Bash", what: "Run the tests")
+  expect(Sessions.doing([run, edit], open: [], since: 4) == "Editing a.ts", "the newest step is what it does")
+  expect(Sessions.doing([edit], open: [], since: 6) == nil, "a step of the last turn is not")
+  expect(Sessions.doing([run], open: [run], since: 6) == "Run the tests", "one you just allowed still runs, though it was asked before")
+  do {
+    let one = Sessions.Live(id: "a", project: "p", name: "One", state: "busy", since: 0), two = Sessions.Live(id: "b", project: "p", name: "Two", state: "busy", since: 0)
+    expect(Sessions.apart(one, in: [one]) == nil && Sessions.apart(one, in: [one, two]) == "One", "a name only where two would look alike")
+  }
   expect(Sessions.lasted(59_000) == "59 s" && Sessions.lasted(125 * 60_000) == "2h 5m", "how long")
 
   // what is announced: a question still open at the second look, and the end of long work
