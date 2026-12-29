@@ -198,8 +198,8 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 /* padding grows with the window, so a wide one isn't a narrow page in a sea of space, nor a small one all margin */
 .sheet-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; padding: clamp(24px, 3.5vw, 44px) clamp(20px, 5vw, 72px) 28px; }
 /* a note fills the sheet: the editor takes the space, the info line sits at the bottom */
-/* a note is a 66ch column on the left, lined up with its info line; the other pages a centred 720px */
-.measure { flex: 1 0 auto; display: flex; flex-direction: column; width: 100%; max-width: calc(66ch * var(--text, 1)); margin-inline: 0 auto; }
+/* a note is a 96ch column on the left (ch of the 15px body, so about 790px), lined up with its info line; the other pages a centred 720px */
+.measure { flex: 1 0 auto; display: flex; flex-direction: column; width: 100%; max-width: calc(96ch * var(--text, 1)); margin-inline: 0 auto; }
 .ed { flex: 1 0 auto; min-height: 120px; cursor: text; }
 .cm-placeholder { color: var(--muted); opacity: 0.7; }
 /* ponytail: field-sizing grows it to its lines (Safari 26.2+, Chrome); a JS height if another engine needs it */
