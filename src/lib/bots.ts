@@ -21,7 +21,7 @@ export type Step = 'scan' | 'signal' | 'check' | 'size' | 'trade' | 'stop' | 'ex
 export const BAR = 9e5
 /** How many copies it takes before the whales' score says anything. */
 export const ENOUGH = 200
-export const why = (t: Closed) => ({ stop: 'Hit its stop', turned: 'The move turned', you: 'You closed it', time: t.who === 'whale' ? '4 hours were over' : '10 days were over' })[t.why] ?? t.why
+export const why = (t: Closed) => ({ stop: 'Hit its stop', turned: 'The move turned', you: 'You closed it', liquidated: 'Liquidated, too little money left', time: t.who === 'whale' ? '4 hours were over' : '10 days were over' })[t.why] ?? t.why
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const short = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 })

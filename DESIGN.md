@@ -111,8 +111,8 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   the money in large figures, with a switch under it for whose: Rider's, yours or the whales', each $100 of its own. It decides whose figures, money line and trades show. Under it one box: the figures on the left, the
   wheel from Agents in the middle, the coin picked on the right. Of the bot's eight steps, lit is the scanner while it waits, the stop guard and the way out while a trade is open, and the whale watch while it follows
   anyone; a click on one says what it does, with today's numbers; the ring in the middle is how much of the running 15-minute candle is over. The coin on the right is the one clicked, else an open trade's, else the one
-  closest to a trade: its trade on solid blue with its stop and Close, or how far it is from one and what that would be; then buying or shorting it yourself. Below, its chart, with only the prices that decide something
-  as lines, what the top traders opened, each with Copy, and the money over time; beside them the coins and the trades, open ones first, with what past prices let you expect. A button says what happened only once the
+  closest to a trade: its trade on solid blue with its stop and Close, or how far it is from one and what that would be; then buying or shorting it yourself, with the amount, the leverage (1x to 10x, only for your own trades) and what the stop would lose. Below, its chart, with only the prices that decide something
+  as lines, what the top traders opened, each with Copy and the amount it would trade, and the money over time; beside them the coins and the trades, open ones first, with what past prices let you expect. A button says what happened only once the
   bot has answered, about three seconds. Pause stops new trades, never a stop. The whales' line says it can be luck until 200 copies are done. Blue is this page's own colour, for what is running, and its only glow.
   Prices older than two minutes are called out in red.
 - **Updates** of the Mac app (`update()` in Stash.swift, `askApp` in `mac.ts`): it asks the site at launch, on coming to the front and every

@@ -5,7 +5,7 @@ bot    Rides trends. Enters when a 15-minute candle closes outside the five days
        with a stop 5 ATR away. Leaves when one closes beyond the opposite end of the 60 hours before it, at the stop, or after 10 days.
 whale  Copies every new position over $100k of the 100 accounts that had earned most until a month ago, $10 each, closed after 4 hours.
        A test, not a signal: 32 such trades looked good in December 2026, which is too few to mean anything.
-you    What the owner opens and closes on the Bot page.
+you    What the owner opens and closes on the Bot page, with up to 10 times its money; closed by force when too little of that is left.
 
 python3 bot/rider.py          run (the `bot` service, from Stash's own image)
 python3 bot/rider.py status   where it stands
@@ -23,6 +23,7 @@ COINS = ('BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'ADA', 'LINK', 'AVAX', 'LTC'
 ENTRY, EXIT, TREND, ATR, STOP_ATR = 480, 240, 2880, 14, 5
 RISK, MAX_LEV, START = .005, 3, 100.
 TAKER, COST = .00045, .0011           # the fee each way; what a round trip costs in all, for the size
+YOUR_LEV = 10                         # the owner's own trades only; the most Hyperliquid gives on most of these coins
 MIN_NOTIONAL = 10.                    # Hyperliquid refuses smaller orders
 MIN, H, BAR = 60_000, 3_600_000, 900_000
 MAX_HOLD = 960 * BAR
@@ -255,6 +256,8 @@ class Book:
 
     def close(self, p, px, now, why):
         pnl = self.worth(p, px)
+        if p['who'] == 'you' and len(self.open('you')) == 1:
+            pnl = max(pnl, -self.cash('you'))  # a gap can cost more than there is: the money ends at 0, not under it
         self.db.execute('UPDATE trades SET close_t=?, exit=?, pnl=?, fees=fees+?, why=? WHERE id=? AND close_t IS NULL', (now, px, pnl, px * p['sz'] * TAKER, why, p['id']))
         self.rev += 1
         return pnl
@@ -312,7 +315,7 @@ class Book:
 class Rider:
     def __init__(self, book, tell=lambda m: None):
         self.b, self.tell, self.c, self.szd, self.px, self.whales, self.answers, self.minute = book, tell, {}, {}, {}, Whales(), {}, 0
-        self.funded, self.bad = 0, {}
+        self.funded, self.bad, self.keep = 0, {}, {}
 
     def out(self, p, px, t, why):
         pnl = self.b.close(p, px, t, why)
@@ -342,7 +345,29 @@ class Rider:
                     self.b.db.execute('UPDATE trades SET seen=? WHERE id=?', (m[-1][0], p['id']))
             if p['side'] * (self.px[p['coin']] - p['stop']) <= 0:
                 self.fill(p, now, 'stop')
+        self.liquidate(now)
         self.b.db.commit()
+
+    def liquidate(self, now):
+        """Like Hyperliquid with cross margin: the owner's trades all close when the money falls under what they need, half the margin
+        at the coin's highest leverage. What is left after that stays."""
+        # ponytail: by the live price only. A dip while it was off is left to the stops, and `ask` refuses a trade whose stop comes too late;
+        # several trades falling together in that time are not caught, the minute candles of all of them would be needed for it
+        mine = self.b.open('you')
+        if not mine or self.b.equity('you', self.px) >= self.needs(mine):
+            return
+        fills = []
+        for p in mine:  # every price first: an error halfway would leave the rest open
+            try:
+                slip = slippage(p['coin'])
+            except Exception:
+                slip = .0005
+            fills.append((p, self.px[p['coin']] * (1 - p['side'] * slip)))
+        for p, px in fills:
+            self.out(p, px, now, 'liquidated')
+
+    def needs(self, trades):
+        return sum(p['sz'] * self.px[p['coin']] * self.keep.get(p['coin'], .05) for p in trades)
 
     def fund(self, now):
         if now // MIN == self.funded:
@@ -448,12 +473,15 @@ class Rider:
                 return 'Still loading prices. Try again in a minute.'
             if any(p['coin'] == coin for p in self.b.open('you')):
                 return f'You already have {coin} open. Close it first.'
-            room = self.b.equity('you', self.px) * MAX_LEV - self.b.used('you', self.px)
+            room = self.b.equity('you', self.px) * YOUR_LEV - self.b.used('you', self.px)
             if usd > room:
-                return f'Too much: ${max(0, room):.0f} is left, three times your money with what is open.'
+                return f'Too much: ${max(0, room):.0f} is left, ten times your money with what is open.'
             entry, stop, sz = self.b.size(usd, side, self.px[coin], slippage(coin), self.szd[coin], levels(self.c[coin])['atr'], room)
             if not sz or stop <= 0:
                 return 'Too small to trade.'
+            left = self.b.equity('you', self.px) - sz * (abs(entry - stop) + 2 * TAKER * entry)
+            if left < self.needs([*self.b.open('you'), dict(coin=coin, sz=sz)]):
+                return f'{coin} moves too much for that: you would be liquidated before the stop. Take a smaller trade.'
             self.b.enter('you', coin, side, now, entry, sz, stop)
         else:
             return 'Unknown button.'
@@ -556,7 +584,10 @@ def main():
     while True:
         t = time.time()
         try:
-            r.szd = r.szd or {u['name']: u['szDecimals'] for u in hl({'type': 'meta'})['universe'] if u['name'] in COINS}
+            if not r.szd:
+                meta = [u for u in hl({'type': 'meta'})['universe'] if u['name'] in COINS]
+                r.keep = {u['name']: .5 / u['maxLeverage'] for u in meta}
+                r.szd = {u['name']: u['szDecimals'] for u in meta}
             r.tick(int(t * 1000))
             while not q.empty():
                 r.apart(r.follow, *q.get(), int(time.time() * 1000))

@@ -50,4 +50,4 @@ assert.match(doing('stop', held, l, at), /^Closes BTC at 110\.00 and ETH at 160\
 assert.equal(doing('exit', held, l, at), 'Closes BTC when a candle ends under 120.00, or after 10 days.')
 assert.match(doing('trade', held, l, at), /holds BTC long for \$30\.00, on paper/)
 const shut = (o: Partial<Closed>) => why({ ...p({}), close_t: T, exit: 1, pnl: 1, why: 'time', ...o })
-assert.deepEqual([shut({}), shut({ who: 'whale' }), shut({ why: 'you' })], ['10 days were over', '4 hours were over', 'You closed it'])
+assert.deepEqual([shut({}), shut({ who: 'whale' }), shut({ why: 'you' }), shut({ why: 'liquidated' })], ['10 days were over', '4 hours were over', 'You closed it', 'Liquidated, too little money left'])

@@ -577,11 +577,11 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 .bt-list > .ag-bar { margin-bottom: 0; } .bt-list:has(.bt-coin) { padding-bottom: 0; }
 .bt-trades { margin: 0 -18px; } .bt-trades li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 9px 18px; border-bottom: 1px solid var(--line); } .bt-trades b { font-weight: 600; } .bt-trades .open { background: color-mix(in oklab, var(--bt-blue) 11%, transparent); }
 .bt-trades .bt-move { grid-template-columns: auto minmax(0, 1fr) auto auto; } .bt-made { text-align: right; } .bt-move .btn { height: 28px; padding: 0 11px; font-size: 13px; }
-.bt .seg { margin: 0; } .bt-money .seg { margin-top: 10px; } .bt-head i.off { background: var(--muted); } .bt .ag-bar .btn { margin-left: 4px; height: 28px; } .bt .ag-bar h2 + span:not(:last-child) { margin-left: auto; }
+.bt .seg { margin: 0; } .bt-card .seg button { padding: 0 6px; } .bt-money .seg { margin-top: 10px; } .bt-head i.off { background: var(--muted); } .bt .ag-bar .btn { margin-left: 4px; height: 28px; } .bt .ag-bar h2 + span:not(:last-child) { margin-left: auto; }
 .bt-do { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .bt .btn:disabled { opacity: 0.5; cursor: default; }
 .bt .bt-note { margin-top: 12px; font-size: 13px; text-wrap: pretty; }
 @container (max-width: 900px) { .bt-crew { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; } .bt-crew .ag-wheel { grid-column: 1 / -1; grid-row: 1; } .bt-two { grid-template-columns: minmax(0, 1fr); } }
-@container (max-width: 560px) { .bt-crew { grid-template-columns: minmax(0, 1fr); } .bt-side dl { grid-template-columns: 1fr 1fr; } .bt .bt-money { margin-left: 0; text-align: left; } }
+@container (max-width: 560px) { .bt-crew { grid-template-columns: minmax(0, 1fr); } .bt-trades .bt-move { grid-template-columns: auto minmax(0, 1fr) auto; } .bt-move > :nth-child(-n+2) { grid-row: span 2; } .bt-move .btn { grid-column: 3; justify-self: end; } .bt-side dl { grid-template-columns: 1fr 1fr; } .bt .bt-money { margin-left: 0; text-align: left; } }
 
 /* a note's History: a box over the page */
 .dlg { padding: 0; border: 0; border-radius: 16px; background: var(--pop); color: var(--fg); box-shadow: var(--pop-edge); }

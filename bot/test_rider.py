@@ -155,10 +155,61 @@ def test_your_buttons_refuse_what_is_not_a_trade():
     r.c['BTC'] = flat()
     for bad in (dict(coin='PEPE'), dict(side=2), dict(usd='50'), dict(usd=5), dict(usd=True), dict(usd=float('nan')), dict(do='sell')):
         assert ask(**bad), bad
-    assert 'too long' in ask(t=T0 - 2 * R.MIN) and 'Too much' in ask(usd=400) and not r.b.open()
+    assert 'too long' in ask(t=T0 - 2 * R.MIN) and 'Too much' in ask(usd=1001) and not r.b.open()
     assert ask() is None and r.b.open('you')[0]['stop'] == 97.5 and 'already' in ask()
     r.b.enter('whale', 'BTC', 1, T0, 100., .1)
     assert 'already closed' in ask(do='close', id=r.b.open('whale')[0]['id'])  # the score is not for touching
+
+
+def test_your_leverage_is_liquidated_and_riders_is_not():
+    r = rider()
+    r.c['BTC'], r.minute = flat(), T0 // R.MIN
+    assert r.ask(dict(do='open', coin='BTC', side=1, usd=1000, t=T0), T0) is None
+    r.b.db.execute('UPDATE trades SET stop=1')  # far away, so only the money can end it
+    r.b.enter('bot', 'BTC', 1, T0, 100., 1., 1.)
+    r.px['BTC'] = 96.
+    r.guard(T0 + 1000)
+    assert len(r.b.open()) == 2
+    r.keep['BTC'], r.px['BTC'] = .0125, 94.  # a coin that allows 40 times needs less left
+    r.guard(T0 + 2000)
+    assert len(r.b.open()) == 2
+    r.keep = {}
+    r.guard(T0 + 3000)
+    assert [p['who'] for p in r.b.open()] == ['bot'] and 38 < r.b.cash('you') < 40
+    assert r.b.db.execute("SELECT why FROM trades WHERE who='you'").fetchone()[0] == 'liquidated'
+
+
+def test_a_liquidation_closes_all_even_without_an_answer():
+    r, was = rider(), R.slippage
+    r.minute = T0 // R.MIN
+    for coin in ('BTC', 'ETH'):
+        r.b.enter('you', coin, 1, T0, 100., 4.5, 1.)
+    r.px.update(BTC=93., ETH=93.)
+    def down(coin, usd=300):
+        if coin == 'ETH':
+            raise OSError
+        return 0.
+    R.slippage = down
+    try:
+        r.guard(T0 + 1000)
+    finally:
+        R.slippage = was
+    assert not r.b.open('you')
+
+
+def test_your_money_never_goes_under_zero():
+    b = rider().b
+    b.enter('you', 'BTC', 1, T0, 100., 9.9, 97.)
+    b.close(b.open()[0], 80., T0 + B, 'stop')
+    assert b.cash('you') == 0
+
+
+def test_a_stop_behind_the_liquidation_is_refused():
+    r = rider()
+    r.c['BTC'] = [[t, o, o + 1, o - 1, c] for t, o, _, _, c in flat()]  # the stop is 10% away
+    ask = lambda usd: r.ask(dict(do='open', coin='BTC', side=1, usd=usd, t=T0), T0)
+    assert 'before the stop' in ask(990) and not r.b.open()
+    assert ask(500) is None
 
 
 def test_an_ask_is_done_once_and_answered():

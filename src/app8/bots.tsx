@@ -32,7 +32,7 @@ whale: { name: 'Whale watch', color: '#cb4596', icon: Fish, wears: <Px c="#cb459
 }
 const COLORS: Record<string, string> = { BTC: '#c9731a', ETH: '#5b6bd0', SOL: '#8b56e0', XRP: '#5c6675', DOGE: '#a9770f', BNB: '#a8800a', ADA: '#2a62c9', LINK: '#3b74ea', AVAX: '#d0404b', LTC: '#6d7889' }
 const NAMES: Record<Who, string> = { bot: 'Rider', you: 'You', whale: 'Whales' }
-const AMOUNTS = [25, 50, 100]
+const AMOUNTS = [25, 50, 100], LEVERAGES = [1, 3, 5, 10]
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
@@ -113,7 +113,7 @@ function Money({ s, who, money, at }: { s: Page, who: Who, money: number, at: nu
 }
 
 /** What the top traders open, and how copying them has gone. */
-function Whales({ s, l, copy, busy }: { s: Page, l: Live, copy: (coin: string, side: 1 | -1) => void, busy: boolean }) {
+function Whales({ s, l, copy, busy, size }: { s: Page, l: Live, copy: (coin: string, side: 1 | -1) => void, busy: boolean, size: number }) {
   const { n, moves, avg } = s.whales, { n: done } = s.done.whale
   return (
     <section className="ag-box bt-list" aria-label="Whales">
@@ -125,7 +125,7 @@ function Whales({ s, l, copy, busy }: { s: Page, l: Live, copy: (coin: string, s
             <li key={m.id} className="bt-move"><Mark coin={m.coin} />
               <span><b>{m.coin} {long(m).toLowerCase()}, {big(m.usd)}</b><small>{when(m.t)}. {m.whale}, up {big(m.past)} before this month</small></span>
               <span className="bt-made"><b className={tone(now * 100)}>{percent(now)}</b><small>{m.made !== null ? 'after 4 hours' : m.trade === null ? 'since, not copied' : 'so far'}</small></span>
-              <button type="button" className="btn" disabled={busy || mine} title={mine ? `You already have ${m.coin} open` : undefined} aria-label={`Copy: ${m.side > 0 ? 'buy' : 'short'} ${m.coin}`} onClick={() => copy(m.coin, m.side)}>Copy</button>
+              <button type="button" className="btn" disabled={busy || mine} title={mine ? `You already have ${m.coin} open` : undefined} aria-label={`Copy: ${m.side > 0 ? 'buy' : 'short'} ${m.coin} for $${size}`} onClick={() => copy(m.coin, m.side)}>Copy ${size}</button>
             </li>
           )
         })}
@@ -143,7 +143,7 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
   const [step, setStep] = useState<string | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
   const [who, setWho] = useState<Who>('bot')
-  const [usdIn, setUsdIn] = useState(AMOUNTS[1])
+  const [usdIn, setUsdIn] = useState(AMOUNTS[1]), [lev, setLev] = useState(1)
   const [busy, setBusy] = useState(false)
   const rev = useRef(0), here = useRef(true)
   /** The prices, and the rest of the page when the bot says it changed. */
@@ -202,7 +202,9 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
   const used = (w: Who) => s.open.reduce((sum, o) => sum + (o.who === w ? o.sz * (l.px[o.coin] ?? o.entry) : 0), 0)
   const to = nearest(c, px), move = dayMove(c, px), would = plan(c, px, l.money.bot, used('bot')), last = s.checks.find((x) => x.coin === coin), whales = lean(s.whales.lean[coin])
   const mine = holds.some((o) => o.who === 'you'), open = s.open.filter((o) => o.who === who), shut = s.trades.filter((t) => t.who === who)
-  const buy = (k: string, side: 1 | -1) => void ask({ do: 'open', coin: k, side, usd: usdIn }, `${side > 0 ? 'Bought' : 'Sold short'} ${k} for $${usdIn}, on paper`)
+  // what fits in ten times your money, a little under it because prices move until the bot has it; with no room left the bot says so
+  const room = Math.floor(l.money.you * 9.9 - used('you')), wish = usdIn * lev, size = room < 10 ? wish : Math.min(wish, room)
+  const buy = (k: string, side: 1 | -1) => void ask({ do: 'open', coin: k, side, usd: size }, `${side > 0 ? 'Bought' : 'Sold short'} ${k} for $${size}, on paper`)
   const close = (o: Open) => void ask({ do: 'close', id: o.id }, `Closed ${o.coin}`)
   return (
     <section className="sheet" aria-label="Bot"><div className="sheet-scroll scroll bt-ground"><div className="ag bt">
@@ -254,14 +256,15 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
             {!mine && <div className="bt-card" role="group" aria-label={`Trade ${coin} yourself`}>
               <p><b>Trade {coin} yourself</b><span className="muted">On paper</span></p>
               <div className="seg" role="group" aria-label="For how much">{AMOUNTS.map((a) => <button key={a} type="button" className={usdIn === a ? 'on' : ''} aria-pressed={usdIn === a} onClick={() => setUsdIn(a)}>${a}</button>)}</div>
+              <div className="seg" role="group" aria-label="Leverage">{LEVERAGES.map((a) => <button key={a} type="button" className={lev === a ? 'on' : ''} aria-pressed={lev === a} onClick={() => setLev(a)}>{a}x</button>)}</div>
               <div className="bt-do"><button type="button" className="btn" disabled={busy || bad} onClick={() => buy(coin, 1)}>Buy</button><button type="button" className="btn" disabled={busy || bad} onClick={() => buy(coin, -1)}>Go short</button></div>
-              <small>Stop {percent((5 * c.atr) / px).replace('+', '')} away, set for you. You close it.</small>
+              <small>A ${size} trade{size < wish && ', all that still fits'}. The stop is {percent((5 * c.atr) / px).replace('+', '')} away, set for you, and would lose about {usd.format(size * ((5 * c.atr) / px + 0.0011))}. You close it.{lev > 1 && ' If too little of your money is left, all your trades are liquidated.'}</small>
             </div>}
           </div>
         </div>
       </section>
       <div className="bt-two">
-        <div className="bt-col"><Chart name={coin} c={c} px={px} open={holds[0]} /><Whales s={s} l={l} busy={busy || bad} copy={buy} /><Money s={s} who={who} money={money} at={l.beat} /></div>
+        <div className="bt-col"><Chart name={coin} c={c} px={px} open={holds[0]} /><Whales s={s} l={l} busy={busy || bad} copy={buy} size={size} /><Money s={s} who={who} money={money} at={l.beat} /></div>
         <div className="bt-col">
           <section className="ag-box bt-list" aria-label="Coins">
             <div className="ag-bar"><h2>Coins</h2><span>Click one to look closer</span></div>
