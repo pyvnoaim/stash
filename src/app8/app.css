@@ -264,7 +264,8 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 .cm-li { padding-left: calc(var(--d, 0) * 24px + 18px) !important; }
 .cm-dot { display: inline-block; width: 18px; margin-left: -18px; color: var(--muted); }
 .cm-quote { color: var(--muted); border-left: 2px solid var(--line); padding-left: 12px !important; }
-.chk { display: inline-grid; place-items: center; width: 18px; height: 18px; margin: 0 10px 0 0; padding: 0; vertical-align: -3px; border-radius: 4px; border: 1.5px solid color-mix(in oklab, var(--fg) 28%, transparent); background: transparent; color: var(--ink); cursor: pointer; transition: background-color 360ms var(--ease), border-color 360ms var(--ease); }
+/* Its middle on the middle of the capitals, at every text size: `middle` puts it on the small letters', `top` takes it up the rest. */
+.chk { display: inline-grid; place-items: center; width: 18px; height: 18px; margin: 0 10px 0 0; padding: 0; font: inherit; vertical-align: middle; position: relative; top: calc((1ex - 1cap) / 2); border-radius: 4px; border: 1.5px solid color-mix(in oklab, var(--fg) 28%, transparent); background: transparent; color: var(--ink); cursor: pointer; transition: background-color 360ms var(--ease), border-color 360ms var(--ease); }
 .chk svg { opacity: 0; transition: opacity 240ms var(--ease); }
 .chk.on { background: var(--acc); border-color: var(--acc); }
 .chk.on svg { opacity: 1; }
