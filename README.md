@@ -8,6 +8,11 @@
 
 [stash.pyvno.xyz](https://stash.pyvno.xyz) · React · TypeScript · CodeMirror · Node + SQLite · Swift
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/dark.png">
+  <img src=".github/images/light.png" width="860" alt="Stash: folders and notes in the sidebar, a note with checkboxes open beside it">
+</picture>
+
 </div>
 
 ---
@@ -25,6 +30,7 @@ note beside it. New puts a line in a note you keep, or makes a note. Notes are m
 - **From Claude**: an MCP server Claude Code signs into with a revocable key; it reads, writes and files notes
 - **Mac app**: a native window around the site, with the sidebar material behind it, that updates itself. It adds:
   - **Clipboard**: what you copy on this Mac, kept on this Mac only; `⌥⌘V` opens it from any app
+  - **Menu bar**: the S shows which Claude Code sessions work or need you, lets you deny or allow what one asks, and takes a quick note from any app
   - **Writing**: checks your English as you type in any app, or on `⌥⌘E`, and keeps your mistakes to practise; set to Quiet it shows nothing while you type
 - **Bot**: the owner's paper trading bot (`bot/rider.py`), shown only to the owner's account
 
