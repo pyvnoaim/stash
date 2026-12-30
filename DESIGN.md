@@ -10,7 +10,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 | Surface | Token | Used for |
 | --- | --- | --- |
 | Ground | `--bg`, `--glass` | the window. In the Mac app `--glass` is clear and the `.sidebar` material shows through (Stash.swift) |
-| Sheet | `--card` + `--edge` | the open note, Subscriptions, Trash, Settings, Writing, Bot, Agents: the solid panels, everything else is ground |
+| Sheet | `--card` + `--edge` | the open note, Due, Subscriptions, Trash, Settings, Writing, Bot, Agents: the solid panels, everything else is ground |
 | Float | `--pop` + `--pop-edge` | menus and toasts, the only things with a shadow |
 | Panel | `--fg` at 3% + `--edge` | the note list and the Clipboard's: set apart from the sidebar, lighter than a sheet |
 | Hairline | `--line` | see-through, so it blends on any surface |
@@ -37,7 +37,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 - **New** (first in the sidebar, "New in kova"; a phone has it over its list too): makes an empty note at once, in
   the folder open in the sidebar, with the cursor in its title. No box, nothing to choose first: the Folder
   chip under the title moves it. A folder's + makes one in that folder. Left empty, it is gone again.
-- **Sidebar**: Inbox (notes without a folder) right under Search and New, then every folder, always, a sub-folder
+- **Sidebar**: Inbox (notes without a folder) right under Search and New (Due between them when something is), then every folder, always, a sub-folder
   indented under its parent, each with its count. A click on a folder opens its notes right under it, `todo` and `ideas`
   first and the rest by title, and closes the one that was open: one at a time, so the list stays short
   and nothing needs a way back. In a folder with a `todo`, the first line
@@ -87,6 +87,8 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   months from this one as columns, yearly and quarterly bills in colour on top, and the clicked month's list. What has no day is named there, not guessed.
   A tile's logo comes from the name (`logoOf` in `src/lib/logos.ts`, shipped with the app and never fetched), else a picture
   and colour (`kindOf`), a card when nothing fits. A charge stands on its own day, weekends too.
+- **Due** (`due.tsx`): a row over Inbox with a count, there only while something is late or due today. Its page lists those dated lines and
+  notes, late ones first with their day in red. A click opens the note at that line; Today, Tomorrow and Next week move it, with Undo. Nothing upcoming, no stars.
 - **Clipboard** (Mac app only): a list beside a sheet, like search. Newest first, by day, with filter
   chips; the search field filters it. `⌥⌘V` opens it from any app but the Finder (where that moves
   files), and pressed again goes back. ↑↓ move and Enter, or Paste, goes back and pastes into the app

@@ -12,12 +12,13 @@ import { BotsSheet, useHasBots } from './bots.tsx'
 import { Broke } from './broke.tsx'
 import { SubsSheet } from './subs.tsx'
 import { Mark } from './mark.tsx'
+import { DueSheet, useToday } from './due.tsx'
 import { SettingsSheet } from './settings.tsx'
 import { TrashSheet } from './trash.tsx'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, pinClip, keepClip, leftClips, pasteClip, pasteTo, readClips, removeClip, removing, thumbUrl, type Clip } from './mac.ts'
 import { WritingSheet } from './writing.tsx'
 import {
-  addFolder, addTo, isTodo, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, removeFolder, renameFolder, create, ago, dayLabel, folderPath, getState, live, move,
+  addFolder, addTo, dueNow, isTodo, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, removeFolder, renameFolder, create, ago, dayLabel, folderPath, getState, live, move,
   linkMention, relinkAll, remove, removeTag, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
   useStore, visibleNotes, type Note, type State, searchShown, toSearch } from './store.ts'
 
@@ -92,6 +93,8 @@ function TodoLine({ id, indent }: { id: string, indent: number }) {
 function Sidebar({ s, off, dragging, act, cur, place, setPlace, into, field }: { place: string | null, setPlace: (p: string | null) => void, into: string | null, s: State, off: boolean, dragging: string | null, act: RowActions, cur?: string, field: React.ReactNode }) {
   const bots = useHasBots(s.auth)
   const waiting = useNeedYou()
+  const today = useToday()
+  const due = useMemo(() => dueNow(s.doc, today).length, [s.doc, today])
   const [over, setOver] = useState<string | null>(null)
   // a folder being dragged, and which half of the row under it the drop would land beside
   const [fdrag, setFdrag] = useState<string | null>(null)
@@ -133,6 +136,8 @@ function Sidebar({ s, off, dragging, act, cur, place, setPlace, into, field }: {
   const newFolder = (parent: string | null) => setEditing(addFolder(parent))
   const rows: Node[] = [
     { key: 'new', label: into ? `New in ${s.doc.folders.find((f) => f.id === into)?.name}` : 'New note', icon: Plus, both: true, go: () => act.add(into) },
+    // only while something is late or due today, or while its page is open
+    ...(due || v.kind === 'due' ? [{ key: 'due', label: 'Due', icon: P.week, n: due || undefined, on: v.kind === 'due', go: () => setView({ kind: 'due' }) }] : []),
     { key: 'inbox', label: 'Inbox', icon: Inbox, drop: null, n: inbox.length || undefined, open: place === 'inbox', on: home === 'inbox' && place !== 'inbox', go: () => toggle('inbox') },
     under('inbox', inbox, 1),
     { key: 'folders', label: 'Folders', icon: null, head: true, mt: true, add: () => newFolder(null) },
@@ -240,6 +245,8 @@ function Sidebar({ s, off, dragging, act, cur, place, setPlace, into, field }: {
 
 function Rail({ s, off, act, into, onSearch }: { onSearch: () => void, into: string | null, s: State, off: boolean, act: RowActions }) {
   const bots = useHasBots(s.auth)
+  const today = useToday()
+  const due = useMemo(() => dueNow(s.doc, today).length, [s.doc, today])
   const [pop, setPop] = useState<{ kind: 'inbox' | 'folders' | 'tags', x: number, y: number } | null>(null)
   // beside the icon it belongs to; the mousedown stops here, or the menu closes and the click opens it again
   const opens = (kind: 'inbox' | 'folders' | 'tags', label: string, d: LucideIcon, on: boolean) => (
@@ -268,6 +275,7 @@ function Rail({ s, off, act, into, onSearch }: { onSearch: () => void, into: str
       <div style={{ height: 6 }} />
       {btn('New note', Plus, false, () => act.add(into))}
       <div style={{ height: 8 }} />
+      {(due > 0 || v.kind === 'due') && btn('Due', P.week, v.kind === 'due', () => setView({ kind: 'due' }))}
       {opens('inbox', 'Inbox', Inbox, v.kind === 'notes' && v.only === 'inbox')}
       {opens('folders', 'Folders', P.folder, v.kind === 'notes' && !!v.folder)}
       {opens('tags', 'Tags', P.tag, v.kind === 'notes' && !!v.tag)}
@@ -504,7 +512,7 @@ function HistoryBox({ note, onClose }: { note: Note, onClose: () => void }) {
 }
 
 /* ---------- the open note ---------- */
-function NoteSheet({ s, note, find, focusRef, onBack }: { s: State, note: Note, find: { q: string } | null, focusRef: React.MutableRefObject<((end?: boolean) => void) | null>, onBack?: () => void }) {
+function NoteSheet({ s, note, find, focusRef, onBack }: { s: State, note: Note, find: { q: string, line?: number } | null, focusRef: React.MutableRefObject<((end?: boolean) => void) | null>, onBack?: () => void }) {
   const [draft, setDraft] = useState('')
   const [tagging, setTagging] = useState(false)
   const [hist, setHist] = useState(false)
@@ -933,7 +941,7 @@ export default function App() {
   const keepReading = useRef(false)
   useEffect(() => { setDrawer(false); setReading(keepReading.current); keepReading.current = false }, [s.view])
   // the search a note was opened by, kept once the field is cleared: the note opens at what was found
-  const [opened, setOpened] = useState<{ id: string, q: string } | null>(null)
+  const [opened, setOpened] = useState<{ id: string, q: string, line?: number } | null>(null)
   const openNote = (id: string, q = getState().q) => { select(id); setReading(true); setOpened(q.trim() ? { id, q } : null) }
   const goNote = (id: string, folder: string | null) => { keepReading.current = true; setView(folder ? { kind: 'notes', folder, tag: null } : { kind: 'notes', folder: null, tag: null, only: 'inbox' }); select(id) }
   /* New makes the note at once, in the folder open in the sidebar, with the cursor in its title.
@@ -1108,6 +1116,11 @@ export default function App() {
                 : !narrow && <section className="sheet"><div className="plain"><div><h1>No note open</h1><p><button type="button" className="btn" onClick={() => rowAct.add(into)}>New note</button></p></div></div></section>}
             </>
           )}
+          {v.kind === 'due' && <DueSheet s={s} go={({ note, line }) => {
+            goNote(note.id, homeless(s.doc)(note) ? null : note.folder); setReading(true)
+            // at its line, counted without the title above the text
+            setOpened(line === null ? null : { id: note.id, q: '', line: line - (note.body.split('\n').length - textOf(note).split('\n').length) })
+          }} />}
           {v.kind === 'subs' && <SubsSheet s={s} />}
           {v.kind === 'trash' && <TrashSheet s={s} go={(id) => { const n = s.doc.notes.find((x) => x.id === id); goNote(id, n && !homeless(s.doc)(n) ? n.folder : null); setReading(true) }} />}
           {v.kind === 'settings' && <SettingsSheet s={s} />}

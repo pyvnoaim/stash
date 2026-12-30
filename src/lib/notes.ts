@@ -177,6 +177,19 @@ export function followLinks<D extends Places>(before: Places, after: D): D {
   return moved ? { ...after, notes } : after
 }
 
+const DATE = /@(\d{4}-\d{2}-\d{2})/
+/** The open tasks in a note's text: every unticked checkbox, and every bullet with a date, but nothing in a code block. `line` counts from 0. */
+export function tasksIn(body: string) {
+  let code = false
+  return body.split(/\r?\n/).flatMap((l, line) => {
+    if (/^\s*```/.test(l)) code = !code
+    // a checkbox is only ever `- [ ]`; a bullet may be a `*`, as in the editor
+    const m = code ? null : l.match(/^\s*(?:- (?!\[[xX]\] )(?:(\[ \]) )?|\* (?!\[[xX]\] ))(.*)$/)
+    const due = m?.[2].match(DATE)?.[1] ?? null
+    return m && (m[1] || due) ? [{ line, text: m[2].replace(DATE, '').trim(), due }] : []
+  })
+}
+
 /** A task line with its date set to `due` (in place of the one it has, else at the end), or taken away. */
 export const withDue = (line: string, due: string | null) => {
   const at = /@\d{4}-\d{2}-\d{2}/

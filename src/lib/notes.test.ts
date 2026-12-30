@@ -1,6 +1,6 @@
 // npm test — the Stash 7 → 8 migration: nothing may go missing on the way over
 import assert from 'node:assert/strict'
-import { addLines, hits, account, followLinks, linker, mentionIn, migrate, nearestColor, resolveDay, tagsOf, titleOf, withDue } from './notes.ts'
+import { addLines, hits, account, followLinks, linker, mentionIn, migrate, nearestColor, resolveDay, tagsOf, tasksIn, titleOf, withDue } from './notes.ts'
 
 const item = (p: Record<string, unknown>) => ({
   id: 'i', type: 'idea', text: 'x', note: '', pid: null, due: null, at: null, repeat: null,
@@ -123,7 +123,14 @@ assert.equal(resolveDay('31.02', '2026-12-01'), null)
   assert.equal(text(u, { ...u, notes: u.notes.map((n) => (n === bin ? { ...bin, folder: null } : n)) }), u.notes[0].body)
 }
 
-// a task's date, set from the Tasks page: replaced where it stands, added at the end, or taken away
+// open tasks: checkboxes, and bullets once they have a date; never a ticked one or plain text
+assert.deepEqual(tasksIn('# t\n- a\n- b @2026-12-04\n  - [ ] c\n- [x] d @2026-12-04\n- [ ] e @2026-12-05 f\ntext @2026-12-04'),
+  [{ line: 2, text: 'b', due: '2026-12-04' }, { line: 3, text: 'c', due: null }, { line: 5, text: 'e  f', due: '2026-12-05' }])
+// a pasted `*` list and Windows line ends count, a code block does not
+assert.deepEqual(tasksIn('# t\r\n* a @2026-12-04\r\n```\r\n- b @2026-12-04\r\n```\r\n- [ ] c @2026-12-05\r\n'),
+  [{ line: 1, text: 'a', due: '2026-12-04' }, { line: 5, text: 'c', due: '2026-12-05' }])
+
+// a task's date, set from the Due page: replaced where it stands, added at the end, or taken away
 assert.equal(withDue('- [ ] call @2026-12-01 about it', '2026-12-06'), '- [ ] call @2026-12-06 about it')
 assert.equal(withDue('- [ ] call ', '2026-12-06'), '- [ ] call @2026-12-06')
 assert.equal(withDue('- [ ] call @2026-12-01 about it', null), '- [ ] call about it')

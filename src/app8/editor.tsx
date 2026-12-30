@@ -9,11 +9,11 @@ import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { Bold, CornerUpRight, Heading, Link2, List, ListChecks, type LucideIcon } from 'lucide-react'
-import { EditorState, Prec, RangeSetBuilder, StateEffect, StateField, type Range } from '@codemirror/state'
+import { EditorState, Prec, RangeSetBuilder, StateEffect, StateField, type Range, type Text } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder, showTooltip, type DecorationSet, type Tooltip, type ViewUpdate } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { resolveDay } from '../lib/notes.ts'
-import { BARE_URL, boldSpan, changed, found, indent, indentOf, linkSpan, linkTo, markLen, setKind, urlCuts, withChildren, wordsIn, type LineKind } from '../lib/format.ts'
+import { BARE_URL, boldSpan, changed, found, indent, indentOf, linkSpan, linkTo, markLen, plain, setKind, urlCuts, withChildren, wordsIn, type LineKind } from '../lib/format.ts'
 import { mac, readClips } from './mac.ts'
 import { english } from './english.ts'
 import { bucket, dayLabel, factsOf, folderPath, getState, linker, live, titleOf, toast, uploadPicture } from './store.ts'
@@ -615,11 +615,18 @@ function pasteLink(e: ClipboardEvent, v: EditorView) {
   return true
 }
 
+interface Find { q: string, line?: number }
+function foundIn(doc: Text, f: Find): ReturnType<typeof found> {
+  if (f.line === undefined) return found(doc.toString(), f.q)
+  if (f.line < 0 || f.line >= doc.lines) return { at: [], first: -1 }
+  const l = doc.line(f.line + 1), from = l.from + l.text.length - plain(l.text).length
+  return { at: from < l.to ? [[from, l.to]] : [], first: from }
+}
 export function Editor({ id, text, find, onChange, onLink, onTag, onDate, onMove, focusRef }: {
   id: string
   text: string
-  /** the search it is shown for: its words are marked, and the best line scrolled to. A new object asks again. */
-  find: { q: string } | null
+  /** the search it is shown for: its words are marked, and the best line scrolled to. Or a line of the text, from the Due page. A new object asks again. */
+  find: Find | null
   onChange: (text: string) => void
   onLink: (title: string) => void
   onTag: (tag: string) => void
@@ -686,7 +693,7 @@ export function Editor({ id, text, find, onChange, onLink, onTag, onDate, onMove
     if (focusRef) focusRef.current = (end?: boolean) => {
       v.focus()
       // opened by a search: the cursor goes to what was found
-      const hit = findRef.current ? found(v.state.doc.toString(), findRef.current.q).first : -1
+      const hit = findRef.current ? foundIn(v.state.doc, findRef.current).first : -1
       v.dispatch({ selection: { anchor: end ? v.state.doc.length : Math.max(0, hit) } })
     }
     return () => { el.removeEventListener('chip', chip); removeEventListener('mouseup', up); up(); v.destroy(); view.current = null }
@@ -706,7 +713,7 @@ export function Editor({ id, text, find, onChange, onLink, onTag, onDate, onMove
   useEffect(() => {
     const v = view.current
     if (!v) return
-    const f = find ? found(v.state.doc.toString(), find.q) : { at: [], first: -1 }
+    const f = find ? foundIn(v.state.doc, find) : { at: [], first: -1 }
     v.dispatch({ effects: [findFx.of(f.at), ...(f.first >= 0 ? [EditorView.scrollIntoView(f.first, { y: 'nearest', yMargin: 160 })] : [])] })
   }, [id, find])
 

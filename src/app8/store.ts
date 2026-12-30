@@ -6,13 +6,13 @@
 import { useSyncExternalStore } from 'react'
 import { fold, plain } from '../lib/format.ts'
 import { unimport } from '../lib/merge.ts'
-import { addLines, FOLDER_COLORS, folderPath, followLinks, hits, linker, takeLines, mentionIn, migrate, nearestColor, pathOf, tagsOf, titleOf, type Doc, type Folder, type Note } from '../lib/notes.ts'
+import { addLines, FOLDER_COLORS, folderPath, followLinks, hits, linker, takeLines, mentionIn, migrate, nearestColor, pathOf, resolveDay, tagsOf, tasksIn, titleOf, withDue, type Doc, type Folder, type Note } from '../lib/notes.ts'
 
 export type { Doc, Folder, Note }
 export { FOLDER_COLORS, folderPath, linker, pathOf, tagsOf, titleOf }
 
 export type View = { kind: 'notes', folder: string | null, tag: string | null, /** Inbox: no folder yet. */ only?: 'inbox' }
-  | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' } | { kind: 'clips' } | { kind: 'writing' } | { kind: 'bots' } | { kind: 'agents' }
+  | { kind: 'due' } | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' } | { kind: 'clips' } | { kind: 'writing' } | { kind: 'bots' } | { kind: 'agents' }
 
 export interface Ui {
   theme: 'system' | 'light' | 'dark'
@@ -61,7 +61,7 @@ function startAt(doc: Doc): { view: View, sel: string | null } {
   const v = at.view
   const inApp = !!(window as { webkit?: { messageHandlers?: { stash?: unknown } } }).webkit?.messageHandlers?.stash
   // by name: a page an older version saved (Focus, Waiting, Graph) may be gone
-  const ok = v && ['notes', 'subs', 'trash', 'settings', 'clips', 'writing', 'bots', 'agents'].includes(v.kind)
+  const ok = v && ['notes', 'due', 'subs', 'trash', 'settings', 'clips', 'writing', 'bots', 'agents'].includes(v.kind)
     && (v.kind !== 'notes' || !v.only || v.only === 'inbox')
     && (v.kind !== 'notes' || !v.folder || doc.folders.some((f) => f.id === v.folder))
     && ((v.kind !== 'clips' && v.kind !== 'writing' && v.kind !== 'agents') || inApp)
@@ -178,7 +178,7 @@ const DATE = /@(\d{4}-\d{2}-\d{2})/
 /* What a note says about itself (its open tasks, tags, [[links]] and list preview), worked out once
    per version of the note. A note object only changes when the note does, so typing in one note
    re-reads that note alone instead of every note on every keystroke. */
-export interface Facts { tasks: { line: number, text: string, due: string | null }[], /** ticked checkboxes */ done: number, tags: string[], links: string[], preview: string, /** for search */ lower: string }
+export interface Facts { tasks: { line: number, text: string, due: string | null }[], /** ticked checkboxes */ done: number, tags: string[], links: string[], preview: string, /** for search */ lower: string, /** checkboxes and bullets with a date */ dated: { line: number, text: string, due: string | null }[] }
 const facts = new WeakMap<Note, Facts>()
 export function factsOf(n: Note): Facts {
   let f = facts.get(n)
@@ -200,6 +200,7 @@ export function factsOf(n: Note): Facts {
     tags: tagsOf(n.body),
     links: [...n.body.matchAll(/\[\[([^\]]+)\]\]/g)].map((m) => m[1].toLowerCase()),
     lower: n.body.toLowerCase(),
+    dated: tasksIn(n.body).filter((t) => t.due),
     preview: first ? plain(first) : '',
   }
   facts.set(n, f)
@@ -222,6 +223,14 @@ function weekEnd(today: string) {
   }
   return weekEndIs
 }
+/** Something late or due today: a line of a note, or with `line` null the note itself. */
+export interface Due { note: Note, line: number | null, text: string, due: string }
+/** The oldest first. Not from a note that is done or waiting on someone, as in Claude's Focus. */
+export const dueNow = (d: Doc, today = TODAY()): Due[] => live(d).filter((n) => !n.done && !n.waiting).flatMap((note) => [
+  ...(note.due ? [{ note, line: null, text: titleOf(note), due: note.due }] : []),
+  ...factsOf(note).dated.map((t) => ({ note, line: t.line, text: plain(t.text), due: t.due! })),
+  // a day that does not exist (@2025-99-99) is no date, and naming it would throw
+]).filter((t) => t.due <= today && resolveDay(t.due)).sort((a, b) => a.due.localeCompare(b.due))
 export const dayLabel = (iso: string, today = TODAY()) => {
   if (iso === today) return 'Today'
   const t = new Date(today + 'T12:00:00'); t.setDate(t.getDate() + 1)
@@ -314,6 +323,21 @@ export const setTitle = (id: string, title: string) => withNote(id, (n) => {
   return { ...n, body: '# ' + title + rest, edited: now() }
 })
 export const setDue = (id: string, due: string | null) => withNote(id, (n) => ({ ...n, due, edited: now() }))
+/** Another day for what is on the Due page, with Undo. */
+export function moveDue({ note, line, due }: Due, to: string) {
+  const said = `Moved to ${dayLabel(to)}`
+  if (line === null) {
+    setDue(note.id, to)
+    toast(said, () => {
+      if (state.doc.notes.find((n) => n.id === note.id)?.due !== to) { toast('Changed since then, so not undone.'); return }
+      setDue(note.id, due); closeToast()
+    })
+    return
+  }
+  const body = note.body.split('\n').map((l, i) => (i === line ? withDue(l, to) : l)).join('\n')
+  setBody(note.id, body)
+  toast(said, undoBodies(new Map([[note.id, [note.body, body]]])))
+}
 export const setDone = (id: string, on: boolean) => withNote(id, ({ done: _, ...n }) => ({ ...n, ...(on && { done: now() }), edited: now() }))
 
 export function toast(text: string, undo?: () => void, opts: { label?: string, stay?: boolean } = {}) {

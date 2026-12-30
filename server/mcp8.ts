@@ -6,7 +6,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { fold } from '../src/lib/format.ts'
-import { addLines, focusOf, followLinks, hits, resolveDay, tagsOf, titleOf, type Folder, type Note } from '../src/lib/notes.ts'
+import { addLines, focusOf, followLinks, hits, resolveDay, tagsOf, tasksIn, titleOf, type Folder, type Note } from '../src/lib/notes.ts'
 
 type Api = (path: string, init?: RequestInit) => Promise<Response>
 interface Rec { kind: 'note' | 'folder' | 'sub', id: string, seq: number, data: any }
@@ -14,7 +14,6 @@ type NoteRec = Rec & { data: Note }
 
 const READS = { readOnlyHint: true, destructiveHint: false, idempotentHint: true }
 const str = { type: 'string' }
-const DATE_RE = /@(\d{4}-\d{2}-\d{2})/
 
 const localToday = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
 
@@ -117,12 +116,8 @@ export function tools8(api: Api) {
   /** Every open checkbox, every bullet with a date, and every note with a date or a star. */
   function tasks(d: Pulled) {
     const rows = d.notes.filter((n) => !n.data.deletedAt && !n.data.done && !n.data.waiting).flatMap((n) => {
-      const out = n.data.body.split('\n').flatMap((l: string, i: number) => {
-        const m = l.match(/^\s*- (?!\[[xX]\] )(?:(\[ \]) )?(.*)$/)?.slice(1)
-        const due = m?.[1].match(DATE_RE)?.[1] ?? null
-        if (!m || !(m[0] || due)) return []
-        return [{ text: m[1].replace(DATE_RE, '').trim(), due, note: titleOf(n.data), noteId: n.id, line: i + 1 }]
-      })
+      const out: { text: string, due: string | null, note: string, noteId: string, line: number, star?: true }[] =
+        tasksIn(n.data.body).map((t) => ({ text: t.text, due: t.due, note: titleOf(n.data), noteId: n.id, line: t.line + 1 }))
       if (n.data.due || n.data.star) out.push({ text: titleOf(n.data) + ' (the note itself)', due: n.data.due, note: titleOf(n.data), noteId: n.id, line: 1, ...(n.data.star && { star: true }) })
       return out
     })
