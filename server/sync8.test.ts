@@ -139,3 +139,13 @@ assert.equal(s.live(2), false)
   assert.throws(() => backupKey('short'))
   assert.equal(backupKey(''), null)
 }
+
+// a folder's canvas: cards moved on two devices from the same base both keep their new place; tidied up by the newer write, they all go
+{
+  const put = (base: number | null, board: unknown) => s.push(1, [{ kind: 'folder', id: 'cv', base, data: { id: 'cv', name: 'kova', parent: null, color: null, board } }]).records[0]
+  const start = put(null, { a: [0, 0, 300], b: [324, 0, 300] })
+  put(start.seq, { a: [0, 0, 300], b: [648, 0, 300] })
+  const both = put(start.seq, { a: [0, 96, 300], b: [324, 0, 300] })
+  assert.deepEqual(both.data!.board, { a: [0, 96, 300], b: [648, 0, 300] })
+  assert.equal(put(both.seq, null).data!.board, null)
+}

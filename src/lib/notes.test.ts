@@ -1,6 +1,6 @@
 // npm test — the Stash 7 → 8 migration: nothing may go missing on the way over
 import assert from 'node:assert/strict'
-import { addLines, hits, account, followLinks, linker, mentionIn, migrate, nearestColor, resolveDay, tagsOf, tasksIn, titleOf, withDue } from './notes.ts'
+import { addLines, cutPoint, hits, account, followLinks, linker, mentionIn, migrate, nearestColor, pointList, pointsIn, putPoint, resolveDay, tagsOf, tasksIn, titleOf, withDue } from './notes.ts'
 
 const item = (p: Record<string, unknown>) => ({
   id: 'i', type: 'idea', text: 'x', note: '', pid: null, due: null, at: null, repeat: null,
@@ -173,3 +173,24 @@ assert.equal(addLines('# t\n\n- a\n\n```\nnpm ci\n# install\n```\n', 'b'), '# t\
 assert.equal(hits('kova ideas', '# ideas\n\n- a', 'Projects / kova'), 2)
 assert.equal(hits('pointer kova', '# ideas\n\n- Mouse Pointer', 'Projects / kova'), 1)
 assert.equal(hits('kova stripe', '# ideas\n\n- a', 'Projects / kova'), 0)
+
+// the points left in a list
+assert.equal(pointsIn('# todo\n\n- one\n  - under it\n* two\n- [ ] three\n- [x] done\n1. four\n- [[link]]\n'), 5)
+assert.equal(pointsIn('# todo\r\n\r\n- \r\n- [ ] \r\n- [x] done\r\ntext\r\n---\r\n'), 0)
+assert.equal(pointsIn('# todo\n```\n- in code\n```\n'), 0)
+// a point goes with what is under it, and lands between the others or starts the list
+const list = '# todo\n\n- one\n  - under it\n- [ ] two\n- [x] done\n\n#tag\n'
+assert.deepEqual(pointList(list).map((p) => [p.line, p.end, p.text, p.box]), [[2, 4, 'one', false], [4, 5, 'two', true]])
+assert.deepEqual(cutPoint(list, 0), { text: '- one\n  - under it', body: '# todo\n\n- [ ] two\n- [x] done\n\n#tag\n' })
+assert.deepEqual(cutPoint(list, 9), { text: '', body: list })
+assert.equal(putPoint(list, '- new', 1), '# todo\n\n- one\n  - under it\n- new\n- [ ] two\n- [x] done\n\n#tag\n')
+assert.equal(putPoint(list, '- new', 2), '# todo\n\n- one\n  - under it\n- [ ] two\n- new\n- [x] done\n\n#tag\n')
+assert.equal(putPoint('# ideas\n\n', '- new', 0).trimEnd(), '# ideas\n\n- new')
+// a code block or text after a blank line, under a point, goes with it
+const code = '# todo\n\n- a\n  ```\n  x\n\n  y\n  ```\n\n  more\n- b\n'
+assert.deepEqual(cutPoint(code, 0), { text: '- a\n  ```\n  x\n\n  y\n  ```\n\n  more', body: '# todo\n\n- b\n' })
+// and is put into an empty list just as it was
+assert.equal(putPoint('# ideas\n', cutPoint(code, 0).text, 0), '# ideas\n\n- a\n  ```\n  x\n\n  y\n  ```\n\n  more\n')
+// the end of a section is its end, not the start of the next; the title is no point
+assert.equal(putPoint('# t\n\n- a\n\n## Later\n\n- b\n', '- n', 1), '# t\n\n- a\n- n\n\n## Later\n\n- b\n')
+assert.equal(putPoint('1. Plan\n\n- a\n', '- b', 0), '1. Plan\n\n- b\n- a\n')

@@ -123,7 +123,12 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 @media (hover: hover) { .nav:hover { background: var(--hover); color: var(--fg); } }
 .nav.on { background: var(--hover); color: var(--fg); }
 .nav.head { cursor: default; font-size: 12px; }
-.nav.open { color: var(--fg); }
+.nav.open, .row.fold-top .nav { color: var(--fg); }
+.row.fold-top .nav .one { font-weight: 600; }
+.side .row.fold-gap { margin-top: 8px; }
+.nav .dot { position: absolute; top: 12px; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.nav .chev { display: flex; margin-left: auto; transition: transform 240ms var(--ease); }
+.nav.open .chev { transform: rotate(90deg); }
 @media (hover: hover) { .nav.head:hover { background: transparent; } }
 .nav .n { transition: opacity 240ms var(--ease); }
 /* the + takes the count's place */
@@ -149,16 +154,10 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 .side .row { height: 30px; }
 .side .row { display: flex; align-items: center; }  /* centres the button; a flex box also keeps margins from collapsing */
 .side > * { flex-shrink: 0; }
-/* a folder's notes slide open and shut: 0fr to 1fr is their own height, whatever it is */
+/* the folders with nothing open slide open and shut: 0fr to 1fr is their own height, whatever it is */
 .kids { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 280ms var(--ease), opacity 200ms var(--ease); }
 .kids.open { grid-template-rows: 1fr; opacity: 1; }
 .kids > div { min-height: 0; overflow: hidden; }
-.row.todo { gap: 10px; border-radius: 9px; color: var(--muted); cursor: text; }
-.row.todo svg { flex: none; opacity: 0.85; }
-.row.todo input { flex: 1; min-width: 0; height: 28px; margin-right: 8px; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; font-size: 14px; outline: none; }
-.row.todo input::placeholder { color: var(--muted); }
-.row.todo:focus-within { box-shadow: inset 0 0 0 1px var(--acc); }
-@media (hover: none) { .row.todo input { font-size: 16px; } }  /* under 16px an iPhone zooms in on focus */
 .side .nav { height: 28px; }  /* 2px short of the 30px row: a gap, so a selected row and a hovered one never touch */
 .side .row.gap { height: 40px; padding-top: 10px; margin-top: 0; }
 .side .row.gap .add { top: 15px; }
@@ -447,7 +446,6 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 .menu .lab { padding: 6px 8px 4px; color: var(--muted); font-size: 12px; font-weight: 500; }
 
 /* ---------- narrow: a phone, or a window dragged small ---------- */
-.back { display: none; }
 .small .top { display: flex; padding-top: env(safe-area-inset-top); height: calc(52px + env(safe-area-inset-top)); }
 .small .top .brand { flex: none; width: auto; padding-right: 0; }
 .small .body { padding: 0 6px calc(6px + env(safe-area-inset-bottom)); }
@@ -461,7 +459,7 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 .small .page:not(.reading) .sheet.note { display: none; }
 .small .page.reading .list { display: none; }
 .small .sheet-scroll { padding: 16px 18px 24px; }
-.small .back { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 12px -6px; height: 32px; padding: 0 10px 0 4px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-size: 15px; cursor: pointer; }
+.back { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; margin: 0 0 12px -8px; height: 32px; padding: 0 10px 0 4px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-size: 15px; cursor: pointer; }
 .small .title { font-size: calc(26px * var(--text, 1)); }
 .small .item { padding: 10px 12px; }
 .small .keys { display: none; }
@@ -795,3 +793,66 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 @keyframes ag-bob { from { transform: translateY(-2px); } to { transform: translateY(2px); } }
 @keyframes ag-wave { from { transform: translateY(-4px); } to { transform: translateY(-15px); } }
 @keyframes ag-halo { to { opacity: 0.45; } }
+
+/* a folder's canvas (board.tsx) */
+:root, [data-theme='dark'] { --board: oklch(17% 0.007 264.3); --paper: oklch(22.4% 0.009 264.3); --dots: oklch(27.5% 0.01 264.3);
+  --paper-edge: inset 0 1px 0 oklch(100% 0 0 / 0.07), inset 0 0 0 1px oklch(100% 0 0 / 0.07), 0 1px 2px oklch(0% 0 0 / 0.4), 0 6px 16px oklch(0% 0 0 / 0.22);
+  --lift: inset 0 1px 0 oklch(100% 0 0 / 0.12), inset 0 0 0 1px oklch(100% 0 0 / 0.12), 0 4px 10px oklch(0% 0 0 / 0.35), 0 28px 56px oklch(0% 0 0 / 0.55); }
+[data-theme='light'] { --board: oklch(97.9% 0.002 264.5); --paper: oklch(100% 0 0); --dots: oklch(88.5% 0.007 264.5);
+  --paper-edge: 0 0 0 1px oklch(20% 0.04 264 / 0.08), 0 1px 2px oklch(20% 0.04 264 / 0.05), 0 5px 14px oklch(20% 0.04 264 / 0.05);
+  --lift: 0 0 0 1px oklch(20% 0.04 264 / 0.09), 0 4px 10px oklch(20% 0.04 264 / 0.08), 0 28px 56px oklch(20% 0.04 264 / 0.18); }
+.board { position: relative; overflow: hidden; background: var(--board); touch-action: none; user-select: none; -webkit-user-select: none; }
+.board.pan, .board.pan * { cursor: grabbing; }
+/* drawn a tile larger than the canvas and moved by less than one: never painted again while it moves */
+.bd-dots { position: absolute; inset: -60px; background: radial-gradient(var(--dots) 1px, transparent 1.25px) 60px 60px; }
+.bd-under { position: absolute; inset: 0; pointer-events: none; }
+/* the dots run up under the title; only the cards fade out below it */
+.bd-under.fade { -webkit-mask-image: linear-gradient(transparent 66px, #000 88px); mask-image: linear-gradient(transparent 66px, #000 88px); }
+.bd-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+.board.glide :is(.bd-world, .bd-dots) { transition: transform 320ms cubic-bezier(0.2, 0.9, 0.25, 1); }
+.bd-old { position: absolute; z-index: 1; overflow: hidden; border-radius: 16px; }
+.bd-card { position: absolute; left: 0; top: 0; pointer-events: auto; }
+.board.ready .bd-card { transition: transform 320ms cubic-bezier(0.22, 0.8, 0.2, 1); }
+.board .bd-card:is(.held, .sized) { z-index: 2; transition: none; }
+.bd-card.held { will-change: transform; } .bd-card.out { opacity: 0; }
+.bd-in { position: relative; padding: 15px 18px 14px; border-radius: 16px; background: var(--paper); box-shadow: var(--paper-edge); font-size: 14px; line-height: 22px; cursor: pointer; transition: transform 200ms var(--ease), box-shadow 200ms var(--ease); }
+.held .bd-in { transform: scale(1.02); box-shadow: var(--lift); cursor: grabbing; }
+.bd-t { display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; margin: 0 0 6px; padding: 0; border: 0; background: none; font-size: 15px; font-weight: 600; text-align: left; cursor: inherit; }
+.bd-t > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-t small { font-size: 13px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+.bd-t svg { flex: none; margin-left: auto; color: var(--muted); opacity: 0; transition: opacity 140ms; }
+.bd-in p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; margin: 0; padding: 0 0 2px; color: color-mix(in oklab, var(--fg) 78%, transparent); overflow-wrap: anywhere; }
+.bd-in p.h { padding-top: 6px; color: var(--fg); font-weight: 600; } .bd-in p.sub { margin-left: 34px; color: var(--muted); font-size: 13px; } .bd-in p.more { padding-top: 4px; color: var(--muted); font-size: 13px; }
+.bd-in img { display: block; width: 100%; height: 140px; margin: 6px 0; border-radius: 9px; object-fit: cover; }
+.bd-p { display: flex; align-items: flex-start; min-height: 30px; margin: 0 -8px; border-radius: 8px; }
+.bd-p > span { min-width: 0; padding: 4px 8px 4px 0; overflow-wrap: anywhere; } .bd-p em { margin-left: 8px; color: var(--muted); font-size: 12px; font-style: normal; } .bd-p em.late { color: var(--red); }
+.bd-p.slot { background: var(--hover); }
+.bd-dot { flex: none; display: grid; place-items: center; width: 24px; height: 30px; margin-right: 3px; padding: 0; border: 0; border-radius: 8px; background: none; cursor: pointer; }
+.bd-dot i { display: grid; place-items: center; width: 14px; height: 14px; border: 1.5px solid transparent; border-radius: 50%; transition: border-color 120ms, background-color 120ms; }
+.bd-dot i > * { grid-area: 1 / 1; } .bd-dot i::before { content: ''; grid-area: 1 / 1; width: 5px; height: 5px; border-radius: 50%; background: var(--muted); }
+.bd-dot svg { opacity: 0; color: var(--ink); } .bd-dot.box i { border-color: color-mix(in oklab, var(--fg) 28%, transparent); border-radius: 4px; } .bd-dot.box i::before, .bd-dot:focus-visible i::before, .bd-dot:active i::before, .fin .bd-dot i::before { opacity: 0; }
+.bd-dot:focus-visible i { border-color: var(--muted); }
+.bd-card .fin .bd-dot i, .bd-card .bd-dot:active i { border-color: var(--acc); background: var(--acc); } .bd-card .fin svg { opacity: 1; }
+.bd-in input { display: block; width: 100%; height: 30px; padding: 0 0 0 19px; border: 0; outline: none; background: none; cursor: text; user-select: text; -webkit-user-select: text; }
+.bd-in input::placeholder { color: var(--muted); }
+.bd-grip { position: absolute; top: 12px; bottom: 12px; right: -6px; display: grid; place-items: center; width: 12px; cursor: ew-resize; } .bd-grip::after { content: ''; width: 4px; height: 28px; max-height: 60%; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity 140ms; } .sized .bd-grip::after { opacity: 1; }
+@media (hover: hover) {
+  .board:not(.busy) .bd-in:hover .bd-t svg, .bd-grip:hover::after { opacity: 1; }
+  .board:not(.busy) .bd-p:hover { background: var(--hover); } .board:not(.busy) .bd-p:hover .bd-dot i { border-color: var(--muted); } .board:not(.busy) .bd-p:hover .bd-dot i::before { opacity: 0; } .board:not(.busy) .bd-p .bd-dot:hover i { border-color: var(--acc); background-color: var(--acc); }
+}
+.bd-head { position: absolute; z-index: 3; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 10px; padding: 24px 28px 0; pointer-events: none; }
+.bd-head h1 { flex: 1; margin: 0; font: 600 26px/34px var(--display); font-stretch: 114%; letter-spacing: -0.015em; }
+.bd-head .btn { display: inline-flex; align-items: center; gap: 8px; background: var(--paper); pointer-events: auto; } .board [hidden] { display: none; }
+.bd-zoom { position: absolute; z-index: 3; right: 20px; bottom: 20px; display: flex; border-radius: 10px; background: var(--paper); box-shadow: var(--edge); }
+.bd-zoom button { display: grid; place-items: center; min-width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer; } .bd-zoom button[title] { min-width: 52px; }
+@media (hover: hover) { .bd-zoom button:hover { background: var(--hover); color: var(--fg); } .bd-head .btn:hover { background: color-mix(in oklab, var(--fg) 5%, var(--paper)); } }
+.bd-back { position: absolute; z-index: 3; left: 50%; bottom: 20px; height: 38px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--pop); box-shadow: var(--pop-edge); font-weight: 600; white-space: nowrap; transform: translateX(-50%); cursor: pointer; }
+.bd-none { position: absolute; inset: 0; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 8px; pointer-events: none; } .bd-none p { flex-basis: 100%; margin: 0 0 6px; color: var(--muted); text-align: center; } .bd-none .btn { pointer-events: auto; }
+.bd-ghost { position: fixed; z-index: 30; left: 0; top: 0; max-width: 280px; padding: 8px 14px; border-radius: 11px; background: var(--pop); box-shadow: var(--lift); font-size: 14px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+/* a card grows into its page: the box clips what is in it rather than stretching it */
+::view-transition-group(note), ::view-transition-group(note-title) { animation-duration: 360ms; animation-timing-function: cubic-bezier(0.22, 0.9, 0.25, 1); }
+::view-transition-group(note) { overflow: clip; border-radius: 16px; }
+::view-transition-old(note), ::view-transition-new(note) { width: auto; height: auto; animation-duration: 240ms; }
+/* the page's title is as wide as the page: sized by its height, so the words grow and are not stretched */
+::view-transition-old(note-title), ::view-transition-new(note-title) { width: auto; height: 100%; animation-duration: 240ms; }
+@media (prefers-reduced-motion: reduce) { .board .bd-card, .bd-in, .board.glide :is(.bd-world, .bd-dots) { transition: none; } }

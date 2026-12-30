@@ -129,6 +129,11 @@ export function mergeFields(base: Record<string, unknown> | null, ours: Record<s
       clash ||= m.clash
       continue
     }
+    // where cards lie on a folder's canvas: one device's moves do not take back another's
+    if (k === 'board' && ours.board && theirs.board) {
+      out.board = mergeFields((base.board ?? {}) as Record<string, unknown>, ours.board as Record<string, unknown>, theirs.board as Record<string, unknown>).data
+      continue
+    }
     const v = same(theirs[k], base[k]) ? ours[k] : theirs[k]
     // every write moves `edited`: two of them are no disagreement
     if (k !== 'edited' && !same(theirs[k], base[k]) && !same(ours[k], base[k]) && !same(ours[k], theirs[k])) clash = true

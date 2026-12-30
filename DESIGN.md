@@ -1,7 +1,7 @@
 # Stash design
 
 Stash 8 is a notes app for one person: minimal, fast, worked from the keyboard. One screen does the
-work: the sidebar with the search field, the folders and the open one's notes, and the open note beside it.
+work: the sidebar with the search field and the folders, and beside it the open folder's canvas or the open note.
 The look follows Aster loosely (`~/dev/aster`): ink ground, one accent, Funnel Sans for text and
 Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS on tokens in `src/app8/app.css`.
 
@@ -19,7 +19,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   hairline edge, see-through, so it reads apart from the sidebar. Only sheets are solid.
 - One accent (`--acc`, citron): focus, a ticked checkbox (and the list's bar of them), the caret, a selected picture. Nothing else.
 - Folder colours (`--f-red`…, eight clear ones, set per theme) are the one exception, and only as a
-  mark: the folder's icon (sidebar, the note list's rows, the note's Folder chip). Never a fill or a text colour. A sub-folder without its own
+  mark: the folder's dot in the sidebar, its icon elsewhere (the note list's rows, the note's Folder chip). Never a fill or a text colour. A sub-folder without its own
   takes its parent's. Picked from the folder's right-click menu.
 - Subscription tiles are the other: a filled square in the brand's colour with its logo, or else in the subscription's own with a white picture, and its slice or bar in Costs and Year.
 - `--red` is a passed date, a delete or a loss.
@@ -37,17 +37,24 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 - **New** (first in the sidebar, "New in kova"; a phone has it over its list too): makes an empty note at once, in
   the folder open in the sidebar, with the cursor in its title. No box, nothing to choose first: the Folder
   chip under the title moves it. A folder's + makes one in that folder. Left empty, it is gone again.
-- **Sidebar**: Inbox (notes without a folder) right under Search and New (Due between them when something is), then every folder, always, a sub-folder
-  indented under its parent, each with its count. A click on a folder opens its notes right under it, `todo` and `ideas`
-  first and the rest by title, and closes the one that was open: one at a time, so the list stays short
-  and nothing needs a way back. In a folder with a `todo`, the first line
-  under it, "Add to todo", puts what is typed in as a bullet there. No branch lines. It opens the folder of whatever note is open. Finished
-  notes leave it. A folder's … (on hover; on a phone, on the open one) renames, colours
-  or deletes it, and so does a right-click; a double-click renames. An empty folder opens on "New note". Drag a note
-  onto a folder to move it, a folder to reorder it. At the foot: Clipboard, Writing and Agents (Mac app), Bot
+- **Sidebar**: Inbox (notes without a folder) right under Search and New (Due between them when something is), then the folders. One with others in it
+  is a heading over them, bold, without an icon; every other is its name with a dot in its colour. The number is what is left to do in it: the points
+  of its `todo`, and checkboxes and dated points in its other notes. A folder that has notes but nothing left to do waits behind the last row,
+  "6 with nothing open", which also names the heading it belongs to; the open one stays where it was opened until another is, and all of them show while a note is dragged. A click on a folder opens its canvas beside the sidebar; no notes are listed here. The folder on screen is marked, also while a note of it is open. A folder's … (on hover; on a phone, on the open one) renames, colours
+  or deletes it, and so does a right-click; a double-click renames. Drag a card or a search result
+  onto a folder to move the note, a folder to reorder it. At the foot: Clipboard, Writing and Agents (Mac app), Bot
   (the owner), Subscriptions, Trash, Settings.
+- **Canvas** (`board.tsx`, where cards go in `src/lib/board.ts`): a folder is a dotted canvas with its notes as cards, `todo` and `ideas` first. A card shows the note's
+  first ten lines; a click makes it grow into the note's page, and "‹ kova" there shrinks it back into its place. In a list the dot is the button: a click finishes the point (it fills, the line
+  fades, the rest closes up; a checkbox is ticked instead), a drag takes it elsewhere in the list or into another one, its sub-points with it, both with Undo. "Add to todo" at the foot adds a line.
+  Cards are dragged by any other part, wider by their right edge. They always land in line with those around them, a full 24px apart, or on the dots; no lines are ever drawn. The others step aside once,
+  while you drag, when you are well over them, and go back once you have passed; a flick past them moves nothing. A card never put anywhere goes to the first free place in three columns.
+  "Tidy up" (only when something is out of that order) puts all back, without Undo. Dropped on a folder in the sidebar, a card's note moves there.
+  Drag the ground or scroll to move the canvas (it glides, gives a little at the end and springs back; some of the cards always stay in sight), pinch or the buttons at the foot to zoom, the number between them to see everything.
+  Out only until everything shows. If no card is in sight, "Back to your cards" appears. The dots run up behind the title; cards fade out under it. Another folder's canvas comes in as one piece, from the side its row is on.
+  A folder with only folders in it offers those. Places are kept on the folder (`board`) and sync; the Inbox's, and how far you moved and zoomed, stay on the device. While anything moves React draws nothing: one `transform` a frame.
 - **Rail**: closing the sidebar (`⌘\`) lets the page slide over it and leaves 60px of icons: Search, New,
-  Inbox, Folders and Tags on top (the last three open a menu beside their icon; Folders lists the notes too), and at
+  Inbox, Folders and Tags on top (the last two open a menu beside their icon; Folders lists the notes too), and at
   the foot the same pages as the sidebar's, each icon the same size and at the
   same spot as in the sidebar, so nothing moves or grows when it closes.
 - **Note list**: only while searching, for a tag, and as a phone's one column. One flat list, last
@@ -157,5 +164,5 @@ Sentence case. Plain words for what happens ("Delete note", "Moved to Work"). Un
 
 ## Motion
 
-One curve (`--ease`). Hovers 240ms, a folder opening and the last one shutting 280ms together, the sidebar 300–420ms, toasts rise 300ms. Everything respects
-`prefers-reduced-motion`.
+One curve (`--ease`). Hovers 240ms, another folder's canvas 280ms, the sidebar 300–420ms, toasts rise 300ms. A card growing into its page 360ms, one stepping aside 320ms, a point
+finished 420ms. Everything respects `prefers-reduced-motion`.

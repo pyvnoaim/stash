@@ -45,6 +45,8 @@ export interface Folder {
   color: string | null
   /** Its place among its siblings in the sidebar; without one, the order it was made in. */
   order?: number
+  /** Where its notes lie on its canvas and how wide they are, by note id; one that is not here goes to the first free place. */
+  board?: Record<string, [x: number, y: number, w: number]> | null
 }
 
 export interface Doc {
@@ -188,6 +190,41 @@ export function tasksIn(body: string) {
     const due = m?.[2].match(DATE)?.[1] ?? null
     return m && (m[1] || due) ? [{ line, text: m[2].replace(DATE, '').trim(), due }] : []
   })
+}
+
+/** The points a list still has: its bullets and unticked checkboxes, each with the lines under it (`end` is the line after them),
+ *  not the ones under them as points of their own, nor any in a code block, nor the title. `line` counts from 0. */
+export function pointList(body: string) {
+  const out: { line: number, end: number, text: string, box: boolean }[] = [], ls = body.split(/\r?\n/)
+  let code = false, open = false   // `open`: an indented line still belongs to the last point
+  ls.forEach((l, line) => {
+    const was = code
+    if (/^\s*```/.test(l)) code = !code
+    // a code block under a point goes with it whole, or half of one would be left behind
+    if (was) { if (open) out[out.length - 1].end = line + 1; return }
+    if (!l.trim()) return
+    const m = code || !line ? null : l.match(/^(?:[-*+]|\d+[.)]) +(?!\[[ xX]\]\s*$)(?!\[[xX]\] )(\[ \] )?(\S.*)$/)
+    if (m) { out.push({ line, end: line + 1, text: m[2], box: !!m[1] }); open = true }
+    else if (open && /^\s+\S/.test(l)) out[out.length - 1].end = line + 1
+    else open = false
+  })
+  return out
+}
+export const pointsIn = (body: string) => pointList(body).length
+
+/** Point `i` of a note taken out, with what is under it. */
+export function cutPoint(body: string, i: number) {
+  const p = pointList(body)[i], ls = body.split('\n')
+  if (!p) return { body, text: '' }
+  return { text: ls.splice(p.line, p.end - p.line).join('\n'), body: ls.join('\n') }
+}
+/** A point put in as the one at `i`, right after the one before it (a heading may follow that); into a note without one it starts it. */
+export function putPoint(body: string, text: string, i: number) {
+  const all = pointList(body), ls = body.split('\n')
+  // addLines knows the place, but would make a bullet of every line
+  if (!all.length) return addLines(body, '\0').replace(/^.*\0.*$/m, () => text)
+  ls.splice(i > 0 ? all[Math.min(i, all.length) - 1].end : all[0].line, 0, text)
+  return ls.join('\n')
 }
 
 /** A task line with its date set to `due` (in place of the one it has, else at the end), or taken away. */

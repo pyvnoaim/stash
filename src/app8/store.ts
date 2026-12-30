@@ -6,12 +6,13 @@
 import { useSyncExternalStore } from 'react'
 import { fold, plain } from '../lib/format.ts'
 import { unimport } from '../lib/merge.ts'
-import { addLines, FOLDER_COLORS, folderPath, followLinks, hits, linker, takeLines, mentionIn, migrate, nearestColor, pathOf, resolveDay, tagsOf, tasksIn, titleOf, withDue, type Doc, type Folder, type Note } from '../lib/notes.ts'
+import { addLines, cutPoint, pointList, putPoint, FOLDER_COLORS, folderPath, followLinks, hits, linker, takeLines, mentionIn, migrate, nearestColor, pathOf, resolveDay, tagsOf, tasksIn, titleOf, withDue, type Doc, type Folder, type Note } from '../lib/notes.ts'
 
 export type { Doc, Folder, Note }
 export { FOLDER_COLORS, folderPath, linker, pathOf, tagsOf, titleOf }
 
 export type View = { kind: 'notes', folder: string | null, tag: string | null, /** Inbox: no folder yet. */ only?: 'inbox' }
+  | /** A folder's canvas; the Inbox's with null. */ { kind: 'board', folder: string | null }
   | { kind: 'due' } | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' } | { kind: 'clips' } | { kind: 'writing' } | { kind: 'bots' } | { kind: 'agents' }
 
 export interface Ui {
@@ -19,6 +20,8 @@ export interface Ui {
   sidebar: boolean
   /** how large a note's text is; normal when not set */
   text?: 'small' | 'normal' | 'large'
+  /** where the Inbox's notes lie on its canvas: it is no folder, so this stays on this device */
+  inbox?: Folder['board']
   /** the Agents page's cost; shown unless switched off */
   cost?: boolean
 }
@@ -61,9 +64,9 @@ function startAt(doc: Doc): { view: View, sel: string | null } {
   const v = at.view
   const inApp = !!(window as { webkit?: { messageHandlers?: { stash?: unknown } } }).webkit?.messageHandlers?.stash
   // by name: a page an older version saved (Focus, Waiting, Graph) may be gone
-  const ok = v && ['notes', 'due', 'subs', 'trash', 'settings', 'clips', 'writing', 'bots', 'agents'].includes(v.kind)
+  const ok = v && ['notes', 'board', 'due', 'subs', 'trash', 'settings', 'clips', 'writing', 'bots', 'agents'].includes(v.kind)
     && (v.kind !== 'notes' || !v.only || v.only === 'inbox')
-    && (v.kind !== 'notes' || !v.folder || doc.folders.some((f) => f.id === v.folder))
+    && ((v.kind !== 'notes' && v.kind !== 'board') || !v.folder || doc.folders.some((f) => f.id === v.folder))
     && ((v.kind !== 'clips' && v.kind !== 'writing' && v.kind !== 'agents') || inApp)
   const sel = doc.notes.some((n) => n.id === at.sel && !n.deletedAt) ? at.sel : null
   return { view: ok ? v : notesView, sel }
@@ -263,18 +266,24 @@ export const setUi = (p: Partial<Ui>) => set({ ui: { ...state.ui, ...p } })
 export const searchShown = () => state.ui.sidebar || !!document.querySelector('.top .search')
 /** To the search field, opening a closed sidebar for it. */
 export const toSearch = () => { if (!searchShown()) setUi({ sidebar: true }); const s = document.querySelector<HTMLInputElement>('.search input'); s?.focus(); s?.select() }
+/** The canvas a search was typed over, to go back to when it is cleared with nothing opened. */
+let searchedFrom: View | null = null
 export const setView = (view: View) => {
+  searchedFrom = null
   const s = { ...state, view, q: '' }
   set({ view, q: '', sel: view.kind === 'notes' ? (visibleNotes(s)[0]?.id ?? null) : state.sel })
 }
 export const setQuery = (q: string) => {
   // the clipboard filters by the same field, and stays the clipboard while it does
   if (state.view.kind === 'clips') { set({ q }); return }
+  if (state.view.kind === 'board' && q) searchedFrom = state.view
+  else if (!q && searchedFrom) { setView(searchedFrom); return }
   const list = visibleNotes({ ...state, q, view: state.view.kind === 'notes' ? state.view : notesView })
   set({ q, view: state.view.kind === 'notes' ? state.view : notesView, sel: list[0]?.id ?? state.sel })
 }
 /** Opens a note: from another page, in its folder's list, or the Inbox's. */
 export const select = (id: string | null) => {
+  searchedFrom = null
   const folder = state.doc.notes.find((n) => n.id === id)?.folder ?? null
   set({ sel: id, view: state.view.kind === 'notes' ? state.view : folder ? { kind: 'notes', folder, tag: null } : notesView })
 }
@@ -323,6 +332,49 @@ export const setTitle = (id: string, title: string) => withNote(id, (n) => {
   return { ...n, body: '# ' + title + rest, edited: now() }
 })
 export const setDue = (id: string, due: string | null) => withNote(id, (n) => ({ ...n, due, edited: now() }))
+/** A folder's notes in order: its todo and ideas, then the rest by title. */
+export const byPlace = (a: Note, b: Note) => {
+  const at = (n: Note) => { const i = ['todo', 'ideas'].indexOf(titleOf(n).toLowerCase()); return i < 0 ? 2 : i }
+  return at(a) - at(b) || titleOf(a).localeCompare(titleOf(b))
+}
+
+/* ---------- a folder's canvas (board.tsx) ---------- */
+
+export const boardOf = (s: Pick<State, 'doc' | 'ui'>, folder: string | null) => (folder ? s.doc.folders.find((f) => f.id === folder)?.board : s.ui.inbox) ?? undefined
+/** Where the notes of a canvas lie now; null lets them find their own places again. A note that went elsewhere keeps its
+ *  place here for Undo, one that is gone for good does not. */
+export function setBoard(folder: string | null, at: NonNullable<Folder['board']> | null) {
+  const ids = new Set(state.doc.notes.map((n) => n.id))
+  const board = at && Object.fromEntries(Object.entries({ ...boardOf(state, folder), ...at }).filter(([id]) => ids.has(id)))
+  if (!folder) setUi({ inbox: board })
+  else set({ doc: { ...state.doc, folders: state.doc.folders.map((f) => (f.id === folder ? { ...f, board } : f)) } })
+}
+/** Which point of a list is meant, when the note may have changed since it was drawn. */
+const pointAt = (body: string, i: number, text: string) => { const l = pointList(body); return l[i]?.text === text ? i : l.findIndex((p) => p.text === text) }
+/** A point is done: a bullet leaves its list, with what is under it; a checkbox is ticked. */
+export function finishPoint(id: string, i: number, text: string) {
+  const was = state.doc.notes.find((n) => n.id === id)?.body ?? '', at = pointAt(was, i, text)
+  if (at < 0) return
+  const p = pointList(was)[at]
+  const body = p.box ? was.split('\n').map((l, j) => (j === p.line ? l.replace('[ ]', '[x]') : l)).join('\n') : cutPoint(was, at).body
+  setBody(id, body)
+  toast(p.box ? 'Ticked' : 'Done, taken off the list', undoBodies(new Map([[id, [was, body]]])))
+}
+/** A point to another place in its list (`to` counts without it), or into another note's. */
+export function movePoint(from: string, i: number, text: string, into: string, to: number) {
+  const get = (id: string) => state.doc.notes.find((n) => n.id === id)
+  const a = get(from), b = get(into), at = a ? pointAt(a.body, i, text) : -1
+  if (!a || !b || at < 0 || (a === b && at === to)) return
+  const cut = cutPoint(a.body, at)
+  if (a === b) { setBody(from, putPoint(cut.body, cut.text, to)); return }
+  const body = putPoint(b.body, cut.text, to), edited = now()
+  set({ doc: { ...state.doc, notes: state.doc.notes.map((n) => (n === a ? { ...n, body: cut.body, edited } : n === b ? { ...n, body, edited } : n)) } })
+  toast(`Moved to ${titleOf(b) || 'Untitled'}`, () => {
+    // both or neither, or the point would be in two notes, or in none
+    if (get(from)?.body !== cut.body || get(into)?.body !== body) { toast('Changed since then, so it stays where it is'); return }
+    undoBodies(new Map([[from, [a.body, cut.body]], [into, [b.body, body]]]))()
+  })
+}
 /** Another day for what is on the Due page, with Undo. */
 export function moveDue({ note, line, due }: Due, to: string) {
   const said = `Moved to ${dayLabel(to)}`
