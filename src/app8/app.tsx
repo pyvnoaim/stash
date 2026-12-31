@@ -20,14 +20,14 @@ import { TrashSheet } from './trash.tsx'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, pinClip, keepClip, leftClips, pasteClip, pasteTo, readClips, removeClip, removing, thumbUrl, type Clip } from './mac.ts'
 import { WritingSheet } from './writing.tsx'
 import {
-  addFolder, boardOf, byPlace, dueNow, openIn, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, removeFolder, renameFolder, create, ago, dayLabel, folderPath, getState, live, move,
+  addFolder, boardOf, byPlace, dueNow, openIn, moveLines, pathOf, homeless, undoBodies, placeFolder, foldersIn, upOf, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, removeFolder, renameFolder, create, ago, dayLabel, folderPath, getState, live, move,
   linkMention, relinkAll, remove, removeTag, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
   useStore, visibleNotes, type Folder as FolderRec, type Note, type State, toSearch } from './store.ts'
 
 /* ---------- icons: Lucide, one outline set, the stroke matched to the text beside it ---------- */
 const P = {
   notes: FileText, week: CalendarDays, folder: Folder, tag: Hash,
-  subs: CreditCard, trash: Trash2, settings: Settings2, search: Search, side: PanelLeft, x: X, chev: ChevronRight,
+  subs: CreditCard, trash: Trash2, settings: Settings2, search: Search, side: PanelLeft, x: X,
 } satisfies Record<string, LucideIcon>
 const Icon = ({ d: I, size = 16, w = 1.5, style }: { d: LucideIcon, size?: number, w?: number, style?: React.CSSProperties }) => (
   <I size={size} strokeWidth={w} aria-hidden="true" style={style} />
@@ -67,15 +67,15 @@ const words = (s: string) => s.replace(/[#*[\]@>-]/g, ' ').split(/\s+/).filter(B
 const textOf = (n: Note) => { const i = n.body.indexOf('\n'); return i < 0 ? '' : n.body.slice(i + 1).replace(/^\n/, '') }
 
 /* ---------- the sidebar: every folder; a click opens its canvas ---------- */
-interface Node { title?: boolean, top?: boolean, group?: boolean, fold?: boolean, indent?: number, addLabel?: string, folder?: string, color?: string, add?: () => void, key: string, label: string, icon: LucideIcon | null, n?: number | string, on?: boolean, go?: () => void, mt?: boolean, drop?: string | null, head?: boolean, open?: boolean, kids?: Node[], both?: boolean }
+interface Node { title?: boolean, top?: boolean, group?: boolean, indent?: number, addLabel?: string, folder?: string, color?: string, add?: () => void, key: string, label: string, icon: LucideIcon | null, n?: number | string, on?: boolean, go?: () => void, mt?: boolean, drop?: string | null, head?: boolean, both?: boolean }
 // the Bot page, restored for an account without one, hands back to Notes
 const toNotes = () => setView({ kind: 'notes', folder: null, tag: null, only: 'inbox' })
 
-/** Which folders are headings, what is left to do in each, and which have notes but nothing left. */
+/** Which folders are headings, and what is left to do in each. */
 function tally(doc: State['doc'], notes: Note[]) {
-  const heads = new Set(doc.folders.map((f) => f.parent)), left = new Map<string, number>(), filled = new Set<string>()
-  for (const n of notes) if (n.folder) { filled.add(n.folder); left.set(n.folder, (left.get(n.folder) ?? 0) + openIn(n)) }
-  return { heads, left, isDone: (id: string | null) => !!id && !heads.has(id) && filled.has(id) && !left.get(id) }
+  const heads = new Set(doc.folders.map((f) => f.parent)), left = new Map<string, number>()
+  for (const n of notes) if (n.folder) left.set(n.folder, (left.get(n.folder) ?? 0) + openIn(n))
+  return { heads, left }
 }
 function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s: State, off: boolean, dragging: string | null, act: RowActions, cur?: string }) {
   const bots = useHasBots(s.auth)
@@ -95,23 +95,13 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
   const home = v.kind === 'board' ? v.folder ?? 'inbox' : !curNote ? null : isHomeless(curNote) ? 'inbox' : curNote.folder
   /* Like Things: a folder with others in it is a heading over them, and one that has notes but nothing
      left to do in them waits behind a row at the end. */
-  const { heads, left, isDone } = tally(s.doc, notes)
-  // the open folder keeps the place it was opened in, or deleting its last point would pull it away
-  const [held, setHeld] = useState({ home, quiet: isDone(home) })
-  if (held.home !== home) setHeld({ home, quiet: isDone(home) })
-  const isQuiet = (id: string) => (id === held.home ? held.quiet : isDone(id))
+  const { heads, left } = tally(s.doc, notes)
   const folderRow = (f: FolderRec, depth: number, n?: number | string): Node => {
     const title = heads.has(f.id) && !depth
     return { key: f.id, folder: f.id, color: folderColor(s.doc, f.id), title, label: f.name, icon: null, drop: f.id, add: () => act.add(f.id), addLabel: `New note in ${f.name}`, n, on: home === f.id, top: !depth, indent: title ? 22 : 48 + 16 * Math.max(0, depth - 1), go: () => act.folder(f.id) }
   }
-  const folders = (parent: string | null, depth = 0): Node[] => sortFolders(s.doc.folders.filter((f) => (f.parent ?? null) === parent)).filter((f) => !isQuiet(f.id)).flatMap((f, i, all) =>
+  const folders = (parent: string | null, depth = 0): Node[] => foldersIn(s.doc.folders, parent).flatMap((f, i, all) =>
     [{ ...folderRow(f, depth, left.get(f.id) || undefined), group: !depth && i > 0 && (heads.has(f.id) || heads.has(all[i - 1].id)) }, ...folders(f.id, depth + 1)])
-  const quiet = sortFolders(s.doc.folders).filter((f) => isQuiet(f.id))
-  // opened or shut by hand, else open while the folder on screen is one of them
-  const [showQuiet, setShowQuiet] = useState<boolean | null>(null)
-  const inQuiet = (id: string | null) => quiet.some((f) => f.id === id)
-  // a note being dragged can go into any folder, so they all show then
-  const quietOpen = !!dragging || (showQuiet ?? inQuiet(home))
   const newFolder = (parent: string | null) => setEditing(addFolder(parent))
   const rows: Node[] = [
     { key: 'new', label: into ? `New in ${s.doc.folders.find((f) => f.id === into)?.name}` : 'New note', icon: Plus, both: true, go: () => act.add(into) },
@@ -120,10 +110,6 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
     { key: 'inbox', label: 'Inbox', icon: Inbox, both: true, drop: null, n: notes.filter(isHomeless).length || undefined, on: home === 'inbox', go: () => act.folder(null) },
     { key: 'folders', label: 'Folders', icon: null, head: true, mt: true, add: () => newFolder(null) },
     ...folders(null),
-    ...(quiet.length ? [
-      { key: 'quiet', label: `${quiet.length} with nothing open`, icon: null, group: true, fold: true, open: quietOpen, on: inQuiet(home) && !quietOpen, go: () => setShowQuiet(!quietOpen) },
-      { key: 'g:quiet', label: '', icon: null, open: quietOpen, kids: quiet.map((f) => folderRow(f, 1, s.doc.folders.find((x) => x.id === f.parent)?.name)) },
-    ] : []),
   ]
   const bottom: Node[] = [
     // what was copied on this Mac: only in the Mac app, where there is a clipboard to watch
@@ -139,12 +125,11 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
     { key: 'settings', label: 'Settings', icon: P.settings, on: v.kind === 'settings', go: () => setView({ kind: 'settings' }) },
   ]
   const row = (r: Node): React.ReactNode => {
-    if (r.kids) return <div key={r.key} className={'kids' + (r.open ? ' open' : '')} inert={!r.open}><div>{r.kids.map(row)}</div></div>
     const droppable = dragging && r.drop !== undefined
     const Tag = (r.head ? 'div' : 'button') as 'button'
     const indent = r.indent ?? 22   // 48 is where the text beside a 16px icon begins
     return (
-      <div key={r.key} className={'row' + (r.head ? ' label' : '') + (r.open || (r.folder && r.on) ? ' opened' : '') + (r.mt ? ' gap' : '') + (r.group ? ' fold-gap' : '') + (r.title ? ' fold-top' : '') + (r.both ? ' both' : '')}>
+      <div key={r.key} className={'row' + (r.head ? ' label' : '') + (r.folder && r.on ? ' opened' : '') + (r.mt ? ' gap' : '') + (r.group ? ' fold-gap' : '') + (r.title ? ' fold-top' : '') + (r.both ? ' both' : '')}>
         {r.add && <button type="button" className="add" aria-label={r.addLabel ?? 'New folder'} title={r.addLabel ?? 'New folder'} onClick={r.add}><Icon d={Plus} size={14} w={1.75} /></button>}
         {r.folder && <button type="button" className={'add more' + (fmenu?.id === r.folder ? ' on' : '')} aria-label={`Rename, colour or delete ${r.label}`} title="Rename, colour, delete" aria-haspopup="menu"
           onMouseDown={(e) => { if (fmenu?.id === r.folder) e.stopPropagation() }}
@@ -160,11 +145,11 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
           </>
         ) : (
         <Tag
-          type={r.head ? undefined : 'button'} aria-expanded={r.open}
+          type={r.head ? undefined : 'button'}
           onContextMenu={r.folder ? (e) => { e.preventDefault(); setFmenu({ id: r.folder!, x: e.clientX, y: e.clientY }) } : undefined}
           data-folder={r.folder ?? (r.key === 'inbox' ? '' : undefined)}
-          className={'nav' + (r.on ? ' on' : '') + (r.head ? ' head' : '') + (r.open ? ' open' : '') + (droppable && over === r.key ? ' drop' : '')}
-          data-child={r.folder && indent > 22 && !r.top ? '1' : undefined}
+          className={'nav' + (r.on ? ' on' : '') + (r.head ? ' head' : '') + (droppable && over === r.key ? ' drop' : '')}
+          data-child={r.folder && !r.top ? '1' : undefined}
           onPointerDown={r.folder ? (e) => dragFolder(e, r.folder!, heads.has(r.folder!), (g) => placeFolder(r.folder!, g.target, g.at)) : undefined}
           style={{ paddingLeft: indent }}
           onClick={r.go} onDoubleClick={r.folder ? () => setEditing(r.folder!) : undefined}
@@ -175,7 +160,6 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
           {r.icon && <Icon d={r.icon} />}
           {r.folder && !r.title && <i className="dot" style={{ left: indent - 21, background: r.color }} />}
           <span className="one">{r.label}</span>
-          {r.fold && <span className="chev"><Icon d={P.chev} size={14} /></span>}
           {r.n !== undefined && <span className="n">{r.n}</span>}
         </Tag>
         )}
@@ -190,12 +174,19 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
       {fmenu && (() => {
         const f = s.doc.folders.find((x) => x.id === fmenu.id)
         if (!f) return null
-        const shown = folderColorKey(s.doc, f.id)
+        const shown = folderColorKey(s.doc, f.id), up = upOf(s.doc.folders, f), tops = foldersIn(s.doc.folders, null), goals = tops.filter((x) => heads.has(x.id) && x.id !== up)
         // out of the sidebar: a phone's drawer would cut it off at its edge
         return createPortal(
           <Menu at={fmenu} onClose={() => setFmenu(null)}>
             <button type="button" role="menuitem" onClick={() => { setEditing(f.id); setFmenu(null) }}><Icon d={Pencil} size={15} />Rename</button>
-            {!f.parent && <button type="button" role="menuitem" onClick={() => { newFolder(f.id); setFmenu(null) }}><Icon d={FolderPlus} size={15} />New folder inside</button>}
+            {!up && <button type="button" role="menuitem" onClick={() => { newFolder(f.id); setFmenu(null) }}><Icon d={FolderPlus} size={15} />New folder inside</button>}
+            {/* the way there without a mouse to drag it with; a folder with others inside stays where it is */}
+            {!heads.has(f.id) && (goals.length > 0 || up) && <>
+              <hr />
+              <div className="lab">Move to</div>
+              {goals.map((g) => <button key={g.id} type="button" role="menuitem" onClick={() => { placeFolder(f.id, g.id, 'in'); setFmenu(null) }}><Icon d={P.folder} size={15} style={{ color: folderColor(s.doc, g.id) }} /><span className="one">{g.name}</span></button>)}
+              {up && <button type="button" role="menuitem" onClick={() => { placeFolder(f.id, tops.at(-1)!.id, true); setFmenu(null) }}><Icon d={X} size={15} />No group</button>}
+            </>}
             <hr />
             <div className="lab">Colour</div>
             <div className="swatches">
@@ -224,14 +215,14 @@ function Rail({ s, off, act, into }: { into: string | null, s: State, off: boole
       onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPop(pop?.kind === kind ? null : { kind, x: r.right + 8, y: r.top }) }}><Icon d={d} size={16} /></button>
   )
   const notes = live(s.doc).filter((n) => !n.done).sort(byPlace)
-  // the sidebar's folders, in its order: not its headings, nor those with nothing open but the one on screen
-  const { heads, left, isDone } = tally(s.doc, notes)
-  const groups = sortFolders(s.doc.folders.filter((f) => !f.parent || !s.doc.folders.some((x) => x.id === f.parent))).map((f) => (heads.has(f.id) ? sortFolders(s.doc.folders.filter((x) => x.parent === f.id)) : [f]).filter((x) => !isDone(x.id) || x.id === into)).filter((g) => g.length)
+  // the sidebar's folders, in its order: not its headings
+  const { heads, left } = tally(s.doc, notes)
+  const groups = foldersIn(s.doc.folders, null).map((f) => heads.has(f.id) ? foldersIn(s.doc.folders, f.id) : [f])
   const dots = groups.flatMap((g, i) => g.map((f, j) => ({ f, gap: !j && i > 0 && (g.length > 1 || groups[i - 1].length > 1) })))
   const names = initials(dots.map((d) => d.f.name))
   const rows: { k: string, label: string, d?: LucideIcon, color?: string, depth?: number, go?: () => void }[] = []
   const put = (list: Note[], depth: number) => list.forEach((n) => rows.push({ k: n.id, label: titleOf(n) || 'Untitled', d: P.notes, depth, go: () => act.go(n.id) }))
-  const walk = (parent: string | null, depth: number) => sortFolders(s.doc.folders.filter((f) => (f.parent ?? null) === parent)).forEach((f) => {
+  const walk = (parent: string | null, depth: number) => foldersIn(s.doc.folders, parent).forEach((f) => {
     rows.push({ k: f.id, label: f.name, d: P.folder, color: folderColor(s.doc, f.id), depth, go: () => act.folder(f.id) }); walk(f.id, depth + 1); put(notes.filter((n) => n.folder === f.id), depth + 1)
   })
   if (pop?.kind === 'folders') walk(null, 0)
@@ -309,7 +300,7 @@ function FolderList({ s, id, onDone, onEscape }: { s: State, id: string, onDone:
   const here = s.doc.notes.find((n) => n.id === id)?.folder ?? null
   const [q, setQ] = useState('')
   const rows: { id: string | null, name: string, depth: number }[] = [{ id: null, name: 'No folder', depth: 0 }]
-  const walk = (parent: string | null, depth: number) => sortFolders(s.doc.folders.filter((f) => (f.parent ?? null) === parent)).forEach((f) => { rows.push({ id: f.id, name: f.name, depth }); walk(f.id, depth + 1) })
+  const walk = (parent: string | null, depth: number) => foldersIn(s.doc.folders, parent).forEach((f) => { rows.push({ id: f.id, name: f.name, depth }); walk(f.id, depth + 1) })
   walk(null, 0)
   const shown = q.trim() ? rows.filter((f) => f.name.toLowerCase().includes(q.trim().toLowerCase())).map((f) => ({ ...f, name: folderPath(s.doc, f.id), depth: 0 })) : rows
   // the three folders used last: those of the notes edited last

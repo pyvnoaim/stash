@@ -534,19 +534,23 @@ export const folderColor = (d: Doc, id: string | null) => { const c = folderColo
 /** Siblings in the sidebar's order: by `order`, else the order they were made in. */
 export const sortFolders = (fs: Folder[]) =>
   fs.map((f, i) => [f, f.order ?? i] as const).sort((a, b) => a[1] - b[1]).map(([f]) => f)
+/** The folder one is in. None too when that is gone: one device can delete a heading while another moves a folder into it. */
+export const upOf = (fs: Folder[], f: Folder) => (f.parent && fs.some((x) => x.id === f.parent) ? f.parent : null)
+/** The folders in one, or with `null` those at the top, in their order. */
+export const foldersIn = (fs: Folder[], parent: string | null) => sortFolders(fs.filter((f) => upOf(fs, f) === parent))
 /** Puts a dragged folder just before or after another, under that one's parent, or last `'in'` it, and numbers
  *  that parent's folders afresh so the order syncs. Folders stay one level deep. */
 export function placeFolder(id: string, target: string, after: boolean | 'in') {
   const fs = state.doc.folders
   const me = fs.find((f) => f.id === id), t = fs.find((f) => f.id === target)
   if (!me || !t || id === target) return
-  const parent = after === 'in' ? t.id : t.parent ?? null
+  const parent = after === 'in' ? t.id : upOf(fs, t)
   if (parent && fs.some((f) => f.parent === id)) return
-  const sibs = sortFolders(fs.filter((f) => (f.parent ?? null) === parent && f.id !== id))
+  const sibs = foldersIn(fs, parent).filter((f) => f.id !== id)
   sibs.splice(after === 'in' ? sibs.length : sibs.findIndex((f) => f.id === target) + (after ? 1 : 0), 0, me)
-  const order = new Map(sibs.map((f, i) => [f.id, i])), was = me.parent ?? null
+  const order = new Map(sibs.map((f, i) => [f.id, i])), was = upOf(fs, me)
   const links = setPlaces({ ...state.doc, folders: fs.map((f) => (order.has(f.id) ? { ...f, parent, order: order.get(f.id) } : f)) })
-  // a new order is seen; that it went into another folder may not be, when it waits behind "with nothing open"
+  // a new order is seen; into another folder is a bigger step, also from its menu
   if (was !== parent) toast(`Moved ${me.name} ${parent ? 'into ' + fs.find((f) => f.id === parent)?.name : 'out of ' + fs.find((f) => f.id === was)?.name}`, () => {
     setPlaces({ ...state.doc, folders: state.doc.folders.map((f) => (f.id === id ? { ...f, parent: was && state.doc.folders.some((x) => x.id === was) ? was : null, order: me.order } : f)) }, {}, links)
     closeToast()

@@ -138,12 +138,10 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 @media (hover: hover) { .nav:hover { background: var(--hover); color: var(--fg); } }
 .nav.on { background: var(--hover); color: var(--fg); }
 .nav.head { cursor: default; font-size: 12px; }
-.nav.open, .row.fold-top .nav { color: var(--fg); }
+.row.fold-top .nav { color: var(--fg); }
 .row.fold-top .nav .one { font-weight: 600; }
 .side .row.fold-gap { margin-top: 8px; }
 .nav .dot { position: absolute; top: 12px; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
-.nav .chev { display: flex; margin-left: auto; transition: transform 240ms var(--ease); }
-.nav.open .chev { transform: rotate(90deg); }
 @media (hover: hover) { .nav.head:hover { background: transparent; } }
 .nav .n { transition: opacity 240ms var(--ease); }
 /* the + takes the count's place */
@@ -172,10 +170,6 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 .side .row { height: 30px; }
 .side .row { display: flex; align-items: center; }  /* centres the button; a flex box also keeps margins from collapsing */
 .side > * { flex-shrink: 0; }
-/* the folders with nothing open slide open and shut: 0fr to 1fr is their own height, whatever it is */
-.kids { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 280ms var(--ease), opacity 200ms var(--ease); }
-.kids.open { grid-template-rows: 1fr; opacity: 1; }
-.kids > div { min-height: 0; overflow: hidden; }
 .side .nav { height: 28px; }  /* 2px short of the 30px row: a gap, so a selected row and a hovered one never touch */
 .side .row.gap { height: 40px; padding-top: 10px; margin-top: 0; }
 .side .row.gap .add { top: 15px; }

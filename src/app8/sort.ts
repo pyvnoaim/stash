@@ -15,7 +15,7 @@ export function dragFolder(e: React.PointerEvent<HTMLElement>, id: string, hasKi
   let x = sx, y = sy, ghost: HTMLElement | null = null, line: HTMLElement | null = null, lit: Element | null = null
   let goal: Goal | null = null, frame = 0, inset = 0   // how far in the row's name stands, less the label's own
 
-  /** The rows it can go beside or into, as they stand now: not those behind "with nothing open", which have no order of their own. */
+  /** The rows it can go beside or into, as they stand now. */
   const rows = () => [...side.querySelectorAll<HTMLElement>(':scope > .row > .nav[data-folder]:not([data-folder=""])')]
     .map((el) => ({ el, id: el.dataset.folder!, child: el.dataset.child === '1', head: !!el.closest('.fold-top'), r: el.getBoundingClientRect() }))
 
@@ -103,11 +103,9 @@ export function dragFolder(e: React.PointerEvent<HTMLElement>, id: string, hasKi
     }
     const done = () => { g.remove(); row.classList.remove('held'); mine?.classList.remove('held') }
     const r = mine?.querySelector('.nav')?.getBoundingClientRect()
-    // its row shut away behind "with nothing open": it fades where it was let go
     if (calm() || !mine || !r) { done(); return }
-    const shut = !!mine.closest('.kids:not(.open)')
     mine.classList.add('held')
-    g.animate([{ transform: `translate(${from.left}px, ${from.top}px)`, opacity: 1 }, shut ? { transform: `translate(${from.left}px, ${from.top}px) scale(0.96)`, opacity: 0 } : { transform: `translate(${r.left + inset}px, ${r.top}px)`, opacity: 1 }],
+    g.animate([{ transform: `translate(${from.left}px, ${from.top}px)` }, { transform: `translate(${r.left + inset}px, ${r.top}px)` }],
       { duration: 240, easing: EASE, fill: 'forwards' }).onfinish = done
   }
   const up = (m: PointerEvent) => { if (m.pointerId === e.pointerId) end(true) }

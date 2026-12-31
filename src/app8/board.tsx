@@ -10,7 +10,7 @@ import { bound, depth, fit, GAP, HEAD, lay, push, snap, WIDE, zoom, type Box, ty
 import { addLines, pointList, resolveDay, tasksIn } from '../lib/notes.ts'
 import { plain } from '../lib/format.ts'
 import { useToday } from './due.tsx'
-import { boardOf, bucket, byPlace, dayLabel, finishPoint, folderColor, getState, homeless, isTodo, live, move, movePoint, openIn, setBoard, setBody, setTitle, sortFolders, titleOf, type Note, type State } from './store.ts'
+import { boardOf, bucket, byPlace, dayLabel, finishPoint, folderColor, getState, homeless, isTodo, live, move, movePoint, openIn, setBoard, setBody, setTitle, foldersIn, titleOf, type Note, type State } from './store.ts'
 
 export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const EASE = 'cubic-bezier(0.2, 0.9, 0.25, 1)'
@@ -153,7 +153,7 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
   }, [doc.notes, doc.folders, folder, naming]) // eslint-disable-line react-hooks/exhaustive-deps
   const kids = useMemo(() => {
     const all = live(doc).filter((n) => !n.done).sort(byPlace)
-    return (folder ? sortFolders(doc.folders.filter((f) => f.parent === folder)) : []).map((f) => ({ id: f.id, name: f.name, color: folderColor(doc, f.id), notes: all.filter((n) => n.folder === f.id) }))
+    return (folder ? foldersIn(doc.folders, folder) : []).map((f) => ({ id: f.id, name: f.name, color: folderColor(doc, f.id), notes: all.filter((n) => n.folder === f.id) }))
   }, [doc.notes, doc.folders, folder]) // eslint-disable-line react-hooks/exhaustive-deps
   const key = folder ?? 'inbox', today = useToday()
   const host = useRef<HTMLElement>(null), world = useRef<HTMLDivElement>(null), dots = useRef<HTMLDivElement>(null), under = useRef<HTMLDivElement>(null)
