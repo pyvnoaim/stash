@@ -6,13 +6,13 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronRight, LayoutDashboard, Maximize2, Minus, Plus } from 'lucide-react'
 import { flushSync } from 'react-dom'
-import { bound, depth, fit, GAP, HEAD, lay, push, snap, WIDE, zoom, type Box, type Dir, type Look } from '../lib/board.ts'
-import { addLines, pointList, resolveDay } from '../lib/notes.ts'
+import { bound, depth, fit, GAP, HEAD, lay, push, snap, WIDE, zoom, type Box, type Dir, type Look, whole } from '../lib/board.ts'
+import { addLines, pointList, resolveDay, tasksIn } from '../lib/notes.ts'
 import { plain } from '../lib/format.ts'
 import { useToday } from './due.tsx'
 import { boardOf, bucket, byPlace, dayLabel, finishPoint, folderColor, getState, homeless, isTodo, live, move, movePoint, openIn, setBoard, setBody, setTitle, sortFolders, titleOf, type Note, type State } from './store.ts'
 
-const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const EASE = 'cubic-bezier(0.2, 0.9, 0.25, 1)'
 
 /** From a card to its page and back: the one grows out of the other, and its title travels along. `from` and `to` give the box and the title. */
@@ -97,15 +97,15 @@ const Card = memo(function Card({ n, today, gone, slot, named }: { /** Set while
     </div>
   )
 })
-/** A folder inside this one: what its todo starts with, or else what notes it has. */
+/** A folder inside this one: what its todo starts with, or else the open tasks in its other notes, or what notes it has. */
 const FolderCard = memo(function FolderCard({ name, color, notes, open }: { name: string, color?: string, notes: Note[], open: () => void }) {
-  const todo = notes.find(isTodo), points = todo ? pointList(todo.body) : [], left = notes.reduce((n, x) => n + openIn(x), 0)
+  const todo = notes.find(isTodo), listed = todo ? pointList(todo.body) : [], points = listed.length ? listed : notes.flatMap((n) => tasksIn(n.body)), left = notes.reduce((n, x) => n + openIn(x), 0)
   return (
     <div className="bd-in">
       <button type="button" className="bd-t" onClick={(e) => { if (!e.detail) open() }}><i className="bd-f" style={{ background: color }} /><span>{name}</span>{left > 0 && <small>{left}</small>}<ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" /></button>
       {points.slice(0, 5).map((p, i) => <p key={i} className="one">{plain(p.text) || p.text}</p>)}
       {points.length > 5 && <p className="more">{points.length - 5} more</p>}
-      {!points.length && <p className="more">{notes.map((n) => titleOf(n) || 'Untitled').join(', ') || 'No notes yet'}</p>}
+      {!points.length && <p className="more">{notes.map((n) => plain(titleOf(n)) || 'Untitled').join(', ') || 'No notes yet'}</p>}
       <span className="bd-grip" aria-hidden="true" />
     </div>
   )
@@ -171,6 +171,7 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
     let plan: { raw: Box, land: Box, ids: string[], live: boolean, to: Map<string, Box> } | null = null
     let dirs: Record<string, Dir> = {}, target: string | null | undefined, hot: Element | null = null
     let slot: { to: string | null, at: number } = { to: null, at: 0 }
+    let opening = true
     const wrote = new Map<string, string>()
     const el = (id: string) => world.current?.querySelector<HTMLElement>(`[data-card="${CSS.escape(id)}"]`)
     const at = (id: string, x: number, y: number) => {
@@ -215,6 +216,9 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
       for (const b of boxes) at(b.id, b.x, b.y)
       const own = saved ? lay(cards) : boxes
       tidy.current!.hidden = boxes.every((b, i) => Math.abs(b.x - own[i].x) + Math.abs(b.y - own[i].y) + Math.abs(b.w - WIDE) < 2)
+      // everything fits at the zoom it was left at: in the middle, not where it lay when there were fewer cards or another window
+      if (opening && look && whole(boxes, size.w, size.h) >= look.k) look = fit(boxes, size.w, size.h, look.k)
+      opening = false
       if (!look) show(fit(boxes, size.w, size.h), false)
       else show(bound(look, boxes, size.w, size.h), !!looks[key])
     }

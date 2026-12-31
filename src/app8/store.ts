@@ -544,8 +544,13 @@ export function placeFolder(id: string, target: string, after: boolean | 'in') {
   if (parent && fs.some((f) => f.parent === id)) return
   const sibs = sortFolders(fs.filter((f) => (f.parent ?? null) === parent && f.id !== id))
   sibs.splice(after === 'in' ? sibs.length : sibs.findIndex((f) => f.id === target) + (after ? 1 : 0), 0, me)
-  const order = new Map(sibs.map((f, i) => [f.id, i]))
-  setPlaces({ ...state.doc, folders: fs.map((f) => (order.has(f.id) ? { ...f, parent, order: order.get(f.id) } : f)) })
+  const order = new Map(sibs.map((f, i) => [f.id, i])), was = me.parent ?? null
+  const links = setPlaces({ ...state.doc, folders: fs.map((f) => (order.has(f.id) ? { ...f, parent, order: order.get(f.id) } : f)) })
+  // a new order is seen; that it went into another folder may not be, when it waits behind "with nothing open"
+  if (was !== parent) toast(`Moved ${me.name} ${parent ? 'into ' + fs.find((f) => f.id === parent)?.name : 'out of ' + fs.find((f) => f.id === was)?.name}`, () => {
+    setPlaces({ ...state.doc, folders: state.doc.folders.map((f) => (f.id === id ? { ...f, parent: was && state.doc.folders.some((x) => x.id === was) ? was : null, order: me.order } : f)) }, {}, links)
+    closeToast()
+  })
 }
 export const setFolderColor = (id: string, color: string | null) =>
   set({ doc: { ...state.doc, folders: state.doc.folders.map((f) => (f.id === id ? { ...f, color } : f)) } })

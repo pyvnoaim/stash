@@ -3,6 +3,7 @@ import { createPortal, flushSync } from 'react-dom'
 import {
   AlignLeft, AtSign, Bot as BotIcon, Check as Tick, CircleCheck, Inbox, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, CornerUpLeft, SpellCheck2, ExternalLink, File as FileIcon, Orbit, Image as ImageIcon, Link2, ListX, Lock, Palette, Phone, Pin, PinOff, CreditCard, Ellipsis, Eye, EyeOff, FileText, FolderPlus, Pencil, Plus, Folder, Hash, History, PanelLeft, Search, Settings2, Trash2, X, type LucideIcon,
 } from 'lucide-react'
+import { dragFolder } from './sort.ts'
 import { Board, cardOf, morph, sheetOf, type BoardActions } from './board.tsx'
 import { Editor, type ChipClick, type LinesMove } from './editor.tsx'
 import { linker, mentionIn, resolveDay } from '../lib/notes.ts'
@@ -66,7 +67,7 @@ const words = (s: string) => s.replace(/[#*[\]@>-]/g, ' ').split(/\s+/).filter(B
 const textOf = (n: Note) => { const i = n.body.indexOf('\n'); return i < 0 ? '' : n.body.slice(i + 1).replace(/^\n/, '') }
 
 /* ---------- the sidebar: every folder; a click opens its canvas ---------- */
-interface Node { title?: boolean, group?: boolean, fold?: boolean, indent?: number, addLabel?: string, folder?: string, color?: string, add?: () => void, key: string, label: string, icon: LucideIcon | null, n?: number | string, on?: boolean, go?: () => void, mt?: boolean, drop?: string | null, head?: boolean, open?: boolean, kids?: Node[], both?: boolean }
+interface Node { title?: boolean, top?: boolean, group?: boolean, fold?: boolean, indent?: number, addLabel?: string, folder?: string, color?: string, add?: () => void, key: string, label: string, icon: LucideIcon | null, n?: number | string, on?: boolean, go?: () => void, mt?: boolean, drop?: string | null, head?: boolean, open?: boolean, kids?: Node[], both?: boolean }
 // the Bot page, restored for an account without one, hands back to Notes
 const toNotes = () => setView({ kind: 'notes', folder: null, tag: null, only: 'inbox' })
 
@@ -82,9 +83,6 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
   const today = useToday()
   const due = useMemo(() => dueNow(s.doc, today).length, [s.doc, today])
   const [over, setOver] = useState<string | null>(null)
-  // a folder being dragged, and which half of the row under it the drop would land beside
-  const [fdrag, setFdrag] = useState<string | null>(null)
-  const [after, setAfter] = useState<boolean | 'in'>(false)
   // the folder being named right now, and the one a right-click is about
   const [editing, setEditing] = useState<string | null>(null)
   const [fmenu, setFmenu] = useState<{ id: string, x: number, y: number } | null>(null)
@@ -104,7 +102,7 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
   const isQuiet = (id: string) => (id === held.home ? held.quiet : isDone(id))
   const folderRow = (f: FolderRec, depth: number, n?: number | string): Node => {
     const title = heads.has(f.id) && !depth
-    return { key: f.id, folder: f.id, color: folderColor(s.doc, f.id), title, label: f.name, icon: null, drop: f.id, add: () => act.add(f.id), addLabel: `New note in ${f.name}`, n, on: home === f.id, indent: title ? 22 : 48 + 16 * Math.max(0, depth - 1), go: () => act.folder(f.id) }
+    return { key: f.id, folder: f.id, color: folderColor(s.doc, f.id), title, label: f.name, icon: null, drop: f.id, add: () => act.add(f.id), addLabel: `New note in ${f.name}`, n, on: home === f.id, top: !depth, indent: title ? 22 : 48 + 16 * Math.max(0, depth - 1), go: () => act.folder(f.id) }
   }
   const folders = (parent: string | null, depth = 0): Node[] => sortFolders(s.doc.folders.filter((f) => (f.parent ?? null) === parent)).filter((f) => !isQuiet(f.id)).flatMap((f, i, all) =>
     [{ ...folderRow(f, depth, left.get(f.id) || undefined), group: !depth && i > 0 && (heads.has(f.id) || heads.has(all[i - 1].id)) }, ...folders(f.id, depth + 1)])
@@ -143,7 +141,6 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
   const row = (r: Node): React.ReactNode => {
     if (r.kids) return <div key={r.key} className={'kids' + (r.open ? ' open' : '')} inert={!r.open}><div>{r.kids.map(row)}</div></div>
     const droppable = dragging && r.drop !== undefined
-    const slot = fdrag && r.folder && r.folder !== fdrag
     const Tag = (r.head ? 'div' : 'button') as 'button'
     const indent = r.indent ?? 22   // 48 is where the text beside a 16px icon begins
     return (
@@ -166,25 +163,14 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
           type={r.head ? undefined : 'button'} aria-expanded={r.open}
           onContextMenu={r.folder ? (e) => { e.preventDefault(); setFmenu({ id: r.folder!, x: e.clientX, y: e.clientY }) } : undefined}
           data-folder={r.folder ?? (r.key === 'inbox' ? '' : undefined)}
-          className={'nav' + (r.on ? ' on' : '') + (r.head ? ' head' : '') + (r.open ? ' open' : '') + (droppable && over === r.key ? ' drop' : '') + (slot && over === r.key ? (after === 'in' ? ' drop' : after ? ' put-after' : ' put-before') : '')}
-          draggable={!!r.folder && !dragging}
-          onDragStart={r.folder ? (e) => { e.dataTransfer.setData('text/stash-folder', r.folder!); e.dataTransfer.effectAllowed = 'move'; setFdrag(r.folder!) } : undefined}
-          onDragEnd={r.folder ? () => { setFdrag(null); setOver(null) } : undefined}
+          className={'nav' + (r.on ? ' on' : '') + (r.head ? ' head' : '') + (r.open ? ' open' : '') + (droppable && over === r.key ? ' drop' : '')}
+          data-child={r.folder && indent > 22 && !r.top ? '1' : undefined}
+          onPointerDown={r.folder ? (e) => dragFolder(e, r.folder!, heads.has(r.folder!), (g) => placeFolder(r.folder!, g.target, g.at)) : undefined}
           style={{ paddingLeft: indent }}
           onClick={r.go} onDoubleClick={r.folder ? () => setEditing(r.folder!) : undefined}
-          onDragOver={droppable || slot ? (e) => {
-            e.preventDefault(); setOver(r.key)
-            if (slot) {
-              const b = e.currentTarget.getBoundingClientRect(), y = (e.clientY - b.top) / b.height
-              // a heading takes the folder in, but for its top edge, and the last one's bottom edge: nothing else is the end of the list.
-              // One with folders of its own only goes beside it
-              const last = r.folder === sortFolders(s.doc.folders.filter((f) => !f.parent)).at(-1)?.id
-              setAfter(r.title && !heads.has(fdrag) ? (y <= 0.25 ? false : last && y > 0.75 ? true : 'in') : y > 0.5)
-            }
-          } : undefined}
-          onDragLeave={droppable || slot ? () => setOver(null) : undefined}
-          onDrop={droppable ? (e) => { e.preventDefault(); setOver(null); act.drag(null); move(e.dataTransfer.getData('text/stash-note'), r.drop ?? null) }
-            : slot ? (e) => { e.preventDefault(); setOver(null); setFdrag(null); placeFolder(fdrag!, r.folder!, after) } : undefined}
+          onDragOver={droppable ? (e) => { e.preventDefault(); setOver(r.key) } : undefined}
+          onDragLeave={droppable ? () => setOver(null) : undefined}
+          onDrop={droppable ? (e) => { e.preventDefault(); setOver(null); act.drag(null); move(e.dataTransfer.getData('text/stash-note'), r.drop ?? null) } : undefined}
         >
           {r.icon && <Icon d={r.icon} />}
           {r.folder && !r.title && <i className="dot" style={{ left: indent - 21, background: r.color }} />}
@@ -240,7 +226,7 @@ function Rail({ s, off, act, into }: { into: string | null, s: State, off: boole
   const notes = live(s.doc).filter((n) => !n.done).sort(byPlace)
   // the sidebar's folders, in its order: not its headings, nor those with nothing open but the one on screen
   const { heads, left, isDone } = tally(s.doc, notes)
-  const groups = sortFolders(s.doc.folders.filter((f) => !f.parent || !s.doc.folders.some((x) => x.id === f.parent))).map((f) => (heads.has(f.id) ? sortFolders(s.doc.folders.filter((x) => x.parent === f.id)) : [f]).filter((x) => !isDone(x.id) || x.id === into))
+  const groups = sortFolders(s.doc.folders.filter((f) => !f.parent || !s.doc.folders.some((x) => x.id === f.parent))).map((f) => (heads.has(f.id) ? sortFolders(s.doc.folders.filter((x) => x.parent === f.id)) : [f]).filter((x) => !isDone(x.id) || x.id === into)).filter((g) => g.length)
   const dots = groups.flatMap((g, i) => g.map((f, j) => ({ f, gap: !j && i > 0 && (g.length > 1 || groups[i - 1].length > 1) })))
   const names = initials(dots.map((d) => d.f.name))
   const rows: { k: string, label: string, d?: LucideIcon, color?: string, depth?: number, go?: () => void }[] = []
