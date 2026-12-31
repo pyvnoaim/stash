@@ -534,16 +534,16 @@ export const folderColor = (d: Doc, id: string | null) => { const c = folderColo
 /** Siblings in the sidebar's order: by `order`, else the order they were made in. */
 export const sortFolders = (fs: Folder[]) =>
   fs.map((f, i) => [f, f.order ?? i] as const).sort((a, b) => a[1] - b[1]).map(([f]) => f)
-/** Puts a dragged folder just before or after another, under that one's parent, and numbers
+/** Puts a dragged folder just before or after another, under that one's parent, or last `'in'` it, and numbers
  *  that parent's folders afresh so the order syncs. Folders stay one level deep. */
-export function placeFolder(id: string, target: string, after: boolean) {
+export function placeFolder(id: string, target: string, after: boolean | 'in') {
   const fs = state.doc.folders
   const me = fs.find((f) => f.id === id), t = fs.find((f) => f.id === target)
   if (!me || !t || id === target) return
-  const parent = t.parent ?? null
+  const parent = after === 'in' ? t.id : t.parent ?? null
   if (parent && fs.some((f) => f.parent === id)) return
   const sibs = sortFolders(fs.filter((f) => (f.parent ?? null) === parent && f.id !== id))
-  sibs.splice(sibs.findIndex((f) => f.id === target) + (after ? 1 : 0), 0, me)
+  sibs.splice(after === 'in' ? sibs.length : sibs.findIndex((f) => f.id === target) + (after ? 1 : 0), 0, me)
   const order = new Map(sibs.map((f, i) => [f.id, i]))
   setPlaces({ ...state.doc, folders: fs.map((f) => (order.has(f.id) ? { ...f, parent, order: order.get(f.id) } : f)) })
 }

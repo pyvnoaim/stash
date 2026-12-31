@@ -78,7 +78,7 @@ function Sidebar({ s, off, dragging, act, cur, into, field }: { into: string | n
   const [over, setOver] = useState<string | null>(null)
   // a folder being dragged, and which half of the row under it the drop would land beside
   const [fdrag, setFdrag] = useState<string | null>(null)
-  const [after, setAfter] = useState(false)
+  const [after, setAfter] = useState<boolean | 'in'>(false)
   // the folder being named right now, and the one a right-click is about
   const [editing, setEditing] = useState<string | null>(null)
   const [fmenu, setFmenu] = useState<{ id: string, x: number, y: number } | null>(null)
@@ -164,7 +164,7 @@ function Sidebar({ s, off, dragging, act, cur, into, field }: { into: string | n
           type={r.head ? undefined : 'button'} aria-expanded={r.open}
           onContextMenu={r.folder ? (e) => { e.preventDefault(); setFmenu({ id: r.folder!, x: e.clientX, y: e.clientY }) } : undefined}
           data-folder={r.folder ?? (r.key === 'inbox' ? '' : undefined)}
-          className={'nav' + (r.on ? ' on' : '') + (r.head ? ' head' : '') + (r.open ? ' open' : '') + (droppable && over === r.key ? ' drop' : '') + (slot && over === r.key ? (after ? ' put-after' : ' put-before') : '')}
+          className={'nav' + (r.on ? ' on' : '') + (r.head ? ' head' : '') + (r.open ? ' open' : '') + (droppable && over === r.key ? ' drop' : '') + (slot && over === r.key ? (after === 'in' ? ' drop' : after ? ' put-after' : ' put-before') : '')}
           draggable={!!r.folder && !dragging}
           onDragStart={r.folder ? (e) => { e.dataTransfer.setData('text/stash-folder', r.folder!); e.dataTransfer.effectAllowed = 'move'; setFdrag(r.folder!) } : undefined}
           onDragEnd={r.folder ? () => { setFdrag(null); setOver(null) } : undefined}
@@ -172,7 +172,13 @@ function Sidebar({ s, off, dragging, act, cur, into, field }: { into: string | n
           onClick={r.go} onDoubleClick={r.folder ? () => setEditing(r.folder!) : undefined}
           onDragOver={droppable || slot ? (e) => {
             e.preventDefault(); setOver(r.key)
-            if (slot) { const b = e.currentTarget.getBoundingClientRect(); setAfter(e.clientY > b.top + b.height / 2) }
+            if (slot) {
+              const b = e.currentTarget.getBoundingClientRect(), y = (e.clientY - b.top) / b.height
+              // a heading takes the folder in, but for its top edge, and the last one's bottom edge: nothing else is the end of the list.
+              // One with folders of its own only goes beside it
+              const last = r.folder === sortFolders(s.doc.folders.filter((f) => !f.parent)).at(-1)?.id
+              setAfter(r.title && !heads.has(fdrag) ? (y <= 0.25 ? false : last && y > 0.75 ? true : 'in') : y > 0.5)
+            }
           } : undefined}
           onDragLeave={droppable || slot ? () => setOver(null) : undefined}
           onDrop={droppable ? (e) => { e.preventDefault(); setOver(null); act.drag(null); move(e.dataTransfer.getData('text/stash-note'), r.drop ?? null) }
@@ -373,7 +379,7 @@ function DatePop({ at, value, onPick, onClose }: { at: { x: number, y: number },
   const quick: [string, string][] = [['Today', today], ['Tomorrow', resolveDay('tomorrow', today)!], ['Next week', resolveDay('nextweek', today)!]]
   return (
     <Menu at={at} onClose={onClose}>
-      <div className="dpop" onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}>
+      <div className="dpop" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onClose() } }}>
         {/* what was typed is answered in the field and marked on the month, so nothing under it moves */}
         <div className="dtype">
           <input className="find" autoFocus placeholder="fri, 3 jan, 2w…" aria-label="Type a day" value={q}
@@ -487,7 +493,7 @@ function HistoryBox({ note, onClose }: { note: Note, onClose: () => void }) {
 }
 
 /* ---------- the open note ---------- */
-function NoteSheet({ s, note, find, focusRef, backTo = 'Notes', onBack }: { backTo?: string, s: State, note: Note, find: { q: string, line?: number } | null, focusRef: React.MutableRefObject<((end?: boolean) => void) | null>, onBack?: () => void }) {
+function NoteSheet({ s, note, find, focusRef, onBack, onClose }: { /** Set where it lies over its folder's canvas. */ onClose?: () => void, s: State, note: Note, find: { q: string, line?: number } | null, focusRef: React.MutableRefObject<((end?: boolean) => void) | null>, onBack?: () => void }) {
   const [draft, setDraft] = useState('')
   const [tagging, setTagging] = useState(false)
   const [hist, setHist] = useState(false)
@@ -526,9 +532,10 @@ function NoteSheet({ s, note, find, focusRef, backTo = 'Notes', onBack }: { back
   }
   return (
     <article className="sheet note" aria-label="Note">
+      {onClose && <button type="button" className="icon note-x" aria-label="Close" title="Close (Esc)" onClick={onClose}><Icon d={X} size={16} /></button>}
       <div className="sheet-scroll scroll">
         <div className="measure">
-          {onBack && <button type="button" className="back" onClick={onBack}><Icon d={ChevronLeft} size={16} w={1.75} />{backTo}</button>}
+          {onBack && <button type="button" className="back" onClick={onBack}><Icon d={ChevronLeft} size={16} w={1.75} />Notes</button>}
           {/* a textarea so a long title wraps instead of being cut; it stays one line of text */}
           <textarea
             className="title" aria-label="Title" placeholder="Untitled" rows={1}
@@ -926,15 +933,29 @@ export default function App() {
     const n = getState().doc.notes.find((x) => x.id === id)
     if (n && !n.due && !n.done && !n.body.replace(/^#/, '').trim()) purge(n.id)
   }
+  // New is a card on its folder's canvas, named in its place; one left without a name goes again. A phone has no canvas: a page there
+  const [naming, setNaming] = useState<string | null>(null)
+  const named = () => {
+    setNaming(null); dropBlank(naming)
+    // as after the title in a note: links to another note of that name keep meaning that one
+    const n = getState().doc.notes.find((x) => x.id === naming)
+    if (n) relinkAll(n.id, '', titleOf(n))
+  }
   const newNote = (folder: string | null, title = '', made?: (id: string) => void) => {
+    if (!narrow && !title) {
+      ;(document.activeElement as HTMLElement | null)?.blur()   // the card being named is done first
+      flushSync(() => { const id = create('', folder); made?.(id); goFolder(folder); setNaming(id) })
+      document.querySelector<HTMLElement>('.bd-name')?.focus({ preventScroll: true })
+      return
+    }
     const last = fresh.current
     flushSync(() => { const id = create(title, folder); made?.(id); fresh.current = id; goNote(id, folder); setReading(true); setDrawer(false); dropBlank(last) })
     if (title) editorFocus.current?.(true); else document.querySelector<HTMLElement>('.title')?.focus()
   }
   // a phone has one column: the folder's notes as a list there
   const goFolder = (folder: string | null) => setView(!narrow ? { kind: 'board', folder } : folder ? { kind: 'notes', folder, tag: null } : { kind: 'notes', folder: null, tag: null, only: 'inbox' })
-  const actRef = useRef({ openNote, goNote, goFolder, setMenu, setDragging, newNote })
-  actRef.current = { openNote, goNote, goFolder, setMenu, setDragging, newNote }
+  const actRef = useRef({ openNote, goNote, goFolder, setMenu, setDragging, newNote, named })
+  actRef.current = { openNote, goNote, goFolder, setMenu, setDragging, newNote, named }
   const rowAct = useMemo<RowActions>(() => ({
     add: (folder, made) => actRef.current.newNote(folder, '', made),
     open: (id) => actRef.current.openNote(id),
@@ -943,6 +964,7 @@ export default function App() {
     go: (id) => { const f = getState().doc.notes.find((n) => n.id === id)?.folder ?? null; actRef.current.goNote(id, f) },
     menu: (id, x, y) => { if (getState().view.kind !== 'board') select(id); actRef.current.setMenu({ id, x, y }) },
     drag: (id) => actRef.current.setDragging(id),
+    named: () => actRef.current.named(),
   }), [])
   /* Typing in the search field paints the letter first and the results after: every letter can put
      another note on top, and opening it rebuilds the editor, which held the field up. Only a
@@ -974,14 +996,19 @@ export default function App() {
     dropBlank(id)
   }, [cur?.id, narrow, reading])
 
-  // from a note back to its folder's canvas, and there too once the open note is deleted
+  // a note opens over its folder's canvas, but for a search, a tag and a phone; deleted, the canvas is left
   const onCanvas = !narrow && !!cur && !q && !(s.view.kind === 'notes' && s.view.tag)
   const homeOf = (n: Note) => (homeless(s.doc)(n) ? null : n.folder)
   const toCanvas = () => { const n = cur!; morph(sheetOf, () => goFolder(homeOf(n)), cardOf(n.id)) }
+  const board = s.view.kind === 'board' ? s.view.folder : onCanvas ? homeOf(cur!) : undefined
+  const closeRef = useRef<(() => void) | null>(null)
+  closeRef.current = onCanvas ? toCanvas : null
   const del = (id: string) => { const to = onCanvas && cur?.id === id ? homeOf(cur) : undefined; remove(id); if (to !== undefined) goFolder(to) }
   const delRef = useRef(del)
   delRef.current = del
   const canvas = useMemo<BoardActions>(() => ({ ...rowAct, open: (id) => morph(cardOf(id), () => rowAct.go(id), sheetOf) }), [rowAct])
+  // the canvas left by a key, with no blur to end the naming
+  useEffect(() => { if (naming && s.view.kind !== 'board') named() }, [naming, s.view]) // eslint-disable-line react-hooks/exhaustive-deps
   // its folder deleted, here or on another device: its notes are in the Inbox now
   const lost = s.view.kind === 'board' && !!s.view.folder && !s.doc.folders.some((f) => f.id === (s.view as { folder: string }).folder)
   useLayoutEffect(() => { if (lost) goFolder(null) }, [lost]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1034,6 +1061,8 @@ export default function App() {
         setTimeout(() => document.querySelector<HTMLElement>('.cm-content')?.focus())
       }
       else if (mod && e.key === 'Backspace' && !typing && cur) { e.preventDefault(); delRef.current(cur.id) }
+      // Esc is first for what lies over the note, a menu or a field of its own
+      else if (e.key === 'Escape' && closeRef.current && !e.defaultPrevented && !e.isComposing && !document.querySelector('.menu') && !(e.target as HTMLElement).closest('input')) { e.preventDefault(); closeRef.current() }
       else if (e.key === 'Escape' && (e.target as HTMLElement).closest('.cm-editor, .title')) { e.preventDefault(); if (searchShown()) search.current?.focus(); else (e.target as HTMLElement).blur() }
     }
     addEventListener('keydown', onKey)
@@ -1076,6 +1105,8 @@ export default function App() {
       {s.q && <button type="button" className="icon" aria-label="Clear the search" onMouseDown={(e) => e.preventDefault()} onClick={() => { setQuery(''); search.current?.focus() }}><Icon d={X} size={14} /></button>}
     </label>
   )
+  const toList = narrow ? () => setReading(false) : undefined
+  const sheet = cur && <Broke key={cur.id} note onBack={toList}><NoteSheet s={s} note={cur} find={find} focusRef={editorFocus} onBack={toList} onClose={onCanvas ? toCanvas : undefined} /></Broke>
   return (
     <div className={'app' + (narrow ? ' small' : '')}>
       <header className="top">
@@ -1090,8 +1121,10 @@ export default function App() {
         {narrow && drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
         <Sidebar s={s} off={narrow ? !drawer : !s.ui.sidebar} dragging={dragging} act={rowAct} cur={cur?.id} into={into} field={!narrow && field} />
         {!narrow && <Rail s={s} off={s.ui.sidebar} act={rowAct} into={into} onSearch={toSearch} />}
-        <div className={'page' + (s.ui.sidebar ? '' : ' narrow') + (reading && cur ? ' reading' : '')}><Broke key={v.kind}>
-          {v.kind === 'notes' && (
+        <div className={'page' + (s.ui.sidebar ? '' : ' narrow') + (reading && cur ? ' reading' : '')}><Broke key={board !== undefined && !narrow ? 'board' : v.kind}>
+          {board !== undefined && !narrow && <Board key={board ?? 'inbox'} doc={s.doc} saved={boardOf(s, board)} folder={board} naming={naming} under={onCanvas} act={canvas} />}
+          {onCanvas && <div className="note-over" onMouseDown={(e) => { if (e.target === e.currentTarget) toCanvas() }}>{sheet}</div>}
+          {v.kind === 'notes' && !onCanvas && (
             <>
               {/* the notes are in the sidebar now: the list is for a search, a tag, and a phone's one column */}
               {(narrow || q || (v.kind === 'notes' && v.tag)) && <section className="list" aria-label="Notes">
@@ -1103,11 +1136,9 @@ export default function App() {
                 </div>
                 <div className={'keys' + (focus ? ' on' : '')}><span><b>⏎</b> open</span><span><b>↑↓</b> move</span><span><b>esc</b> clear</span></div>
               </section>}
-              {cur ? <Broke key={cur.id} note onBack={narrow ? () => setReading(false) : undefined}><NoteSheet s={s} note={cur} find={find} focusRef={editorFocus} onBack={narrow ? () => setReading(false) : onCanvas ? toCanvas : undefined} backTo={onCanvas ? s.doc.folders.find((f) => f.id === homeOf(cur))?.name ?? 'Inbox' : undefined} /></Broke>
-                : !narrow && <section className="sheet"><div className="plain"><div><h1>No note open</h1><p><button type="button" className="btn" onClick={() => rowAct.add(into)}>New note</button></p></div></div></section>}
+              {sheet ?? (!narrow && <section className="sheet"><div className="plain"><div><h1>No note open</h1><p><button type="button" className="btn" onClick={() => rowAct.add(into)}>New note</button></p></div></div></section>)}
             </>
           )}
-          {v.kind === 'board' && !narrow && <Board key={v.folder ?? 'inbox'} doc={s.doc} saved={boardOf(s, v.folder)} folder={v.folder} act={canvas} />}
           {v.kind === 'due' && <DueSheet s={s} go={({ note, line }) => {
             goNote(note.id, homeless(s.doc)(note) ? null : note.folder); setReading(true)
             // at its line, counted without the title above the text

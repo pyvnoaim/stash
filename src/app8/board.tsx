@@ -10,7 +10,7 @@ import { bound, depth, fit, GAP, HEAD, lay, push, snap, WIDE, zoom, type Box, ty
 import { addLines, pointList, resolveDay } from '../lib/notes.ts'
 import { plain } from '../lib/format.ts'
 import { useToday } from './due.tsx'
-import { boardOf, bucket, byPlace, dayLabel, finishPoint, getState, homeless, live, move, movePoint, setBoard, setBody, sortFolders, titleOf, type Note, type State } from './store.ts'
+import { boardOf, bucket, byPlace, dayLabel, finishPoint, folderColor, getState, homeless, live, move, movePoint, setBoard, setBody, setTitle, sortFolders, titleOf, type Note, type State } from './store.ts'
 
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const EASE = 'cubic-bezier(0.2, 0.9, 0.25, 1)'
@@ -48,7 +48,7 @@ const rowsOf = (n: Note) => {
 }
 
 /** Drawn again only when its own note changes, or a point over it does: `gone` is the one being dragged out, `slot` where one would land. */
-const Card = memo(function Card({ n, today, gone, slot }: { n: Note, today: string, gone: number | null, slot: number | null }) {
+const Card = memo(function Card({ n, today, gone, slot, named }: { /** Set while its name is being typed. */ named?: () => void, n: Note, today: string, gone: number | null, slot: number | null }) {
   const { rows, points } = useMemo(() => rowsOf(n), [n])
   const title = titleOf(n), key = title.toLowerCase()
   const list = points > 0 || key === 'todo' || key === 'ideas'
@@ -78,7 +78,11 @@ const Card = memo(function Card({ n, today, gone, slot }: { n: Note, today: stri
   }
   return (
     <div className="bd-in">
-      <button type="button" className="bd-t" onClick={(e) => { if (!e.detail) openCard(n.id) }}><span>{title || 'Untitled'}</span>{points > 0 && <small>{points}</small>}<Maximize2 size={13} strokeWidth={1.5} aria-hidden="true" /></button>
+      {named ? <input className="bd-name" aria-label="Title" placeholder="Title" defaultValue={title} onChange={(e) => setTitle(n.id, e.target.value)}
+        // another window in front leaves the field active: only a blur within the page ends it
+        onBlur={(e) => { if (document.activeElement !== e.currentTarget) named() }}
+        onKeyDown={(e) => { if ((e.key === 'Enter' && !e.nativeEvent.isComposing) || e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur() } }} />
+      : <button type="button" className="bd-t" onClick={(e) => { if (!e.detail) openCard(n.id) }}><span>{title || 'Untitled'}</span>{points > 0 && <small>{points}</small>}<Maximize2 size={13} strokeWidth={1.5} aria-hidden="true" /></button>}
       {out}
       {rows.length > ROWS && <p className="more">{rows.length - ROWS} more</p>}
       {list && <input aria-label={label} placeholder={label} onKeyDown={(e) => {
@@ -127,13 +131,13 @@ type Grab = { sx: number, sy: number, px: number, py: number, moved: boolean, pt
   | { kind: 'card' | 'size', id: string, ox: number, oy: number }
   | { kind: 'point', id: string, i: number, text: string, row: HTMLElement })
 
-export interface BoardActions { open: (id: string) => void, menu: (id: string, x: number, y: number) => void, drag: (id: string | null) => void, add: (folder: string | null, made?: (id: string) => void) => void, folder: (id: string | null) => void }
+export interface BoardActions { open: (id: string) => void, menu: (id: string, x: number, y: number) => void, drag: (id: string | null) => void, add: (folder: string | null, made?: (id: string) => void) => void, folder: (id: string | null) => void, named: () => void }
 
-export const Board = memo(function Board({ doc, saved, folder, act }: { doc: State['doc'], saved: ReturnType<typeof boardOf>, folder: string | null, act: BoardActions }) {
+export const Board = memo(function Board({ doc, saved, folder, naming, under: covered, act }: { /** A note lies over it. */ under: boolean, /** The new card whose name is being typed. */ naming: string | null, doc: State['doc'], saved: ReturnType<typeof boardOf>, folder: string | null, act: BoardActions }) {
   const notes = useMemo(() => {
     const loose = homeless(doc)
-    return live(doc).filter((n) => !n.done && (folder ? n.folder === folder : loose(n))).sort(byPlace)
-  }, [doc.notes, doc.folders, folder]) // eslint-disable-line react-hooks/exhaustive-deps
+    return live(doc).filter((n) => !n.done && (folder ? n.folder === folder : loose(n))).sort((a, b) => +(a.id === naming) - +(b.id === naming) || byPlace(a, b))   // a new one last, until it has its name
+  }, [doc.notes, doc.folders, folder, naming]) // eslint-disable-line react-hooks/exhaustive-deps
   const kids = folder ? sortFolders(doc.folders.filter((f) => f.parent === folder)) : []
   const key = folder ?? 'inbox', today = useToday()
   const host = useRef<HTMLElement>(null), world = useRef<HTMLDivElement>(null), dots = useRef<HTMLDivElement>(null), under = useRef<HTMLDivElement>(null)
@@ -299,7 +303,9 @@ export const Board = memo(function Board({ doc, saved, folder, act }: { doc: Sta
     }
     const ask = () => { frame ||= requestAnimationFrame(draw) }
 
+    let downs = [0, 0]
     const down = (e: PointerEvent) => {
+      downs = [downs[1], e.timeStamp]
       if (e.button || e.ctrlKey || g || !look) return
       const t = e.target as HTMLElement
       if (t.closest('.bd-head button, .bd-zoom, .bd-back, input')) return
@@ -381,7 +387,8 @@ export const Board = memo(function Board({ doc, saved, folder, act }: { doc: Sta
 
     const by = (f: number, px = size.w / 2, py = size.h / 2, pull = 1) => zoom(look!, boxes, size.w, size.h, look!.k * f, px, py, pull)
     const wheel = (e: WheelEvent) => {
-      if (!look) return
+      const kids = (e.target as HTMLElement).closest('.bd-kids')
+      if (!look || (kids && kids.scrollWidth > kids.clientWidth && !e.ctrlKey && !e.metaKey)) return
       e.preventDefault()
       if (g?.moved) return
       still(); clearTimeout(rest)
@@ -400,12 +407,23 @@ export const Board = memo(function Board({ doc, saved, folder, act }: { doc: Sta
     }
     const twice = (e: MouseEvent) => {
       if ((e.target as HTMLElement).closest('[data-card], button')) return
+      if (e.timeStamp - downs[0] > 1000) return   // the first of the two closed the note over it
       const p = inWorld(e.clientX, e.clientY), spot = (a: number) => Math.round(a / GAP) * GAP
       const all = places(), { act, folder } = now.current
       act.add(folder, (id) => setBoard(folder, { ...all, [id]: [spot(p.x - WIDE / 2), spot(p.y - 28), WIDE] }))
     }
     return {
-      settle, home, step: (f: number) => glide(by(f)),
+      settle, home,
+      /** Brought into sight, whole and clear of the title. */
+      reveal: (id: string) => {
+        const b = boxes.find((x) => x.id === id)
+        if (!b || !look) return
+        // zoomed in if its title could not be read as it is typed, around its middle
+        const k = Math.max(look.k, 0.8), l = (b.x + b.w / 2) * look.k + look.x - b.w * k / 2, t = (b.y + b.h / 2) * look.k + look.y - b.h * k / 2
+        const dx = Math.max(28 - l, Math.min(0, size.w - 28 - b.w * k - l)), dy = Math.max(HEAD - t, Math.min(0, size.h - 72 - b.h * k - t))
+        if (dx || dy || k !== look.k) glide({ k, x: l + dx - b.x * k, y: t + dy - b.y * k })
+      },
+      step: (f: number) => glide(by(f)),
       tidy: () => { keepLook(key, null); look = null; host.current!.classList.add('glide'); setBoard(now.current.folder, null); clearTimeout(glideT); glideT = window.setTimeout(() => host.current?.classList.remove('glide'), 340) },
       listen: () => {
         const h = host.current!, ro = new ResizeObserver(() => { measure(); if (look && !g?.moved) { if (looks[key]) show(bound(look, boxes, size.w, size.h)); else show(fit(boxes, size.w, size.h), false) } })
@@ -429,6 +447,7 @@ export const Board = memo(function Board({ doc, saved, folder, act }: { doc: Sta
   })
 
   useLayoutEffect(() => on.settle(), [on, notes, saved, over])
+  useLayoutEffect(() => { if (naming) on.reveal(naming) }, [on, naming])
   useEffect(() => on.listen(), [on])
   useEffect(() => {
     const go = (e: Event) => now.current.act.open((e as CustomEvent<string>).detail)
@@ -458,21 +477,22 @@ export const Board = memo(function Board({ doc, saved, folder, act }: { doc: Sta
 
   const name = folder ? doc.folders.find((f) => f.id === folder)?.name ?? '' : 'Inbox'
   return (
-    <section ref={host} className="sheet board" aria-label={name}>
+    <section ref={host} className="sheet board" aria-label={name} inert={covered}>
       <div ref={dots} className="bd-dots" aria-hidden="true" />
       <div ref={under} className="bd-under"><div ref={world} className="bd-world">
         {notes.map((n) => (
           <article key={n.id} className="bd-card" data-card={n.id} aria-label={titleOf(n) || 'Untitled'} onContextMenu={(e) => { e.preventDefault(); act.menu(n.id, e.clientX, e.clientY) }}>
-            <Card n={n} today={today} gone={over?.from === n.id ? over.i : null} slot={over?.to === n.id ? over.at : null} />
+            <Card n={n} today={today} named={naming === n.id ? act.named : undefined} gone={over?.from === n.id ? over.i : null} slot={over?.to === n.id ? over.at : null} />
           </article>
         ))}
       </div></div>
       <header className="bd-head">
         <h1 className="one">{name}</h1>
+        <nav className="bd-kids" aria-label={`Folders in ${name}`}>{kids.map((f) => <button key={f.id} type="button" className="btn" title={f.name} onClick={() => act.folder(f.id)}><i style={{ background: folderColor(doc, f.id) }} /><span>{f.name}</span></button>)}</nav>
         <button ref={tidy} type="button" className="btn" hidden onClick={on.tidy}><LayoutDashboard size={15} strokeWidth={1.5} aria-hidden="true" />Tidy up</button>
         <button type="button" className="btn" onClick={() => act.add(folder)}><Plus size={15} strokeWidth={1.5} aria-hidden="true" />New note</button>
       </header>
-      {!notes.length && <div className="bd-none"><p>{kids.length ? `No notes in ${name} itself` : 'No notes here yet'}</p>{kids.map((f) => <button key={f.id} type="button" className="btn" onClick={() => act.folder(f.id)}>{f.name}</button>)}</div>}
+      {!notes.length && <div className="bd-none"><p>{kids.length ? `No notes in ${name} itself` : 'No notes here yet'}</p></div>}
       <div className="bd-zoom" role="group" aria-label="Zoom">
         <button type="button" aria-label="Smaller" onClick={() => on.step(0.8)}><Minus size={14} strokeWidth={1.75} aria-hidden="true" /></button>
         <button ref={label} type="button" title="Show everything" onClick={on.home} />

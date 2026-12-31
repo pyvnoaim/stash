@@ -834,6 +834,7 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 .bd-dot:focus-visible i { border-color: var(--muted); }
 .bd-card .fin .bd-dot i, .bd-card .bd-dot:active i { border-color: var(--acc); background: var(--acc); } .bd-card .fin svg { opacity: 1; }
 .bd-in input { display: block; width: 100%; height: 30px; padding: 0 0 0 19px; border: 0; outline: none; background: none; cursor: text; user-select: text; -webkit-user-select: text; }
+.bd-in .bd-name { height: 24px; margin: 0 0 6px; padding: 0; font-size: 15px; font-weight: 600; }
 .bd-in input::placeholder { color: var(--muted); }
 .bd-grip { position: absolute; top: 12px; bottom: 12px; right: -6px; display: grid; place-items: center; width: 12px; cursor: ew-resize; } .bd-grip::after { content: ''; width: 4px; height: 28px; max-height: 60%; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity 140ms; } .sized .bd-grip::after { opacity: 1; }
 @media (hover: hover) {
@@ -841,14 +842,21 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
   .board:not(.busy) .bd-p:hover { background: var(--hover); } .board:not(.busy) .bd-p:hover .bd-dot i { border-color: var(--muted); } .board:not(.busy) .bd-p:hover .bd-dot i::before { opacity: 0; } .board:not(.busy) .bd-p .bd-dot:hover i { border-color: var(--acc); background-color: var(--acc); }
 }
 .bd-head { position: absolute; z-index: 3; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 10px; padding: 24px 28px 0; pointer-events: none; }
-.bd-head h1 { flex: 1; margin: 0; font: 600 26px/34px var(--display); font-stretch: 114%; letter-spacing: -0.015em; }
+.bd-head h1 { flex: none; max-width: 40%; margin: 0; font: 600 26px/34px var(--display); font-stretch: 114%; letter-spacing: -0.015em; }
+/* the folders inside: in one line that scrolls when they are too many; the padding is for their shadows, which it would cut */
+.bd-kids { display: flex; flex: 1; gap: 6px; min-width: 0; margin: -6px 0 -6px 4px; padding: 6px; overflow-x: auto; scrollbar-width: none; pointer-events: auto; } .bd-kids:empty { pointer-events: none; } .bd-kids .btn { padding: 0 12px; }
+.bd-kids i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); } .bd-kids span { white-space: nowrap; }
 .bd-head .btn { display: inline-flex; align-items: center; gap: 8px; background: var(--paper); pointer-events: auto; } .board [hidden] { display: none; }
 .bd-zoom { position: absolute; z-index: 3; right: 20px; bottom: 20px; display: flex; border-radius: 10px; background: var(--paper); box-shadow: var(--edge); }
 .bd-zoom button { display: grid; place-items: center; min-width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer; } .bd-zoom button[title] { min-width: 52px; }
 @media (hover: hover) { .bd-zoom button:hover { background: var(--hover); color: var(--fg); } .bd-head .btn:hover { background: color-mix(in oklab, var(--fg) 5%, var(--paper)); } }
 .bd-back { position: absolute; z-index: 3; left: 50%; bottom: 20px; height: 38px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--pop); box-shadow: var(--pop-edge); font-weight: 600; white-space: nowrap; transform: translateX(-50%); cursor: pointer; }
-.bd-none { position: absolute; inset: 0; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 8px; pointer-events: none; } .bd-none p { flex-basis: 100%; margin: 0 0 6px; color: var(--muted); text-align: center; } .bd-none .btn { pointer-events: auto; }
+.bd-none { position: absolute; inset: 0; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 8px; pointer-events: none; } .bd-none p { flex-basis: 100%; margin: 0 0 6px; color: var(--muted); text-align: center; }
 .bd-ghost { position: fixed; z-index: 30; left: 0; top: 0; max-width: 280px; padding: 8px 14px; border-radius: 11px; background: var(--pop); box-shadow: var(--lift); font-size: 14px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+/* a note over its canvas: the canvas stays in sight around it, and a click there closes it */
+.note-over { position: absolute; z-index: 4; inset: 0; display: grid; place-items: center; padding: 24px; border-radius: 16px; background: rgb(0 0 0 / 0.3); }
+.note-over .sheet { position: relative; width: min(820px, 100%); height: min(780px, 100%); box-shadow: var(--lift); } .note-over .sheet-scroll { padding: 36px 48px 24px; }
+.note-x { position: absolute; z-index: 1; top: 12px; right: 12px; }
 /* a card grows into its page: the box clips what is in it rather than stretching it */
 ::view-transition-group(note), ::view-transition-group(note-title) { animation-duration: 360ms; animation-timing-function: cubic-bezier(0.22, 0.9, 0.25, 1); }
 ::view-transition-group(note) { overflow: clip; border-radius: 16px; }

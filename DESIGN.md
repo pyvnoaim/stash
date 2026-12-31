@@ -41,11 +41,11 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   is a heading over them, bold, without an icon; every other is its name with a dot in its colour. The number is what is left to do in it: the points
   of its `todo`, and checkboxes and dated points in its other notes. A folder that has notes but nothing left to do waits behind the last row,
   "6 with nothing open", which also names the heading it belongs to; the open one stays where it was opened until another is, and all of them show while a note is dragged. A click on a folder opens its canvas beside the sidebar; no notes are listed here. The folder on screen is marked, also while a note of it is open. A folder's … (on hover; on a phone, on the open one) renames, colours
-  or deletes it, and so does a right-click; a double-click renames. Drag a card or a search result
+  or deletes it, and so does a right-click; a double-click renames. Drag a folder onto a heading to put it inside, or between two to order them. Drag a card or a search result
   onto a folder to move the note, a folder to reorder it. At the foot: Clipboard, Writing and Agents (Mac app), Bot
   (the owner), Subscriptions, Trash, Settings.
-- **Canvas** (`board.tsx`, where cards go in `src/lib/board.ts`): a folder is a dotted canvas with its notes as cards, `todo` and `ideas` first. A card shows the note's
-  first ten lines; a click makes it grow into the note's page, and "‹ kova" there shrinks it back into its place. In a list the dot is the button: a click finishes the point (it fills, the line
+- **Canvas** (`board.tsx`, where cards go in `src/lib/board.ts`): a folder is a dotted canvas with its notes as cards, `todo` and `ideas` first. The folders inside it stand as buttons beside its title, those with nothing open too. New (the button, ⌘N, a double-click on the ground) adds a card right there with the cursor in its title; Enter or a click elsewhere keeps it, and one without a title goes again. A card shows the note's
+  first ten lines; a click makes it grow into the note, a popup over the dimmed canvas; the ✕, Esc or a click beside it shrinks it back into its place. A note opened from a search or a link lies over its own folder's canvas too. In a list the dot is the button: a click finishes the point (it fills, the line
   fades, the rest closes up; a checkbox is ticked instead), a drag takes it elsewhere in the list or into another one, its sub-points with it, both with Undo. "Add to todo" at the foot adds a line.
   Cards are dragged by any other part, wider by their right edge. They always land in line with those around them, a full 24px apart, or on the dots; no lines are ever drawn. The others step aside once,
   while you drag, when you are well over them, and go back once you have passed; a flick past them moves nothing. A card never put anywhere goes to the first free place in three columns.
