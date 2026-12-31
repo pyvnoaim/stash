@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from 'react'
 import { fold, plain } from '../lib/format.ts'
 import { unimport } from '../lib/merge.ts'
-import { addLines, cutPoint, pointList, putPoint, FOLDER_COLORS, folderPath, followLinks, hits, linker, takeLines, mentionIn, migrate, nearestColor, pathOf, resolveDay, tagsOf, tasksIn, titleOf, withDue, type Doc, type Folder, type Note } from '../lib/notes.ts'
+import { addLines, cutPoint, pointList, pointsIn, putPoint, FOLDER_COLORS, folderPath, followLinks, hits, linker, takeLines, mentionIn, migrate, nearestColor, pathOf, resolveDay, tagsOf, tasksIn, titleOf, withDue, type Doc, type Folder, type Note } from '../lib/notes.ts'
 
 export type { Doc, Folder, Note }
 export { FOLDER_COLORS, folderPath, linker, pathOf, tagsOf, titleOf }
@@ -262,10 +262,8 @@ const placeNote = (id: string, folder: string | null, edited?: number, undo?: Bo
   setPlaces({ ...state.doc, notes: state.doc.notes.map((n) => (n.id === id ? { ...n, folder, ...(edited && { edited }) } : n)) }, {}, undo)
 
 export const setUi = (p: Partial<Ui>) => set({ ui: { ...state.ui, ...p } })
-/** Whether the search field can be seen: it is in the sidebar, or in the top bar of a narrow window. */
-export const searchShown = () => state.ui.sidebar || !!document.querySelector('.top .search')
-/** To the search field, opening a closed sidebar for it. */
-export const toSearch = () => { if (!searchShown()) setUi({ sidebar: true }); const s = document.querySelector<HTMLInputElement>('.search input'); s?.focus(); s?.select() }
+/** To the search field: at the top of the sidebar, or in the top bar when that is closed. */
+export const toSearch = () => { const s = document.querySelector<HTMLInputElement>('.search input'); s?.focus(); s?.select() }
 /** The canvas a search was typed over, to go back to when it is cleared with nothing opened. */
 let searchedFrom: View | null = null
 export const setView = (view: View) => {
@@ -307,6 +305,8 @@ export function jot(title: string) {
 export const setBody = (id: string, body: string) => withNote(id, (n) => (n.body === body ? n : { ...n, body, edited: now() }))
 /** The note a folder keeps its tasks in: the one named todo. */
 export const isTodo = (n: Note) => titleOf(n).toLowerCase() === 'todo'
+/** What is left to do in a note: every point of a todo, else its checkboxes and dated points. */
+export const openIn = (n: Note) => (isTodo(n) ? pointsIn(n.body) : tasksIn(n.body).length)
 /** Lines for a note's own list, from the sidebar's "Add to todo". */
 export function addTo(id: string, text: string) {
   const n = state.doc.notes.find((x) => x.id === id)
@@ -341,10 +341,10 @@ export const byPlace = (a: Note, b: Note) => {
 /* ---------- a folder's canvas (board.tsx) ---------- */
 
 export const boardOf = (s: Pick<State, 'doc' | 'ui'>, folder: string | null) => (folder ? s.doc.folders.find((f) => f.id === folder)?.board : s.ui.inbox) ?? undefined
-/** Where the notes of a canvas lie now; null lets them find their own places again. A note that went elsewhere keeps its
+/** Where the cards of a canvas lie now, notes and the folders inside; null lets them find their own places again. A note that went elsewhere keeps its
  *  place here for Undo, one that is gone for good does not. */
 export function setBoard(folder: string | null, at: NonNullable<Folder['board']> | null) {
-  const ids = new Set(state.doc.notes.map((n) => n.id))
+  const ids = new Set([...state.doc.notes, ...state.doc.folders].map((x) => x.id))
   const board = at && Object.fromEntries(Object.entries({ ...boardOf(state, folder), ...at }).filter(([id]) => ids.has(id)))
   if (!folder) setUi({ inbox: board })
   else set({ doc: { ...state.doc, folders: state.doc.folders.map((f) => (f.id === folder ? { ...f, board } : f)) } })

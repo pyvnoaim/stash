@@ -29,8 +29,8 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 
 - **Top bar** (52px, drags the window in the Mac app): traffic lights, `stash` (Offline when it is), the sidebar button. Only as wide as
   the sidebar: the page beside it has the window's full height. With the sidebar closed, and on a phone, it runs across and the page starts under it.
-- **Search**: the field at the top of the sidebar, over New (a phone's is in the top bar), with an ✕ to clear it. `⌘F` (also `⌘/`) jumps to it
-  from anywhere and opens a closed sidebar for it, and so does the rail's Search. Only searches, and always every note. Every word typed has to be in the title, the folder or
+- **Search**: the field at the top of the sidebar, over New (in the middle of the top bar with the sidebar closed, and on a phone), with an ✕ to clear it. `⌘F` (also `⌘/`) jumps to it
+  from anywhere. Only searches, and always every note. Every word typed has to be in the title, the folder or
   the text, in any order; notes named by it come first. A result shows the
   line it was found on, the words marked; accents don't matter, and `#ta` finds `#tag`. ↑↓ moves, Enter opens, at the
   line that was found, its words marked until you type. The last row makes a note of the words.
@@ -44,7 +44,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   or deletes it, and so does a right-click; a double-click renames. Drag a folder onto a heading to put it inside, or between two to order them. Drag a card or a search result
   onto a folder to move the note, a folder to reorder it. At the foot: Clipboard, Writing and Agents (Mac app), Bot
   (the owner), Subscriptions, Trash, Settings.
-- **Canvas** (`board.tsx`, where cards go in `src/lib/board.ts`): a folder is a dotted canvas with its notes as cards, `todo` and `ideas` first. The folders inside it stand as buttons beside its title, those with nothing open too. New (the button, ⌘N, a double-click on the ground) adds a card right there with the cursor in its title; Enter or a click elsewhere keeps it, and one without a title goes again. A card shows the note's
+- **Canvas** (`board.tsx`, where cards go in `src/lib/board.ts`): a folder is a dotted canvas with its notes as cards, `todo` and `ideas` first. The folders inside it are cards too, before the notes, those with nothing open as well: a dot in the folder's colour, what is left to do, and the first five points of its `todo`, or else its notes' names. A click goes to that folder's canvas. New (the button, ⌘N, a double-click on the ground) adds a card right there with the cursor in its title; Enter or a click elsewhere keeps it, and one without a title goes again. A card shows the note's
   first ten lines; a click makes it grow into the note, a popup over the dimmed canvas; the ✕, Esc or a click beside it shrinks it back into its place. A note opened from a search or a link lies over its own folder's canvas too. In a list the dot is the button: a click finishes the point (it fills, the line
   fades, the rest closes up; a checkbox is ticked instead), a drag takes it elsewhere in the list or into another one, its sub-points with it, both with Undo. "Add to todo" at the foot adds a line.
   Cards are dragged by any other part, wider by their right edge. They always land in line with those around them, a full 24px apart, or on the dots; no lines are ever drawn. The others step aside once,
@@ -53,10 +53,10 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   Drag the ground or scroll to move the canvas (it glides, gives a little at the end and springs back; some of the cards always stay in sight), pinch or the buttons at the foot to zoom, the number between them to see everything.
   Out only until everything shows. If no card is in sight, "Back to your cards" appears. The dots run up behind the title; cards fade out under it. Another folder's canvas comes in as one piece, from the side its row is on.
   A folder with only folders in it offers those. Places are kept on the folder (`board`) and sync; the Inbox's, and how far you moved and zoomed, stay on the device. While anything moves React draws nothing: one `transform` a frame.
-- **Rail**: closing the sidebar (`⌘\`) lets the page slide over it and leaves 60px of icons: Search, New,
+- **Rail**: closing the sidebar (`⌘\`) lets the page slide over it and leaves a strip of icons as wide as the top bar is high (52px): New,
   Inbox, Folders and Tags on top (the last two open a menu beside their icon; Folders lists the notes too), and at
-  the foot the same pages as the sidebar's, each icon the same size and at the
-  same spot as in the sidebar, so nothing moves or grows when it closes.
+  the foot the same pages as the sidebar's, each icon the same size as
+  in the sidebar; they glide the 12px to the strip's middle, and up to where the search field was, as one.
 - **Note list**: only while searching, for a tag, and as a phone's one column. One flat list, last
   edited first, never grouped. A row: the title (two lines at most, never cut short at one), two
   lines of its text when it has any, then a quiet line with when it was edited, its folder (icon in

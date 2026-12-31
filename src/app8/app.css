@@ -95,16 +95,21 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
    page takes the window's full height beside it; closed, the bar's buttons stand over the page, which stays under them */
 .app:not(.small) .top { position: absolute; z-index: 2; left: 0; top: 0; }
 .app:not(.small) :is(.side, .rail) { top: 52px; }
+/* closed, the search field stands in the middle of the bar */
+.wide .top { right: 0; } .wide .top .search { max-width: 420px; margin: 0 auto; } .wide .top::after { content: ''; flex: 0 1 212px; }
 .app:not(.small) .page { margin-top: 8px; } .app:not(.small) .page.narrow { margin-top: 52px; }
 .body { position: relative; flex: 1; min-height: 0; display: flex; padding: 0 8px 8px; }
 .side { position: absolute; left: 8px; top: 0; bottom: 8px; width: 212px; display: flex; flex-direction: column; padding: 6px 6px 6px 0; overflow: auto; }
 /* Closing it: an icon the rail has too (.both) stands at the same spot in both, so the two swap at
    once. Faded over each other they were drawn double for a moment, and brighter. The rest fades. */
 .side.off, .rail.off { pointer-events: none; }
+/* the rail is narrower than where the sidebar has its icons, and has no search field over New: both glide there and back together */
+.app:not(.small) :is(.side, .rail) { transition: translate 420ms var(--ease); } .app:not(.small) .side.off { translate: -12px; } .rail.off { translate: 12px; }
+.search-slot { flex: none; height: 38px; overflow: hidden; } .rail > .search-slot, .app .side > .search-slot { transition: height 420ms var(--ease); } .side.off .search-slot, .rail:not(.off) .search-slot { height: 0; } .rail .search-slot { margin-bottom: -2px; }
 .side > :not(.both), .both .one { transition: opacity 240ms var(--ease); }
 .app:not(.small) .side.off > :not(.both), .app:not(.small) .side.off .both :is(.one, svg), .rail.off > .icon { opacity: 0; }
 .app:not(.small) .side.off .both .nav { background: transparent; }
-.rail { position: absolute; z-index: 2; left: 8px; top: 0; bottom: 8px; width: 60px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 0; }
+.rail { position: absolute; z-index: 2; left: 4px; top: 0; bottom: 8px; width: 44px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 0; }
 /* the sidebar's own rows: 28px and a 2px gap, a 16px icon as strong as there */
 .rail > .icon { flex: none; width: 36px; height: 28px; }
 .rail > .icon svg { opacity: 0.85; }
@@ -112,7 +117,7 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 .rail:not(.off) > .icon:not(.both) { transition: opacity 200ms var(--ease) 120ms, background-color 240ms var(--ease), color 240ms var(--ease); }
 .rail.off > .icon:not(.both) { transition: opacity 240ms var(--ease), background-color 240ms var(--ease), color 240ms var(--ease); }
 .page { position: relative; z-index: 1; flex: 1; min-width: 0; display: flex; gap: 8px; margin-left: 220px; transition: margin 420ms var(--ease); }
-.page.narrow { margin-left: 68px; }
+.page.narrow { margin-left: 44px; }   /* 52 from the window's edge, as much as over it */
 
 /* sidebar rows */
 .row { position: relative; }
@@ -819,6 +824,7 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 .held .bd-in { transform: scale(1.02); box-shadow: var(--lift); cursor: grabbing; }
 .bd-t { display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; margin: 0 0 6px; padding: 0; border: 0; background: none; font-size: 15px; font-weight: 600; text-align: left; cursor: inherit; }
 .bd-t > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-f { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); } .bd-in p.one { display: block; white-space: nowrap; text-overflow: ellipsis; }
 .bd-t small { font-size: 13px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
 .bd-t svg { flex: none; margin-left: auto; color: var(--muted); opacity: 0; transition: opacity 140ms; }
 .bd-in p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; margin: 0; padding: 0 0 2px; color: color-mix(in oklab, var(--fg) 78%, transparent); overflow-wrap: anywhere; }
@@ -841,11 +847,8 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
   .board:not(.busy) .bd-in:hover .bd-t svg, .bd-grip:hover::after { opacity: 1; }
   .board:not(.busy) .bd-p:hover { background: var(--hover); } .board:not(.busy) .bd-p:hover .bd-dot i { border-color: var(--muted); } .board:not(.busy) .bd-p:hover .bd-dot i::before { opacity: 0; } .board:not(.busy) .bd-p .bd-dot:hover i { border-color: var(--acc); background-color: var(--acc); }
 }
-.bd-head { position: absolute; z-index: 3; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 10px; padding: 24px 28px 0; pointer-events: none; }
-.bd-head h1 { flex: none; max-width: 40%; margin: 0; font: 600 26px/34px var(--display); font-stretch: 114%; letter-spacing: -0.015em; }
-/* the folders inside: in one line that scrolls when they are too many; the padding is for their shadows, which it would cut */
-.bd-kids { display: flex; flex: 1; gap: 6px; min-width: 0; margin: -6px 0 -6px 4px; padding: 6px; overflow-x: auto; scrollbar-width: none; pointer-events: auto; } .bd-kids:empty { pointer-events: none; } .bd-kids .btn { padding: 0 12px; }
-.bd-kids i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); } .bd-kids span { white-space: nowrap; }
+.bd-head { position: absolute; z-index: 3; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 10px; padding: 28px 28px 0; pointer-events: none; }
+.bd-head h1 { flex: 1; margin: 0; font: 600 26px/34px var(--display); font-stretch: 114%; letter-spacing: -0.015em; }
 .bd-head .btn { display: inline-flex; align-items: center; gap: 8px; background: var(--paper); pointer-events: auto; } .board [hidden] { display: none; }
 .bd-zoom { position: absolute; z-index: 3; right: 20px; bottom: 20px; display: flex; border-radius: 10px; background: var(--paper); box-shadow: var(--edge); }
 .bd-zoom button { display: grid; place-items: center; min-width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer; } .bd-zoom button[title] { min-width: 52px; }
@@ -854,8 +857,8 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 .bd-none { position: absolute; inset: 0; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 8px; pointer-events: none; } .bd-none p { flex-basis: 100%; margin: 0 0 6px; color: var(--muted); text-align: center; }
 .bd-ghost { position: fixed; z-index: 30; left: 0; top: 0; max-width: 280px; padding: 8px 14px; border-radius: 11px; background: var(--pop); box-shadow: var(--lift); font-size: 14px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 /* a note over its canvas: the canvas stays in sight around it, and a click there closes it */
-.note-over { position: absolute; z-index: 4; inset: 0; display: grid; place-items: center; padding: 24px; border-radius: 16px; background: rgb(0 0 0 / 0.3); }
-.note-over .sheet { position: relative; width: min(820px, 100%); height: min(780px, 100%); box-shadow: var(--lift); } .note-over .sheet-scroll { padding: 36px 48px 24px; }
+.note-over { position: absolute; z-index: 4; inset: 0; display: grid; place-items: center; padding: 32px; border-radius: 16px; background: rgb(0 0 0 / 0.3); }
+.note-over .sheet { position: relative; width: min(1000px, 100%); height: min(1100px, 100%); box-shadow: var(--lift); } .note-over .sheet-scroll { padding: 40px 56px 24px; } .note-over .measure { max-width: none; }
 .note-x { position: absolute; z-index: 1; top: 12px; right: 12px; }
 /* a card grows into its page: the box clips what is in it rather than stretching it */
 ::view-transition-group(note), ::view-transition-group(note-title) { animation-duration: 360ms; animation-timing-function: cubic-bezier(0.22, 0.9, 0.25, 1); }

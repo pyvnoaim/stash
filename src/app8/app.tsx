@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import { Board, cardOf, morph, sheetOf, type BoardActions } from './board.tsx'
 import { Editor, type ChipClick, type LinesMove } from './editor.tsx'
-import { linker, mentionIn, pointsIn, resolveDay, tasksIn } from '../lib/notes.ts'
+import { linker, mentionIn, resolveDay } from '../lib/notes.ts'
 import { clearTicked, found, snippet } from '../lib/format.ts'
 import { signIn } from './sync.ts'
 import { AgentsSheet, useNeedYou } from './agents.tsx'
@@ -19,9 +19,9 @@ import { TrashSheet } from './trash.tsx'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, pinClip, keepClip, leftClips, pasteClip, pasteTo, readClips, removeClip, removing, thumbUrl, type Clip } from './mac.ts'
 import { WritingSheet } from './writing.tsx'
 import {
-  addFolder, boardOf, byPlace, dueNow, isTodo, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, removeFolder, renameFolder, create, ago, dayLabel, folderPath, getState, live, move,
+  addFolder, boardOf, byPlace, dueNow, openIn, moveLines, pathOf, homeless, undoBodies, placeFolder, sortFolders, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, removeFolder, renameFolder, create, ago, dayLabel, folderPath, getState, live, move,
   linkMention, relinkAll, remove, removeTag, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
-  useStore, visibleNotes, type Folder as FolderRec, type Note, type State, searchShown, toSearch } from './store.ts'
+  useStore, visibleNotes, type Folder as FolderRec, type Note, type State, toSearch } from './store.ts'
 
 /* ---------- icons: Lucide, one outline set, the stroke matched to the text beside it ---------- */
 const P = {
@@ -94,7 +94,7 @@ function Sidebar({ s, off, dragging, act, cur, into, field }: { into: string | n
   const heads = new Set(s.doc.folders.map((f) => f.parent))
   const left = new Map<string, number>()
   const filled = new Set<string>()
-  for (const n of notes) if (n.folder) { filled.add(n.folder); left.set(n.folder, (left.get(n.folder) ?? 0) + (isTodo(n) ? pointsIn(n.body) : tasksIn(n.body).length)) }
+  for (const n of notes) if (n.folder) { filled.add(n.folder); left.set(n.folder, (left.get(n.folder) ?? 0) + openIn(n)) }
   const isDone = (id: string | null) => !!id && !heads.has(id) && filled.has(id) && !left.get(id)
   // the open folder keeps the place it was opened in, or deleting its last point would pull it away
   const [held, setHeld] = useState({ home, quiet: isDone(home) })
@@ -225,7 +225,7 @@ function Sidebar({ s, off, dragging, act, cur, into, field }: { into: string | n
   )
 }
 
-function Rail({ s, off, act, into, onSearch }: { onSearch: () => void, into: string | null, s: State, off: boolean, act: RowActions }) {
+function Rail({ s, off, act, into }: { into: string | null, s: State, off: boolean, act: RowActions }) {
   const bots = useHasBots(s.auth)
   const today = useToday()
   const due = useMemo(() => dueNow(s.doc, today).length, [s.doc, today])
@@ -252,8 +252,7 @@ function Rail({ s, off, act, into, onSearch }: { onSearch: () => void, into: str
   if (pop?.kind === 'tags') [...new Set(live(s.doc).flatMap((n) => factsOf(n).tags))].sort().forEach((t) => rows.push({ k: t, label: t, d: P.tag, go: () => setView({ kind: 'notes', folder: null, tag: t }) }))
   return (
     <nav aria-label="Sidebar" aria-hidden={off} className={'rail' + (off ? ' off' : '')}>
-      {btn('Search', P.search, !!s.q, onSearch)}
-      <div style={{ height: 6 }} />
+      <div className="search-slot" />
       {btn('New note', Plus, false, () => act.add(into))}
       <div style={{ height: 8 }} />
       {(due > 0 || v.kind === 'due') && btn('Due', P.week, v.kind === 'due', () => setView({ kind: 'due' }))}
@@ -1063,7 +1062,7 @@ export default function App() {
       else if (mod && e.key === 'Backspace' && !typing && cur) { e.preventDefault(); delRef.current(cur.id) }
       // Esc is first for what lies over the note, a menu or a field of its own
       else if (e.key === 'Escape' && closeRef.current && !e.defaultPrevented && !e.isComposing && !document.querySelector('.menu') && !(e.target as HTMLElement).closest('input')) { e.preventDefault(); closeRef.current() }
-      else if (e.key === 'Escape' && (e.target as HTMLElement).closest('.cm-editor, .title')) { e.preventDefault(); if (searchShown()) search.current?.focus(); else (e.target as HTMLElement).blur() }
+      else if (e.key === 'Escape' && (e.target as HTMLElement).closest('.cm-editor, .title')) { e.preventDefault(); search.current?.focus() }
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
@@ -1086,8 +1085,8 @@ export default function App() {
     else if (e.key === 'Escape') setQuery('')
   }
 
-  // closing the sidebar takes the cursor out of its field, or what is typed next searches unseen
-  useEffect(() => { if (!narrow && !s.ui.sidebar && document.activeElement === search.current) search.current?.blur() }, [narrow, s.ui.sidebar])
+  // the field moves between the sidebar and the top bar (a narrow window has it there too), and the cursor in it goes along
+  useLayoutEffect(() => { if (focus) search.current?.focus() }, [narrow, s.ui.sidebar]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const v = s.view
   const listTitle = v.kind === 'notes' ? (q ? 'Results' : v.only === 'inbox' ? 'Inbox' : v.folder ? folderPath(s.doc, v.folder) : v.tag ? '#' + v.tag : 'Notes') : ''
@@ -1108,19 +1107,19 @@ export default function App() {
   const toList = narrow ? () => setReading(false) : undefined
   const sheet = cur && <Broke key={cur.id} note onBack={toList}><NoteSheet s={s} note={cur} find={find} focusRef={editorFocus} onBack={toList} onClose={onCanvas ? toCanvas : undefined} /></Broke>
   return (
-    <div className={'app' + (narrow ? ' small' : '')}>
+    <div className={'app' + (narrow ? ' small' : s.ui.sidebar ? '' : ' wide')}>
       <header className="top">
         <div className="brand">
           <span className="lockup"><Mark />{s.sync === 'offline' ? <span className="muted" style={{ fontSize: 13 }} title="Changes are kept on this device and go up when the server answers again">Offline</span> : <span className="wordmark">stash</span>}</span>
           <button type="button" className="icon" aria-label="Show or hide the sidebar" title="Sidebar ⌘\" onClick={() => (narrow ? setDrawer(!drawer) : setUi({ sidebar: !s.ui.sidebar }))}><Icon d={P.side} size={17} /></button>
         </div>
-        {narrow && field}
+        {(narrow || !s.ui.sidebar) && field}
       </header>
 
       <div className="body">
         {narrow && drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
-        <Sidebar s={s} off={narrow ? !drawer : !s.ui.sidebar} dragging={dragging} act={rowAct} cur={cur?.id} into={into} field={!narrow && field} />
-        {!narrow && <Rail s={s} off={s.ui.sidebar} act={rowAct} into={into} onSearch={toSearch} />}
+        <Sidebar s={s} off={narrow ? !drawer : !s.ui.sidebar} dragging={dragging} act={rowAct} cur={cur?.id} into={into} field={!narrow && <div className="search-slot">{s.ui.sidebar && field}</div>} />
+        {!narrow && <Rail s={s} off={s.ui.sidebar} act={rowAct} into={into} />}
         <div className={'page' + (s.ui.sidebar ? '' : ' narrow') + (reading && cur ? ' reading' : '')}><Broke key={board !== undefined && !narrow ? 'board' : v.kind}>
           {board !== undefined && !narrow && <Board key={board ?? 'inbox'} doc={s.doc} saved={boardOf(s, board)} folder={board} naming={naming} under={onCanvas} act={canvas} />}
           {onCanvas && <div className="note-over" onMouseDown={(e) => { if (e.target === e.currentTarget) toCanvas() }}>{sheet}</div>}

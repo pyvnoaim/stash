@@ -4,13 +4,13 @@
    While something is dragged, moved or zoomed, React draws nothing: one frame at a time writes `transform` on the cards and
    the canvas, and only what is let go of is stored. */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Check, LayoutDashboard, Maximize2, Minus, Plus } from 'lucide-react'
+import { Check, ChevronRight, LayoutDashboard, Maximize2, Minus, Plus } from 'lucide-react'
 import { flushSync } from 'react-dom'
 import { bound, depth, fit, GAP, HEAD, lay, push, snap, WIDE, zoom, type Box, type Dir, type Look } from '../lib/board.ts'
 import { addLines, pointList, resolveDay } from '../lib/notes.ts'
 import { plain } from '../lib/format.ts'
 import { useToday } from './due.tsx'
-import { boardOf, bucket, byPlace, dayLabel, finishPoint, folderColor, getState, homeless, live, move, movePoint, setBoard, setBody, setTitle, sortFolders, titleOf, type Note, type State } from './store.ts'
+import { boardOf, bucket, byPlace, dayLabel, finishPoint, folderColor, getState, homeless, isTodo, live, move, movePoint, openIn, setBoard, setBody, setTitle, sortFolders, titleOf, type Note, type State } from './store.ts'
 
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const EASE = 'cubic-bezier(0.2, 0.9, 0.25, 1)'
@@ -97,6 +97,19 @@ const Card = memo(function Card({ n, today, gone, slot, named }: { /** Set while
     </div>
   )
 })
+/** A folder inside this one: what its todo starts with, or else what notes it has. */
+const FolderCard = memo(function FolderCard({ name, color, notes, open }: { name: string, color?: string, notes: Note[], open: () => void }) {
+  const todo = notes.find(isTodo), points = todo ? pointList(todo.body) : [], left = notes.reduce((n, x) => n + openIn(x), 0)
+  return (
+    <div className="bd-in">
+      <button type="button" className="bd-t" onClick={(e) => { if (!e.detail) open() }}><i className="bd-f" style={{ background: color }} /><span>{name}</span>{left > 0 && <small>{left}</small>}<ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" /></button>
+      {points.slice(0, 5).map((p, i) => <p key={i} className="one">{plain(p.text) || p.text}</p>)}
+      {points.length > 5 && <p className="more">{points.length - 5} more</p>}
+      {!points.length && <p className="more">{notes.map((n) => titleOf(n) || 'Untitled').join(', ') || 'No notes yet'}</p>}
+      <span className="bd-grip" aria-hidden="true" />
+    </div>
+  )
+})
 const openCard = (id: string) => dispatchEvent(new CustomEvent('stash:card', { detail: id }))
 
 /** The dot fills, the line fades and the rows under it close up; then it leaves the note. */
@@ -138,14 +151,17 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
     const loose = homeless(doc)
     return live(doc).filter((n) => !n.done && (folder ? n.folder === folder : loose(n))).sort((a, b) => +(a.id === naming) - +(b.id === naming) || byPlace(a, b))   // a new one last, until it has its name
   }, [doc.notes, doc.folders, folder, naming]) // eslint-disable-line react-hooks/exhaustive-deps
-  const kids = folder ? sortFolders(doc.folders.filter((f) => f.parent === folder)) : []
+  const kids = useMemo(() => {
+    const all = live(doc).filter((n) => !n.done).sort(byPlace)
+    return (folder ? sortFolders(doc.folders.filter((f) => f.parent === folder)) : []).map((f) => ({ id: f.id, name: f.name, color: folderColor(doc, f.id), notes: all.filter((n) => n.folder === f.id) }))
+  }, [doc.notes, doc.folders, folder]) // eslint-disable-line react-hooks/exhaustive-deps
   const key = folder ?? 'inbox', today = useToday()
   const host = useRef<HTMLElement>(null), world = useRef<HTMLDivElement>(null), dots = useRef<HTMLDivElement>(null), under = useRef<HTMLDivElement>(null)
   const label = useRef<HTMLButtonElement>(null), back = useRef<HTMLButtonElement>(null), tidy = useRef<HTMLButtonElement>(null), ghost = useRef<HTMLDivElement>(null)
   // the point being dragged and where it would land: rare changes, so these are drawn by React
   const [over, setOver] = useState<{ from: string, i: number, to: string | null, at: number } | null>(null)
-  const now = useRef({ notes, saved, act, folder })
-  now.current = { notes, saved, act, folder }
+  const now = useRef({ notes, kids, saved, act, folder })
+  now.current = { notes, kids, saved, act, folder }
 
   const [on] = useState(() => {
     let boxes: Box[] = [], look: Look | null = looks[key] ?? null, g: Grab | null = null
@@ -189,13 +205,13 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
     /** Every card in its place, measured as it is drawn now. */
     const settle = () => {
       if (g?.moved && g.kind !== 'point') return
-      const { notes, saved } = now.current, pos = saved ?? {}
+      const { saved } = now.current, all = [...now.current.kids, ...now.current.notes], pos = saved ?? {}
       measure()
-      const els = notes.map((n) => el(n.id)!)
-      notes.forEach((n, i) => { els[i].style.width = (pos[n.id]?.[2] ?? WIDE) + 'px' })
-      const cards = notes.map((n, i) => ({ id: n.id, h: els[i].offsetHeight }))
+      const els = all.map((n) => el(n.id)!)
+      all.forEach((n, i) => { els[i].style.width = (pos[n.id]?.[2] ?? WIDE) + 'px' })
+      const cards = all.map((n, i) => ({ id: n.id, h: els[i].offsetHeight }))
       boxes = lay(cards, pos)
-      for (const id of wrote.keys()) if (!notes.some((n) => n.id === id)) wrote.delete(id)
+      for (const id of wrote.keys()) if (!all.some((n) => n.id === id)) wrote.delete(id)
       for (const b of boxes) at(b.id, b.x, b.y)
       const own = saved ? lay(cards) : boxes
       tidy.current!.hidden = boxes.every((b, i) => Math.abs(b.x - own[i].x) + Math.abs(b.y - own[i].y) + Math.abs(b.w - WIDE) < 2)
@@ -236,6 +252,7 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
       e.style.transform = `translate(${g.px + 12}px, ${g.py - 18}px)`
     }
 
+    const isKid = (id: string) => now.current.kids.some((f) => f.id === id)
     /** One frame of whatever is being dragged. */
     const draw = () => {
       frame = 0
@@ -263,7 +280,7 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
       }
       const m = g, me = boxes.find((b) => b.id === m.id), e = el(m.id)
       if (!me || !e) return
-      const others = boxes.filter((b) => b.id !== m.id), out = m.kind === 'card' && m.px < size.l
+      const others = boxes.filter((b) => b.id !== m.id), out = m.kind === 'card' && m.px < size.l && !isKid(m.id)   // a folder is moved in the sidebar itself
       // over the sidebar: the folder it would go to, and the card is only its name
       const row = out ? document.elementFromPoint(m.px, m.py)?.closest('[data-folder]') : null
       const dest = row ? row.getAttribute('data-folder') || null : undefined
@@ -363,7 +380,7 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
       if (!m.moved) {
         end()
         if (m.kind === 'point') finish(m.row, m.id, m.i, m.text)
-        else if (m.kind === 'card') act.open(m.id)
+        else if (m.kind === 'card') { if (isKid(m.id)) act.folder(m.id); else act.open(m.id) }
         return
       }
       if (m.kind === 'pan') { end(); fling(fast.vx, fast.vy); return }
@@ -387,8 +404,7 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
 
     const by = (f: number, px = size.w / 2, py = size.h / 2, pull = 1) => zoom(look!, boxes, size.w, size.h, look!.k * f, px, py, pull)
     const wheel = (e: WheelEvent) => {
-      const kids = (e.target as HTMLElement).closest('.bd-kids')
-      if (!look || (kids && kids.scrollWidth > kids.clientWidth && !e.ctrlKey && !e.metaKey)) return
+      if (!look) return
       e.preventDefault()
       if (g?.moved) return
       still(); clearTimeout(rest)
@@ -446,7 +462,7 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
     }
   })
 
-  useLayoutEffect(() => on.settle(), [on, notes, saved, over])
+  useLayoutEffect(() => on.settle(), [on, notes, kids, saved, over])
   useLayoutEffect(() => { if (naming) on.reveal(naming) }, [on, naming])
   useEffect(() => on.listen(), [on])
   useEffect(() => {
@@ -480,6 +496,11 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
     <section ref={host} className="sheet board" aria-label={name} inert={covered}>
       <div ref={dots} className="bd-dots" aria-hidden="true" />
       <div ref={under} className="bd-under"><div ref={world} className="bd-world">
+        {kids.map((f) => (
+          <article key={f.id} className="bd-card" data-card={f.id} aria-label={'Folder ' + f.name}>
+            <FolderCard name={f.name} color={f.color} notes={f.notes} open={() => act.folder(f.id)} />
+          </article>
+        ))}
         {notes.map((n) => (
           <article key={n.id} className="bd-card" data-card={n.id} aria-label={titleOf(n) || 'Untitled'} onContextMenu={(e) => { e.preventDefault(); act.menu(n.id, e.clientX, e.clientY) }}>
             <Card n={n} today={today} named={naming === n.id ? act.named : undefined} gone={over?.from === n.id ? over.i : null} slot={over?.to === n.id ? over.at : null} />
@@ -488,11 +509,10 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
       </div></div>
       <header className="bd-head">
         <h1 className="one">{name}</h1>
-        <nav className="bd-kids" aria-label={`Folders in ${name}`}>{kids.map((f) => <button key={f.id} type="button" className="btn" title={f.name} onClick={() => act.folder(f.id)}><i style={{ background: folderColor(doc, f.id) }} /><span>{f.name}</span></button>)}</nav>
         <button ref={tidy} type="button" className="btn" hidden onClick={on.tidy}><LayoutDashboard size={15} strokeWidth={1.5} aria-hidden="true" />Tidy up</button>
         <button type="button" className="btn" onClick={() => act.add(folder)}><Plus size={15} strokeWidth={1.5} aria-hidden="true" />New note</button>
       </header>
-      {!notes.length && <div className="bd-none"><p>{kids.length ? `No notes in ${name} itself` : 'No notes here yet'}</p></div>}
+      {!notes.length && !kids.length && <div className="bd-none"><p>No notes here yet</p></div>}
       <div className="bd-zoom" role="group" aria-label="Zoom">
         <button type="button" aria-label="Smaller" onClick={() => on.step(0.8)}><Minus size={14} strokeWidth={1.75} aria-hidden="true" /></button>
         <button ref={label} type="button" title="Show everything" onClick={on.home} />
