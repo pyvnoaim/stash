@@ -171,9 +171,9 @@ export function startMac(focusSearch: () => void) {
     const button = document.querySelector('.top .brand .icon')
     const strip = button ? Math.max(0, Math.floor(button.getBoundingClientRect().left) - 2) : 0
     // under System the window is left to the Mac, so the page keeps hearing it flip
-    // and the free stretches beside the controls, as [from, to]: right of the button up to a page that starts beside the bar, or both sides of the field, when it is there
+    // and the free stretches beside the controls, as [from, to]: right of the button up to a page that starts beside the bar, or both sides of the field, when it is there and not over the sidebar's rows
     const field = document.querySelector('.top .search')
-    const f = field?.getBoundingClientRect(), page = document.querySelector('.page')?.getBoundingClientRect()
+    const at = field?.getBoundingClientRect(), f = at && at.top < 40 ? at : undefined, page = document.querySelector('.page')?.getBoundingClientRect()
     const from = button ? Math.ceil(button.getBoundingClientRect().right) + 2 : 0
     const free = !button ? [] : f ? [[from, Math.floor(f.left) - 4], [Math.ceil(f.right) + 4, innerWidth]] : [[from, page && page.top < 40 ? Math.max(from, Math.floor(page.left)) : innerWidth], [0, 0]]
     const key = s.ui.theme + '|' + strip + '|' + free

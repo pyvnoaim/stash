@@ -52,7 +52,7 @@ button, input, select { font: inherit; color: inherit; }
 button:focus-visible, select:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 ::selection { background: color-mix(in oklab, var(--acc) 40%, transparent); }
 
-.app { height: 100%; display: flex; flex-direction: column; background: var(--glass); }
+.app { /* the sidebar opening and closing: off at once, and long in settling */ --slide: 380ms cubic-bezier(0.32, 0.72, 0, 1); height: 100%; display: flex; flex-direction: column; background: var(--glass); }
 .one { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scroll { scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--fg) 15%, transparent) transparent; }
 .muted { color: var(--muted); }
@@ -61,6 +61,8 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--acc); outl
 .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 52px; padding: 0 8px; flex-shrink: 0; -webkit-app-region: drag; user-select: none; }
 .top .brand { width: 212px; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 12px; }
 html.mac .top .brand { padding-left: 84px; }
+/* closed, the button is no longer at the sidebar's edge: as far from the name as the S is from the window's buttons */
+html.mac .app:not(.small) .top .brand { transition: width var(--slide); } html.mac .wide .top .brand { width: 202px; }
 html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the sidebar's icons */
 .lockup { display: flex; align-items: center; gap: 7px; margin-right: auto; } .mark { display: block; flex: none; width: 19px; height: 19px; fill: currentColor; overflow: visible; }
 /* a whole circle comes in (to 240ms), a cut runs through it (250 to 420), then the halves slide, turn and settle; the name follows */
@@ -82,8 +84,6 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 .search .icon { position: absolute; right: 4px; width: 24px; height: 24px; }
 .search input::placeholder { color: var(--muted); }
 .search input:focus { box-shadow: inset 0 0 0 1px var(--acc); }
-/* in the sidebar: a row like the others, its icon over theirs and over the rail's, so New stays put when it closes */
-.side .search { flex: none; margin-bottom: 8px; } .side .search > svg { left: 22px; opacity: 0.85; } .side .search input { height: 30px; padding: 0 30px 0 48px; font-size: 14px; } .side .search .icon { right: 3px; }
 .search .hint { position: absolute; right: 8px; pointer-events: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .cap { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 5px; background: color-mix(in oklab, var(--fg) 6%, transparent); box-shadow: inset 0 0 0 1px var(--line), inset 0 -1px 0 color-mix(in oklab, var(--fg) 8%, transparent); font: 500 11.5px/1 var(--font); letter-spacing: 0.06em; }
 
@@ -94,29 +94,39 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 /* body: the page slides over a sidebar that stays still. With the sidebar open the top bar is only as wide as it, and the
    page takes the window's full height beside it; closed, the bar's buttons stand over the page, which stays under them */
 .app:not(.small) .top { position: absolute; z-index: 2; left: 0; top: 0; }
-.app:not(.small) :is(.side, .rail) { top: 52px; }
-/* closed, the search field stands in the middle of the bar */
-.wide .top { right: 0; } .wide .top .search { max-width: 420px; margin: 0 auto; } .wide .top::after { content: ''; flex: 0 1 212px; }
+.app:not(.small) :is(.side, .rail) { top: 90px; } .app:not(.small) .side.off, .app:not(.small) .rail:not(.off) { top: 52px; }
+/* one search field: over the sidebar's rows, its icon over theirs, or with the sidebar closed in the middle of the bar. It comes in where it
+   goes and does not travel there: any way leads over the logo or the page's title. Two names, or the second would not play */
+.app:not(.small) .search { position: absolute; left: 8px; top: 58px; width: 206px; animation: field-side 240ms var(--ease) 100ms backwards; }
+.app:not(.small) .search > svg { left: 22px; } .app:not(.small) .search input { height: 30px; padding: 0 34px 0 48px; font-size: 14px; }
+.wide .top { right: 0; } .app.wide .search { --w: min(420px, 100vw - 456px); left: calc(50vw - var(--w) / 2); top: 11px; width: var(--w); animation-name: field-bar; }
+@keyframes field-side { from { opacity: 0; transform: translateY(-6px); } } @keyframes field-bar { from { opacity: 0; transform: translateY(6px); } }
 .app:not(.small) .page { margin-top: 8px; } .app:not(.small) .page.narrow { margin-top: 52px; }
 .body { position: relative; flex: 1; min-height: 0; display: flex; padding: 0 8px 8px; }
 .side { position: absolute; left: 8px; top: 0; bottom: 8px; width: 212px; display: flex; flex-direction: column; padding: 6px 6px 6px 0; overflow: auto; }
 /* Closing it: an icon the rail has too (.both) stands at the same spot in both, so the two swap at
    once. Faded over each other they were drawn double for a moment, and brighter. The rest fades. */
 .side.off, .rail.off { pointer-events: none; }
-/* the rail is narrower than where the sidebar has its icons, and has no search field over New: both glide there and back together */
-.app:not(.small) :is(.side, .rail) { transition: translate 420ms var(--ease); } .app:not(.small) .side.off { translate: -12px; } .rail.off { translate: 12px; }
-.search-slot { flex: none; height: 38px; overflow: hidden; } .rail > .search-slot, .app .side > .search-slot { transition: height 420ms var(--ease); } .side.off .search-slot, .rail:not(.off) .search-slot { height: 0; } .rail .search-slot { margin-bottom: -2px; }
-.side > :not(.both), .both .one { transition: opacity 240ms var(--ease); }
-.app:not(.small) .side.off > :not(.both), .app:not(.small) .side.off .both :is(.one, svg), .rail.off > .icon { opacity: 0; }
+/* the rail is narrower than where the sidebar has its icons, and higher, without the field over it: both glide there and back together */
+.app:not(.small) :is(.side, .rail) { transition: translate var(--slide), top var(--slide); } .app:not(.small) .side.off { translate: -12px; } .rail.off { translate: 12px; }
+.side > :not(.both), .both :is(.one, .n) { transition: opacity 240ms var(--ease); }
+.app:not(.small) .side.off > :not(.both), .app:not(.small) .side.off .both :is(.one, .n, svg), .rail.off > :is(.icon, .dots) { opacity: 0; }
 .app:not(.small) .side.off .both .nav { background: transparent; }
 .rail { position: absolute; z-index: 2; left: 4px; top: 0; bottom: 8px; width: 44px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 0; }
 /* the sidebar's own rows: 28px and a 2px gap, a 16px icon as strong as there */
 .rail > .icon { flex: none; width: 36px; height: 28px; }
 .rail > .icon svg { opacity: 0.85; }
+/* the folders, a letter or two in their colour; more than fit scroll, and fade out at the foot */
+.dots { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; margin: 8px 0; padding-bottom: 20px; scroll-padding-bottom: 20px; overflow: hidden auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(#000 calc(100% - 20px), transparent); mask-image: linear-gradient(#000 calc(100% - 20px), transparent); transition: opacity 200ms var(--ease) 120ms; } .rail.off > .dots { transition: opacity 80ms var(--ease); }
+.dots .icon { flex: none; width: 36px; height: 28px; } .dots .gap { margin-top: 8px; }
+.dots i { display: grid; place-items: center; width: 22px; height: 20px; border-radius: 6px; background: color-mix(in oklab, var(--c, var(--muted)) 18%, transparent); color: var(--c, var(--muted)); font: 600 10.5px/1 var(--font); }
+.rail .icon { position: relative; } .rail .drop { box-shadow: inset 0 0 0 1px var(--acc); }
+.badge { position: absolute; top: 1px; right: 1px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--muted); color: var(--bg); font: 600 9.5px/14px var(--font); text-align: center; font-variant-numeric: tabular-nums; } .badge.late { background: var(--red); }
 /* these have no twin in the sidebar: they come in once its rows are mostly gone */
 .rail:not(.off) > .icon:not(.both) { transition: opacity 200ms var(--ease) 120ms, background-color 240ms var(--ease), color 240ms var(--ease); }
-.rail.off > .icon:not(.both) { transition: opacity 240ms var(--ease), background-color 240ms var(--ease), color 240ms var(--ease); }
-.page { position: relative; z-index: 1; flex: 1; min-width: 0; display: flex; gap: 8px; margin-left: 220px; transition: margin 420ms var(--ease); }
+/* and are gone before the rows come in over them */
+.rail.off > .icon:not(.both) { transition: opacity 80ms var(--ease), background-color 240ms var(--ease), color 240ms var(--ease); }
+.page { position: relative; z-index: 1; flex: 1; min-width: 0; display: flex; gap: 8px; margin-left: 220px; transition: margin var(--slide); }
 .page.narrow { margin-left: 44px; }   /* 52 from the window's edge, as much as over it */
 
 /* sidebar rows */

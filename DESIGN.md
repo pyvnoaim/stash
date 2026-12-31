@@ -54,9 +54,10 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   Out only until everything shows. If no card is in sight, "Back to your cards" appears. The dots run up behind the title; cards fade out under it. Another folder's canvas comes in as one piece, from the side its row is on.
   A folder with only folders in it offers those. Places are kept on the folder (`board`) and sync; the Inbox's, and how far you moved and zoomed, stay on the device. While anything moves React draws nothing: one `transform` a frame.
 - **Rail**: closing the sidebar (`⌘\`) lets the page slide over it and leaves a strip of icons as wide as the top bar is high (52px): New,
-  Inbox, Folders and Tags on top (the last two open a menu beside their icon; Folders lists the notes too), and at
+  Inbox, Folders and Tags on top (the last two open a menu beside their icon; Folders lists the notes too), with a number on Due, red once something is late.
+  Under them the sidebar's folders but its headings and those with nothing open: one or two letters in the folder's colour, its name and what is open on hover; a click goes there, a card or search result dropped on one moves its note. At
   the foot the same pages as the sidebar's, each icon the same size as
-  in the sidebar; they glide the 12px to the strip's middle, and up to where the search field was, as one.
+  in the sidebar; they glide the 12px to the strip's middle, and up to where the search field was, as one. The page, the icons and the sidebar button move on one clock (`--slide`, 380ms, quick off and long in settling); the search field fades in at its new place.
 - **Note list**: only while searching, for a tag, and as a phone's one column. One flat list, last
   edited first, never grouped. A row: the title (two lines at most, never cut short at one), two
   lines of its text when it has any, then a quiet line with when it was edited, its folder (icon in

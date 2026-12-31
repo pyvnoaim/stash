@@ -172,3 +172,16 @@ export function urlCuts(url: string): { lead: number, cuts: [number, number][] }
   if (url.length - last > 40) cuts.push([last + 36, url.length])
   return { lead, cuts }
 }
+
+/** A letter or two for each folder in the rail, no two alike: the first of each word (kova_companion: KC), and where one before
+ *  it has that, the first with a later one of its last word, or of the whole name. Only folders of one name can end up the same. */
+export function initials(names: string[]) {
+  const used = new Set<string>()
+  return names.map((name) => {
+    const words = name.toUpperCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((w) => [...w]), first = words[0]?.[0] ?? '?'
+    const all = [words.slice(0, 2).map((w) => w[0]).join('') || '?', ...[...(words.at(-1) ?? []), ...words.flat()].slice(1).map((c) => first + c)]
+    const own = all.find((x) => !used.has(x)) ?? all[0]
+    used.add(own)
+    return own
+  })
+}

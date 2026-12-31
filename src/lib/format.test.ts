@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { BARE_URL, boldSpan, changed, clearTicked, fold, found, plain, snippet, indent, linkSpan, linkTo, setKind, urlCuts, withChildren, wordsIn } from './format.ts'
+import { BARE_URL, boldSpan, changed, clearTicked, fold, found, plain, snippet, indent, linkSpan, linkTo, setKind, urlCuts, withChildren, wordsIn, initials } from './format.ts'
 import { addLines, resolveDay, takeLines } from './notes.ts'
 
 assert.deepEqual(setKind(['a', '', '- b'], 'bullet'), ['- a', '', '- b'])
@@ -101,3 +101,7 @@ assert.equal(short('https://x.y/one-folder/another-folder/page/'), 'x.y/…/page
 assert.equal(short('https://x.y/a/b?next=/' + 'q'.repeat(60)), 'x.y/…/b?next=/' + 'q'.repeat(28) + '…')
 assert.equal(url('„https://x.y/a“'), 'https://x.y/a')
 assert.equal(url('see https://x.y/a…'), 'https://x.y/a')
+
+// the rail's folders: words by their first letters, and never two alike
+assert.deepEqual(initials(['kova', 'kova_companion', 'kova_cloud', 'krume', 'SVB', 'M365 Portal', '']), ['K', 'KC', 'KL', 'KR', 'S', 'MP', '?'])
+assert.equal(new Set(initials(['stash', 'SVB', 'Steuer', 'stellar', 'site'])).size, 5)
