@@ -71,6 +71,58 @@ interface Node { title?: boolean, top?: boolean, group?: boolean, indent?: numbe
 // the Bot page, restored for an account without one, hands back to Notes
 const toNotes = () => setView({ kind: 'notes', folder: null, tag: null, only: 'inbox' })
 
+/** A folder being named, not made before it has a name: in `parent`, or at the top after `after` (last without one). `wrap`: a folder that goes inside it. */
+interface Draft { parent: string | null, after?: string, wrap?: string }
+/** The field for it. Enter makes it and asks for the next, so a whole group is typed in one go; Tab and the button under it go inside the folder above, and back out. */
+function NewFolder({ d, above, into, set }: { d: Draft, /** the folder it would go inside */ above?: FolderRec, into?: string, set: (d: Draft | null) => void }) {
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => { field.current?.focus(); field.current?.closest('.fnew')?.scrollIntoView({ block: 'nearest' }) }, [d])
+  const pressed = useRef(false)
+  useEffect(() => {
+    const down = () => { pressed.current = true }, up = () => { pressed.current = false }
+    addEventListener('pointerdown', down, true); addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true)
+    return () => { removeEventListener('pointerdown', down, true); removeEventListener('pointerup', up, true); removeEventListener('pointercancel', up, true) }
+  }, [])
+  const make = (): Draft | null => {
+    const el = field.current
+    if (!el) return null
+    const name = el.value.trim()
+    el.value = ''   // closing the field blurs it, which must not make it twice
+    if (!name) return null
+    const id = addFolder(name, d.parent, d.after)
+    if (!d.wrap) return d.parent ? d : { parent: null, after: id }
+    placeFolder(d.wrap, id, 'in')
+    return { parent: id }
+  }
+  /* Left by a click: it stays until that click is through, or the rows under it would jump up and the click miss its row.
+     Before the row hears of it, so that another + can open the field anew. */
+  const leave = () => {
+    if (!document.hasFocus()) return
+    const done = () => { off(); make(); set(null) }, soon = () => { setTimeout(() => { if (open) done() }) }
+    let open = true
+    const off = () => { open = false; removeEventListener('click', done, true); removeEventListener('pointerup', soon, true); removeEventListener('pointercancel', soon, true) }
+    if (!pressed.current) { done(); return }
+    addEventListener('click', done, true); addEventListener('pointerup', soon, true); addEventListener('pointercancel', soon, true)
+  }
+  const step: Draft | null = d.wrap ? null : d.parent ? { parent: null, after: d.parent } : above ? { parent: above.id } : null
+  return (
+    <div className="fnew" style={{ paddingLeft: d.parent ? 42 : 16 }}>
+      <input ref={field} className="rename" autoFocus aria-label={into ? `New folder in ${into}` : d.wrap ? 'New group' : 'New folder'} placeholder={d.wrap ? 'Name of the group' : into ? `Folder in ${into}` : 'Folder name'}
+        onBlur={leave}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return
+          if (e.key === 'Enter') set(make())
+          else if (e.key === 'Escape') { e.currentTarget.value = ''; set(null) }
+          else if (e.key === 'Tab' && step && e.shiftKey === !!d.parent) { e.preventDefault(); set(step) }
+        }} />
+      <div>
+        {step && <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { set(step); field.current?.focus() }}><kbd className="cap">{d.parent ? '⇧⇥' : '⇥'}</kbd><span className="one">{d.parent ? 'Outside' : `Inside ${above!.name}`}</span></button>}
+        <button type="button" className="next" onMouseDown={(e) => e.preventDefault()} onClick={() => { set(make()); field.current?.focus() }}><kbd className="cap">⏎</kbd>Next</button>
+      </div>
+    </div>
+  )
+}
+
 /** Which folders are headings, and what is left to do in each. */
 function tally(doc: State['doc'], notes: Note[]) {
   const heads = new Set(doc.folders.map((f) => f.parent)), left = new Map<string, number>()
@@ -97,20 +149,25 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
   /* Like Things: a folder with others in it is a heading over them, and one that has notes but nothing
      left to do in them waits behind a row at the end. */
   const { heads, left } = tally(s.doc, notes)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  if (draft?.parent) heads.add(draft.parent)   // it stands as the heading it is about to be
+  // a right-click beside the folders
+  const [smenu, setSmenu] = useState<{ x: number, y: number } | null>(null)
   const folderRow = (f: FolderRec, depth: number, n?: number | string): Node => {
     const title = heads.has(f.id) && !depth
-    return { key: f.id, folder: f.id, color: folderColor(s.doc, f.id), title, label: f.name, icon: null, drop: f.id, add: () => act.add(f.id), addLabel: `New note in ${f.name}`, n, on: home === f.id, top: !depth, indent: title ? 22 : 48 + 16 * Math.max(0, depth - 1), go: () => act.folder(f.id) }
+    return { key: f.id, folder: f.id, color: folderColor(s.doc, f.id), title, label: f.name, icon: null, drop: f.id, add: () => (title ? setDraft({ parent: f.id }) : act.add(f.id)), addLabel: title ? `New folder in ${f.name}` : `New note in ${f.name}`, n, on: home === f.id, top: !depth, indent: title ? 22 : 48 + 16 * Math.max(0, depth - 1), go: () => act.folder(f.id) }
   }
+  const tops = foldersIn(s.doc.folders, null), above = draft && !draft.parent ? tops.find((f) => f.id === draft.after) ?? tops.at(-1) : undefined
+  const field: Node = { key: 'draft', label: '', icon: null }
   const folders = (parent: string | null, depth = 0): Node[] => foldersIn(s.doc.folders, parent).flatMap((f, i, all) =>
-    [{ ...folderRow(f, depth, left.get(f.id) || undefined), group: !depth && i > 0 && (heads.has(f.id) || heads.has(all[i - 1].id)) }, ...folders(f.id, depth + 1)])
-  const newFolder = (parent: string | null) => setEditing(addFolder(parent))
+    [{ ...folderRow(f, depth, left.get(f.id) || undefined), group: !depth && i > 0 && (heads.has(f.id) || heads.has(all[i - 1].id)) }, ...folders(f.id, depth + 1), ...(draft && f.id === (draft.parent ?? above?.id) ? [field] : [])])
   const rows: Node[] = [
     { key: 'new', label: into ? `New in ${s.doc.folders.find((f) => f.id === into)?.name}` : 'New note', icon: Plus, both: true, go: () => act.add(into) },
     // only while something is late or due today, or while its page is open
     ...(due || v.kind === 'due' ? [{ key: 'due', label: 'Due', icon: P.week, both: true, n: due || undefined, on: v.kind === 'due', go: () => setView({ kind: 'due' }) }] : []),
     { key: 'inbox', label: 'Inbox', icon: Inbox, both: true, drop: null, n: notes.filter(isHomeless).length || undefined, on: home === 'inbox', go: () => act.folder(null) },
-    { key: 'folders', label: 'Folders', icon: null, head: true, mt: true, add: () => newFolder(null) },
-    ...folders(null),
+    { key: 'folders', label: 'Folders', icon: null, head: true, mt: true, add: () => setDraft({ parent: null }) },
+    ...folders(null), ...(draft && !tops.length ? [field] : []),
   ]
   const bottom: Node[] = [
     // what was copied on this Mac: only in the Mac app, where there is a clipboard to watch
@@ -126,11 +183,13 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
     { key: 'settings', label: 'Settings', icon: P.settings, on: v.kind === 'settings', go: () => setView({ kind: 'settings' }) },
   ].filter((r) => !hidden.includes(r.key as Tool))
   const row = (r: Node): React.ReactNode => {
+    if (r.key === 'draft' && draft) return <NewFolder key="draft" d={draft} above={above} into={s.doc.folders.find((f) => f.id === draft.parent)?.name} set={setDraft} />
     const droppable = dragging && r.drop !== undefined
     const Tag = (r.head ? 'div' : 'button') as 'button'
     const indent = r.indent ?? 22   // 48 is where the text beside a 16px icon begins
     return (
-      <div key={r.key} className={'row' + (r.head ? ' label' : '') + (r.folder && r.on ? ' opened' : '') + (r.mt ? ' gap' : '') + (r.group ? ' fold-gap' : '') + (r.title ? ' fold-top' : '') + (r.both ? ' both' : '')}>
+      <div key={r.key} className={'row' + (r.head ? ' label' : '') + (r.folder && r.on ? ' opened' : '') + (r.mt ? ' gap' : '') + (r.group ? ' fold-gap' : '') + (r.title ? ' fold-top' : '') + (r.both ? ' both' : '')}
+        onContextMenu={r.folder && editing !== r.key ? (e) => { e.preventDefault(); setSmenu(null); setFmenu({ id: r.folder!, x: e.clientX, y: e.clientY }) } : undefined}>
         {r.add && <button type="button" className="add" aria-label={r.addLabel ?? 'New folder'} title={r.addLabel ?? 'New folder'} onClick={r.add}><Icon d={Plus} size={14} w={1.75} /></button>}
         {r.folder && <button type="button" className={'add more' + (fmenu?.id === r.folder ? ' on' : '')} aria-label={`Rename, colour or delete ${r.label}`} title="Rename, colour, delete" aria-haspopup="menu"
           onMouseDown={(e) => { if (fmenu?.id === r.folder) e.stopPropagation() }}
@@ -147,7 +206,6 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
         ) : (
         <Tag
           type={r.head ? undefined : 'button'}
-          onContextMenu={r.folder ? (e) => { e.preventDefault(); setFmenu({ id: r.folder!, x: e.clientX, y: e.clientY }) } : undefined}
           data-folder={r.folder ?? (r.key === 'inbox' ? '' : undefined)}
           className={'nav' + (r.on ? ' on' : '') + (r.head ? ' head' : '') + (droppable && over === r.key ? ' drop' : '')}
           data-child={r.folder && !r.top ? '1' : undefined}
@@ -168,24 +226,32 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
     )
   }
   return (
-    <nav aria-label="Sidebar" aria-hidden={off} className={'side scroll' + (off ? ' off' : '')}>
+    <nav aria-label="Sidebar" aria-hidden={off} className={'side scroll' + (off ? ' off' : '')}
+      onContextMenu={(e) => { if (e.defaultPrevented || !e.currentTarget.contains(e.target as HTMLElement) || (e.target as HTMLElement).closest('input, .both')) return; e.preventDefault(); setFmenu(null); setSmenu({ x: e.clientX, y: e.clientY }) }}>
       {rows.map(row)}
       <div style={{ flex: 1, minHeight: 16 }} />
       {bottom.map((b) => row({ ...b, both: true }))}
+      {smenu && createPortal(
+        <Menu at={smenu} onClose={() => setSmenu(null)}>
+          <button type="button" role="menuitem" onClick={() => { setDraft({ parent: null }); setSmenu(null) }}><Icon d={FolderPlus} size={15} />New folder</button>
+          <button type="button" role="menuitem" onClick={() => { act.add(into); setSmenu(null) }}><Icon d={Plus} size={15} /><span className="one">{rows[0].label}</span></button>
+        </Menu>, document.body)}
       {fmenu && (() => {
         const f = s.doc.folders.find((x) => x.id === fmenu.id)
         if (!f) return null
-        const shown = folderColorKey(s.doc, f.id), up = upOf(s.doc.folders, f), tops = foldersIn(s.doc.folders, null), goals = tops.filter((x) => heads.has(x.id) && x.id !== up)
+        const shown = folderColorKey(s.doc, f.id), up = upOf(s.doc.folders, f), goals = tops.filter((x) => heads.has(x.id) && x.id !== up)
         // out of the sidebar: a phone's drawer would cut it off at its edge
         return createPortal(
           <Menu at={fmenu} onClose={() => setFmenu(null)}>
+            <button type="button" role="menuitem" onClick={() => { act.add(f.id); setFmenu(null) }}><Icon d={Plus} size={15} />New note</button>
+            <button type="button" role="menuitem" onClick={() => { setDraft({ parent: up ?? f.id }); setFmenu(null) }}><Icon d={FolderPlus} size={15} /><span className="one">{up ? `New folder in ${s.doc.folders.find((x) => x.id === up)?.name}` : 'New folder inside'}</span></button>
             <button type="button" role="menuitem" onClick={() => { setEditing(f.id); setFmenu(null) }}><Icon d={Pencil} size={15} />Rename</button>
-            {!up && <button type="button" role="menuitem" onClick={() => { newFolder(f.id); setFmenu(null) }}><Icon d={FolderPlus} size={15} />New folder inside</button>}
             {/* the way there without a mouse to drag it with; a folder with others inside stays where it is */}
-            {!heads.has(f.id) && (goals.length > 0 || up) && <>
+            {!heads.has(f.id) && <>
               <hr />
               <div className="lab">Move to</div>
               {goals.map((g) => <button key={g.id} type="button" role="menuitem" onClick={() => { placeFolder(f.id, g.id, 'in'); setFmenu(null) }}><Icon d={P.folder} size={15} style={{ color: folderColor(s.doc, g.id) }} /><span className="one">{g.name}</span></button>)}
+              <button type="button" role="menuitem" onClick={() => { setDraft({ parent: null, after: up ?? f.id, wrap: f.id }); setFmenu(null) }}><Icon d={FolderPlus} size={15} />New group…</button>
               {up && <button type="button" role="menuitem" onClick={() => { placeFolder(f.id, tops.at(-1)!.id, true); setFmenu(null) }}><Icon d={X} size={15} />No group</button>}
             </>}
             <hr />

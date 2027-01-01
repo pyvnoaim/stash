@@ -166,6 +166,10 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 .row:hover .more ~ .nav .one, .more.on ~ .nav .one, .more:focus-visible ~ .nav .one { margin-right: 22px; }
 .more.on ~ .nav .n { opacity: 0; }
 @media (hover: none) { .row:not(.opened) .add.more { display: none; } .row.opened .more ~ .nav .n { opacity: 0; } .row.opened .more ~ .nav .one { margin-right: 22px; } }
+.fnew { padding: 1px 4px 6px 0; } .fnew .rename { display: block; width: 100%; height: 28px; margin: 0; } .fnew .rename::placeholder { color: var(--muted); opacity: 0.8; }
+.fnew > div { display: flex; align-items: center; gap: 10px; margin-top: 4px; color: var(--muted); font-size: 12px; } .fnew > div .next { flex: none; margin-left: auto; }
+.fnew > div button { display: flex; align-items: center; gap: 5px; min-width: 0; height: 24px; padding: 0 6px 0 2px; border: 0; border-radius: 6px; background: transparent; color: inherit; font-size: 12px; cursor: pointer; } .fnew .cap { flex: none; min-width: 18px; height: 18px; padding: 0 4px; }
+@media (hover: hover) { .fnew > div button:hover { background: var(--hover); color: var(--fg); } } @media (hover: none) { .fnew .cap { display: none; } .fnew > div button { height: 32px; padding: 0 8px; } }
 .rename { flex: 1; min-width: 0; height: 26px; margin: 2px 30px 2px 4px; padding: 0 6px; border: 0; border-radius: 6px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--acc); color: var(--fg); font-size: 14px; outline: none; }
 .side .row { height: 30px; }
 .side .row { display: flex; align-items: center; }  /* centres the button; a flex box also keeps margins from collapsing */
@@ -301,15 +305,15 @@ button.pc { border: 0; background: transparent; font: inherit; }
 .due .srow { padding: 0 12px 0 0; gap: 12px; } .due .days { display: flex; flex: none; gap: 6px; } .due .srow .days .btn { min-width: 0; margin: 0; } .due .late { color: var(--red); }
 @media (max-width: 640px) { .due .srow { flex-wrap: wrap; padding-bottom: 12px; gap: 0; } .due .tread { flex-basis: 100%; } .due .days { padding-left: 14px; } }
 
-/* the trash (trash.tsx): by the day a note went, since they mostly go together */
+/* the trash (trash.tsx): a list by the day a note went, beside the one picked. Its header and headings are the Due page's too */
 .trash header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; } .trash header p { margin: 6px 0 0; }
-.trash h2 { display: flex; justify-content: space-between; margin: 0 0 8px; padding: 0 4px; font-size: 14px; font-weight: 600; } .trash h2 span { color: var(--muted); font-weight: 400; } .trash h2 .soon { color: var(--red); }
-.tnote + .tnote { border-top: 1px solid var(--line); } .tnote .srow { padding: 0 12px 0 0; gap: 12px; }
-.tnote .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.trash h2 { margin: 0 0 8px; padding: 0 4px; font-size: 14px; font-weight: 600; }
 .tread { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 8px 0 8px 14px; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
-.tread .one { display: block; } .srow .tread small.one { text-wrap: nowrap; } .tread svg { flex: none; color: var(--muted); transition: transform 240ms var(--ease); } .tread[aria-expanded='true'] svg { transform: rotate(90deg); }
-.tbody { padding: 0 14px 14px 39px; animation: fade 200ms var(--ease); }
-.tbody pre { max-height: 320px; margin: 0 0 12px; overflow: auto; font: 14px/1.6 var(--font); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tread .one { display: block; } .srow .tread small.one { text-wrap: nowrap; }
+.tr-list h2 { display: flex; justify-content: space-between; margin: 0; } .tr-list h2 span { font-weight: 400; } .tr-list .soon, .tr-meta .soon { color: var(--red); }
+.tr-note .back { display: none; } .tr-acts { display: flex; gap: 6px; margin-left: auto; } .tr-acts .btn.primary { height: 32px; margin: 0; }
+.tr-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 2px 0 24px; color: var(--muted); font-size: 13px; }
+.small .tr-list.behind, .small .tr-note.behind { display: none; } .small .tr-note .back { display: inline-flex; margin: 0 0 0 -8px; }
 @media (hover: hover) { .tread:hover svg { color: var(--fg); } }
 
 .plain { display: grid; place-items: center; height: 100%; text-align: center; }

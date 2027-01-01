@@ -525,9 +525,13 @@ export function importDoc(doc: Doc): () => void {
 
 /* ---------- folders ---------- */
 
-export function addFolder(parent: string | null = null) {
-  const f: Folder = { id: uid(), name: 'New folder', parent, color: null }
-  set({ doc: { ...state.doc, folders: [...state.doc.folders, f] } })
+/** A new folder, last in `parent` or right after one of the folders in it; they are numbered afresh, so the place syncs. */
+export function addFolder(name: string, parent: string | null = null, after?: string) {
+  const fs = state.doc.folders, f: Folder = { id: uid(), name, parent, color: null }, sibs = foldersIn(fs, parent)
+  const i = sibs.findIndex((x) => x.id === after)
+  sibs.splice(i < 0 ? sibs.length : i + 1, 0, f)
+  const order = new Map(sibs.map((x, n) => [x.id, n]))
+  set({ doc: { ...state.doc, folders: [...fs, f].map((x) => (order.has(x.id) && x.order !== order.get(x.id) ? { ...x, order: order.get(x.id) } : x)) } })
   return f.id
 }
 /** Which of the eight a folder shows, or null. `color: null` takes the parent's, `'none'` is no

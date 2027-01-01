@@ -36,11 +36,13 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   line that was found, its words marked until you type. The last row makes a note of the words.
 - **New** (first in the sidebar, "New in kova"; a phone has it over its list too): makes an empty note at once, in
   the folder open in the sidebar, with the cursor in its title. No box, nothing to choose first: the Folder
-  chip under the title moves it. A folder's + makes one in that folder. Left empty, it is gone again.
+  chip under the title moves it. A folder's + makes one in that folder (a heading's makes a folder in it). Left empty, it is gone again.
 - **Sidebar**: Inbox (notes without a folder) right under Search and New (Due between them when something is), then the folders. One with others in it
   is a heading over them, bold, without an icon; every other is its name with a dot in its colour. The number is what is left to do in it: the points
   of its `todo`, and checkboxes and dated points in its other notes. Every folder keeps its place in its group; one with nothing left to do
-  just has no number. A click on a folder opens its canvas beside the sidebar; no notes are listed here. The folder on screen is marked, also while a note of it is open. A folder's … (on hover; on a phone, on the open one) renames, moves (to another heading, or out of one), colours
+  just has no number. A click on a folder opens its canvas beside the sidebar; no notes are listed here. The folder on screen is marked, also while a note of it is open. The + over the folders, a heading's + or a right-click beside the folders opens a field where the new folder will stand; nothing is made before it has a name.
+  Enter makes it and asks for the next, Tab (or the button under the field) goes inside the folder above and ⇧Tab back out, so a group and what is in it are typed in one go; Esc, an empty Enter or a click elsewhere ends it.
+  A folder's … (on hover; on a phone, on the open one) makes a note or a folder in it, renames, moves (to another heading, out of one, or into a new group named there), colours
   or deletes it, and so does a right-click; a double-click renames. Drag a folder onto a heading to put it inside, or between two to order them (`sort.ts`): its name comes along beside the pointer, a line shows where it goes and how deep, the rest glides together once it is let go; Esc puts it back, and going into another folder has Undo. Drag a card or a search result
   onto a folder to move the note, a folder to reorder it. At the foot: Clipboard, Writing and Agents (Mac app), Bot
   (the owner), Subscriptions, Trash, Settings.
@@ -81,7 +83,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 - **Keys**: `⌘F` search, `⌘N` a new note, `⌘D` today's note, `⌘\` sidebar, `⌘⌫` delete the open note
   while not typing, Esc from a note back to search.
 - **Pages**: a note's text is a 66ch column on the left of its sheet, where a page of writing starts,
-  lined up with the info line under it. Trash, Settings and Writing are one centred
+  lined up with the info line under it. Due, Settings and Writing are one centred
   720px column (Subscriptions 1020px), so a wide window keeps their content in the middle. The sheet's padding and the note
   list's width grow with the window.
 - **What cannot be taken back** asks in place: the button's own words change ("Cut Claude off?") and a second
@@ -153,8 +155,8 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   in their own colours, the notes' text size), Tools (Writing, Agents, Bot and Subscriptions, each off on its own, per device: gone from the sidebar and the strip,
   its rows in Settings too, and what Writing and Agents do on this Mac stops; on again, it is as it was. Nothing is deleted, and the bot keeps trading), This Mac (open at login, menu bar, checking English) and Agents in the Mac app, Claude, Account and Backup. On and off is a
   switch, ink when on, never the accent; more than two choices are a segmented control, least on the left and most on the right (Off, Quiet, On). A row says in one line what it does.
-- **Trash** (`trash.tsx`): notes in cards by the day they were deleted, with the days left said once per day, red for the last two. A row has the title, its folder
-  and first line, and Restore, always there; a click opens its text to read, and Delete for good under it. Empty trash on top. Both ask first.
+- **Trash** (`trash.tsx`): a list beside a sheet, like the Clipboard. The list has the notes by the day they were deleted, each its title and folder, with the days left
+  said once per day, red for the last two, and Empty trash over it. The sheet has the one picked, to read, with Restore and Delete for good on top; either moves on to the next. Deleting asks first. ↑↓ move. On a phone the list, then the note.
 - **A page that breaks** (`broke.tsx`): only that page or note is replaced, by "This page broke" and Reload; the sidebar and the list stay. Never a blank window.
 - **Narrow windows and phones** (760px and under): one thing at a time. The list, or the note with "‹ Notes"; the
   sidebar is a drawer under the bar.
