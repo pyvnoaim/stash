@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from 'react'
 import { fold, plain } from '../lib/format.ts'
 import { unimport } from '../lib/merge.ts'
-import { addLines, cutPoint, pointList, pointsIn, putPoint, FOLDER_COLORS, folderPath, followLinks, hits, linker, takeLines, mentionIn, migrate, nearestColor, pathOf, resolveDay, tagsOf, tasksIn, titleOf, withDue, type Doc, type Folder, type Note } from '../lib/notes.ts'
+import { cutPoint, pointList, pointsIn, putPoint, FOLDER_COLORS, folderPath, followLinks, hits, linker, takeLines, mentionIn, migrate, nearestColor, pathOf, resolveDay, tagsOf, tasksIn, titleOf, withDue, type Doc, type Folder, type Note } from '../lib/notes.ts'
 
 export type { Doc, Folder, Note }
 export { FOLDER_COLORS, folderPath, linker, pathOf, tagsOf, titleOf }
@@ -313,14 +313,6 @@ export const setBody = (id: string, body: string) => withNote(id, (n) => (n.body
 export const isTodo = (n: Note) => titleOf(n).toLowerCase() === 'todo'
 /** What is left to do in a note: every point of a todo, else its checkboxes and dated points. */
 export const openIn = (n: Note) => (isTodo(n) ? pointsIn(n.body) : tasksIn(n.body).length)
-/** Lines for a note's own list, from the sidebar's "Add to todo". */
-export function addTo(id: string, text: string) {
-  const n = state.doc.notes.find((x) => x.id === id)
-  if (!n) return
-  const body = addLines(n.body, text)
-  setBody(id, body)
-  toast(`Added to ${pathOf(state.doc, n)}`, undoBodies(new Map([[id, [n.body, body]]])))
-}
 /** Lines already cut out of `from` (whose body was `was`) put into `to`. Undo is both notes or neither. */
 export function moveLines(from: string, was: string, to: string, text: string) {
   const get = (id: string) => state.doc.notes.find((x) => x.id === id)

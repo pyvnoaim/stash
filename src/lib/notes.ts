@@ -57,8 +57,6 @@ export interface Doc {
   deletes: core.Delete[]
 }
 
-export const TRASH_DAYS = core.TRASH_DAYS
-
 const localToday = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
 /** `today`, `tomorrow`, `fri`, `friday` → 'YYYY-MM-DD', the next such day; `nextweek` → next Monday;

@@ -232,12 +232,11 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 .pc.late { color: var(--red); }
 @media (hover: hover) { .pc:hover { background: var(--hover); color: var(--fg); } }
 .pc:focus-within { box-shadow: inset 0 0 0 1px var(--acc); }
-.pcx { display: grid; place-items: center; width: 18px; height: 18px; margin-left: -6px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); cursor: pointer; }
 .tagx { display: inline-flex; align-items: center; height: 24px; margin-left: 4px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); }
 .tagx button { height: 100%; border: 0; background: transparent; color: inherit; cursor: pointer; }
 .tagx .name { padding: 0 4px 0 8px; font-size: 13px; }
 .tagx .del { display: grid; place-items: center; width: 20px; padding: 0; }
-@media (hover: hover) { .tagx .del:hover, .pcx:hover { color: var(--fg); } }
+@media (hover: hover) { .tagx .del:hover { color: var(--fg); } }
 .tagin { width: 96px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--fg); outline: none; font-size: 13px; }
 /* the bar along the sheet's bottom edge, lined up with the text; it stays put while the note scrolls */
 .statbar { flex: none; display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 calc(clamp(20px, 5vw, 72px) - 8px); border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; line-height: 1; font-variant-numeric: tabular-nums; }
@@ -295,14 +294,6 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 button.pc { border: 0; background: transparent; font: inherit; }
 .tasks { display: flex; flex-direction: column; gap: 32px; width: 100%; max-width: 720px; margin: 0 auto; }
 .tasks h1, .plain h1 { margin: 0; font: 600 30px/1.25 var(--display); font-stretch: 114%; letter-spacing: -0.02em; }
-.group-head { display: flex; align-items: baseline; gap: 8px; padding: 0 12px 6px; font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
-.group-head.late { color: var(--red); }
-.trow { display: flex; align-items: flex-start; gap: 10px; padding: 6px 12px; border-radius: 9px; font-size: 17px; line-height: 1.65; }
-.trow .chk { margin: 5px 0 0; }
-.trow .src { flex: none; height: 24px; margin-top: 2px; padding: 0 8px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
-@media (hover: hover) { .trow .src:hover { background: var(--hover); color: var(--fg); } }
-.trow .chip { position: relative; margin-top: 4px; }
-.trow.on { background: var(--sel); }
 /* due (due.tsx): the trash's cards, with the days a task can move to */
 .due .srow { padding: 0 12px 0 0; gap: 12px; } .due .days { display: flex; flex: none; gap: 6px; } .due .srow .days .btn { min-width: 0; margin: 0; } .due .late { color: var(--red); }
 @media (max-width: 640px) { .due .srow { flex-wrap: wrap; padding-bottom: 12px; gap: 0; } .due .tread { flex-basis: 100%; } .due .days { padding-left: 14px; } }
@@ -492,9 +483,6 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 
 /* the heading Bots stands under */
-.subs-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
-.subs-total { margin: 10px 0 0; color: var(--muted); font-variant-numeric: tabular-nums; }
-.subs-total b { color: var(--fg); font: 600 22px/1 var(--display); letter-spacing: -0.01em; margin-right: 4px; }
 
 /* ---------- linking: the [[ list ---------- */
 .ed .cm-editor .cm-tooltip { border: 0; background: none; }

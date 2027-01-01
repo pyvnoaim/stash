@@ -10,21 +10,22 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/images/dark.png">
-  <img src=".github/images/light.png" width="860" alt="Stash: folders and notes in the sidebar, a note with checkboxes open beside it">
+  <img src=".github/images/light.png" width="860" alt="Stash: folders in the sidebar, and beside it the notes of one folder as cards on a canvas">
 </picture>
 
 </div>
 
 ---
 
-One screen: a sidebar with search and every note in its folder, and the open
-note beside it. New puts a line in a note you keep, or makes a note. Notes are markdown, styled as you type. Everything works offline and syncs to your own server.
+One screen: a sidebar with search and your folders, and beside it the open folder as a canvas
+with its notes as cards. A click on a card opens the note over it. Notes are markdown, styled as you type. Everything works offline and syncs to your own server.
 
-- **New**: a thought and where it goes, as a bullet in a project's `ideas` or `todo`, or as a note of its own
+- **Canvas**: drag the cards where you want them, zoom out to see them all; `todo` and `ideas` come first, and take a new line without being opened
+- **New**: `⌘N` makes an empty note in the open folder, the cursor in its title
 - **Search**: every note, by words in its title, folder or text, in any order
 - **History**: older versions of a note, to read or bring back
 - **Notes**: markdown with `- [ ]` checkboxes, `#tags`, `[[links]]` and pasted pictures; `@friday` after a checkbox dates it
-- **Folders**: the sidebar is a tree with the notes as its leaves; drag a note onto a folder to move it. A note without a folder is in the Inbox
+- **Folders**: in groups if you like; drag one to sort it, or drop a card on one to move its note. A note without a folder is in the Inbox
 - **Today's note**: `⌘D` opens the note titled with today's date, or makes it
 - **Subscriptions**: what goes out and comes in each month, edited in place
 - **From Claude**: an MCP server Claude Code signs into with a revocable key; it reads, writes and files notes
@@ -63,7 +64,7 @@ builds without it, for a local try only). It also writes `public/Stash.zip`, its
 
 ## How it is put together
 
-- **The app** is `src/app8/`: `app.tsx` (the screen), `editor.tsx` (CodeMirror), `store.ts`
+- **The app** is `src/app8/`: `app.tsx` (the screen), `editor.tsx` (CodeMirror), `board.tsx` (the canvas), `store.ts`
   (the document on this device), `sync.ts`, `bots.tsx`, `mac.ts` (the page's half of the Mac app).
   How it looks: `DESIGN.md`.
 - **The Mac app** is one file, `macos/Stash.swift`: a web view around the live site and what a page
