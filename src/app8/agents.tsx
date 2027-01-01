@@ -27,8 +27,9 @@ function subscribe(f: () => void) {
 let counting: ReturnType<typeof readSpent> | null = null
 const spentNow = () => (counting ??= readSpent().finally(() => { counting = null }))
 const useSessions = () => useSyncExternalStore(subscribe, () => now)
-/** How many sessions wait for an answer, for the sidebar. */
-export function useNeedYou() { const s = useSessions(); return Array.isArray(s) ? needYou(s) : 0 }
+const never = () => () => {}
+/** How many sessions wait for an answer, for the sidebar; with Agents switched off nothing is read. */
+export function useNeedYou(on: boolean) { const s = useSyncExternalStore(on ? subscribe : never, () => now); return on && Array.isArray(s) ? needYou(s) : 0 }
 
 type Box = [x: number, y: number, w: number, h: number]
 export const Px = ({ c, r }: { c: string, r: Box[] }) => <>{r.map(([x, y, w, h]) => <rect key={`${x},${y}`} x={x} y={y} width={w} height={h} fill={c} />)}</>

@@ -22,7 +22,7 @@ import { WritingSheet } from './writing.tsx'
 import {
   addFolder, boardOf, byPlace, dueNow, openIn, moveLines, pathOf, homeless, undoBodies, placeFolder, foldersIn, upOf, addTag, FOLDER_COLORS, folderColor, folderColorKey, setFolderColor, setDone, duplicate, factsOf, purge, toast, TODAY, bucket, closeToast, removeFolder, renameFolder, create, ago, dayLabel, folderPath, getState, live, move,
   linkMention, relinkAll, remove, removeTag, select, setBody, setDue, setQuery, setTitle, setUi, setView, tagsOf, titleOf,
-  useStore, visibleNotes, type Folder as FolderRec, type Note, type State, toSearch } from './store.ts'
+  useStore, visibleNotes, type Folder as FolderRec, type Note, type State, type Tool, toSearch } from './store.ts'
 
 /* ---------- icons: Lucide, one outline set, the stroke matched to the text beside it ---------- */
 const P = {
@@ -79,7 +79,8 @@ function tally(doc: State['doc'], notes: Note[]) {
 }
 function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s: State, off: boolean, dragging: string | null, act: RowActions, cur?: string }) {
   const bots = useHasBots(s.auth)
-  const waiting = useNeedYou()
+  const hidden = s.ui.off ?? []
+  const waiting = useNeedYou(!hidden.includes('agents'))
   const today = useToday()
   const due = useMemo(() => dueNow(s.doc, today).length, [s.doc, today])
   const [over, setOver] = useState<string | null>(null)
@@ -123,7 +124,7 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
     { key: 'subs', label: 'Subscriptions', icon: P.subs, on: v.kind === 'subs', go: () => setView({ kind: 'subs' }) },
     { key: 'trash', label: 'Trash', icon: P.trash, on: v.kind === 'trash', go: () => setView({ kind: 'trash' }) },
     { key: 'settings', label: 'Settings', icon: P.settings, on: v.kind === 'settings', go: () => setView({ kind: 'settings' }) },
-  ]
+  ].filter((r) => !hidden.includes(r.key as Tool))
   const row = (r: Node): React.ReactNode => {
     const droppable = dragging && r.drop !== undefined
     const Tag = (r.head ? 'div' : 'button') as 'button'
@@ -204,6 +205,7 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
 }
 
 function Rail({ s, off, act, into }: { into: string | null, s: State, off: boolean, act: RowActions }) {
+  const has = (t: Tool) => !s.ui.off?.includes(t)
   const bots = useHasBots(s.auth)
   const today = useToday()
   const late = useMemo(() => dueNow(s.doc, today), [s.doc, today]), due = late.length
@@ -256,10 +258,10 @@ function Rail({ s, off, act, into }: { into: string | null, s: State, off: boole
             {...takes(f.id)}><i>{names[i]}</i></button>) })}
       </div>
       {mac && btn('Clipboard', ClipboardList, v.kind === 'clips', () => setView({ kind: 'clips' }))}
-      {mac && btn('Writing', SpellCheck2, v.kind === 'writing', () => setView({ kind: 'writing' }))}
-      {mac && btn('Agents', Orbit, v.kind === 'agents', () => setView({ kind: 'agents' }))}
-      {bots && btn('Bot', BotIcon, v.kind === 'bots', () => setView({ kind: 'bots' }))}
-      {btn('Subscriptions', P.subs, v.kind === 'subs', () => setView({ kind: 'subs' }))}
+      {mac && has('writing') && btn('Writing', SpellCheck2, v.kind === 'writing', () => setView({ kind: 'writing' }))}
+      {mac && has('agents') && btn('Agents', Orbit, v.kind === 'agents', () => setView({ kind: 'agents' }))}
+      {bots && has('bots') && btn('Bot', BotIcon, v.kind === 'bots', () => setView({ kind: 'bots' }))}
+      {has('subs') && btn('Subscriptions', P.subs, v.kind === 'subs', () => setView({ kind: 'subs' }))}
       {btn('Trash', P.trash, v.kind === 'trash', () => setView({ kind: 'trash' }))}
       {btn('Settings', P.settings, v.kind === 'settings', () => setView({ kind: 'settings' }))}
       {pop && (

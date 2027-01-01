@@ -5,7 +5,7 @@
  */
 import type { Session, Used } from '../lib/agents.ts'
 import type { Kept } from '../lib/writing.ts'
-import { jot, appHook, checkUpdate, getState, leave, setApp, setUi, setView, toast, type MacUpdate } from './store.ts'
+import { jot, appHook, checkUpdate, getState, leave, setApp, setUi, setView, toast, type MacUpdate, type Tool } from './store.ts'
 
 export type WritingMode = 'on' | 'quiet' | 'off'
 type Op = { op: 'relaunch' } | { op: 'update', check?: boolean } | { op: 'hide' } | { op: 'theme', dark: boolean | null } | { op: 'chrome', sidebar: number, free: number[][] }
@@ -157,6 +157,37 @@ export const atLogin = async (on?: boolean): Promise<'on' | 'off' | 'ask' | null
 export const menuBar = async (on?: boolean): Promise<boolean | null> => {
   try { return ((await handler?.postMessage({ op: 'menuBar', on })) ?? null) as boolean | null } catch { return null }
 }
+
+let switching: Promise<unknown> = Promise.resolve()
+/** Switches a tool on or off on this device. Writing and Agents also work outside their page, in the Mac app: that
+ *  stops with them, and comes back as it was. One after the other, or a quick second click would keep "off" as how it was. */
+export const setTool = (tool: Tool, on: boolean) => (switching = switching.then(async () => {
+  const off = () => getState().ui.off ?? [], show = () => setUi({ off: off().filter((t) => t !== tool) })
+  if (on !== off().includes(tool)) return
+  const was = getState().ui.was ?? {}
+  if (on) {
+    // the app is told first, so that the rows that come back read how it stands now. Not waited for: macOS may
+    // be asking about notifications, and that can take as long as it likes
+    if (mac && tool === 'writing' && was.writing) void writingMode(was.writing)
+    const n = mac && tool === 'agents' ? was.agents : undefined
+    if (n) void notifying({ needs: n.needs, done: n.done, ...(n.asks && { asks: true }) }).then((now) => { if (n.asks && !now?.asks) toast("Claude Code's settings could not be changed") })
+    show()
+    return
+  }
+  // how it stood is kept before anything changes: the app can restart in between
+  const hide = (p: typeof was = {}) => setUi({ off: [...off(), tool], was: { ...was, ...p } })
+  if (mac && tool === 'writing') {
+    hide({ writing: await writingMode() })
+    if (await writingMode('off') !== 'off') show()   // an old app, which writingMode has said
+  } else if (mac && tool === 'agents') {
+    const n = await notifying()
+    if (n) hide({ agents: { needs: n.needs, done: n.done, asks: n.asks } })
+    // the hook in Claude Code's settings is touched only if it was there
+    const now = n && await notifying({ needs: false, done: -1, ...(n.asks && { asks: false }) })
+    if (!now) { show(); toast('The Mac app did not answer, so Agents is still on.') }
+    else if (now.asks) toast("Claude Code's settings could not be changed")
+  } else hide()
+}))
 
 export function startMac(focusSearch: () => void) {
   if (!handler) return

@@ -150,7 +150,8 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   In the app the S (`mark.tsx`) stands in two places only: beside the name at the top left, and larger on the sign-in page. There it starts as a whole circle, a cut runs through, and the
   halves slide apart, once, in about a second, while everything else is already there; under the pointer it draws in a little. Not on empty pages, not as a spinner: this is an editor first.
 - **Settings** (`settings.tsx`): on top the icon, both versions, how updates stand and the one button for it, if any. Then Appearance (the themes as small windows
-  in their own colours, the notes' text size), This Mac (open at login, menu bar, checking English) and Agents in the Mac app, Claude, Account and Backup. On and off is a
+  in their own colours, the notes' text size), Tools (Writing, Agents, Bot and Subscriptions, each off on its own, per device: gone from the sidebar and the strip,
+  its rows in Settings too, and what Writing and Agents do on this Mac stops; on again, it is as it was. Nothing is deleted, and the bot keeps trading), This Mac (open at login, menu bar, checking English) and Agents in the Mac app, Claude, Account and Backup. On and off is a
   switch, ink when on, never the accent; more than two choices are a segmented control, least on the left and most on the right (Off, Quiet, On). A row says in one line what it does.
 - **Trash** (`trash.tsx`): notes in cards by the day they were deleted, with the days left said once per day, red for the last two. A row has the title, its folder
   and first line, and Restore, always there; a click opens its text to read, and Delete for good under it. Empty trash on top. Both ask first.

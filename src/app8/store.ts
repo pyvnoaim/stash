@@ -15,6 +15,9 @@ export type View = { kind: 'notes', folder: string | null, tag: string | null, /
   | /** A folder's canvas; the Inbox's with null. */ { kind: 'board', folder: string | null }
   | { kind: 'due' } | { kind: 'subs' } | { kind: 'trash' } | { kind: 'settings' } | { kind: 'clips' } | { kind: 'writing' } | { kind: 'bots' } | { kind: 'agents' }
 
+/** The pages that can be switched off in Settings; named as their View. */
+export type Tool = 'writing' | 'agents' | 'bots' | 'subs'
+
 export interface Ui {
   theme: 'system' | 'light' | 'dark'
   sidebar: boolean
@@ -24,6 +27,9 @@ export interface Ui {
   inbox?: Folder['board']
   /** the Agents page's cost; shown unless switched off */
   cost?: boolean
+  /** the tools switched off on this device, and how the Mac app's own settings stood before, to put back */
+  off?: Tool[]
+  was?: { writing?: 'on' | 'quiet' | 'off', agents?: { needs: boolean, done: number, asks?: boolean } }
 }
 
 /** `ready`: installed and waiting for a restart. `problem`: offline, bad (did not verify) or place (could not be put in place). */
@@ -71,12 +77,12 @@ function startAt(doc: Doc): { view: View, sel: string | null } {
   const sel = doc.notes.some((n) => n.id === at.sel && !n.deletedAt) ? at.sel : null
   return { view: ok ? v : notesView, sel }
 }
-const at = startAt(startDoc)
+const at = startAt(startDoc), startUi = read<Ui>(UI_KEY, { theme: 'system', sidebar: true })
 
 let state: State = {
   doc: startDoc,
-  ui: read<Ui>(UI_KEY, { theme: 'system', sidebar: true }),
-  view: at.view,
+  ui: startUi,
+  view: startUi.off?.includes(at.view.kind as Tool) ? notesView : at.view,
   sel: at.sel,
   q: '',
   toast: null,

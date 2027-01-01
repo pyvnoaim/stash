@@ -1,8 +1,9 @@
 /* Settings: what this is and how it stands, then the choices. The Mac app's own are only there inside it. */
 import { useEffect, useRef, useState } from 'react'
-import { askApp, atLogin, menuBar, flagAgain, mac, nevers, notifying, restartApp, writingMode, type Notify, type WritingMode } from './mac.ts'
+import { askApp, atLogin, menuBar, flagAgain, mac, nevers, notifying, restartApp, setTool, writingMode, type Notify, type WritingMode } from './mac.ts'
+import { useHasBots } from './bots.tsx'
 import { Check } from 'lucide-react'
-import { ago, flushDoc, getState, importDoc, live, readBackup, reload, setUi, titleOf, toast, type Doc, type State } from './store.ts'
+import { ago, flushDoc, getState, importDoc, live, readBackup, reload, setUi, titleOf, toast, type Doc, type State, type Tool } from './store.ts'
 import { sending, unsent } from './sync.ts'
 
 /** A button for what cannot be taken back: the first click asks, a second within four seconds does it. */
@@ -24,6 +25,7 @@ const Row = ({ name, small, children }: { name: React.ReactNode, small?: React.R
 export function SettingsSheet({ s }: { s: State }) {
   // a new password ends the Claude key too, so its row asks again
   const [keys, setKeys] = useState(0)
+  const has = (t: Tool) => !s.ui.off?.includes(t)
   return (
     <section className="sheet" aria-label="Settings"><div className="sheet-scroll scroll">
       <div className="set">
@@ -47,7 +49,8 @@ export function SettingsSheet({ s }: { s: State }) {
             </div></div>
           </div>
         </section>
-        {mac ? <><ThisMac /><Agents cost={s.ui.cost !== false} /></> : /Macintosh/.test(navigator.userAgent) && !navigator.maxTouchPoints && (
+        <Tools s={s} has={has} />
+        {mac ? <><ThisMac writing={has('writing')} />{has('agents') && <Agents cost={s.ui.cost !== false} />}</> : /Macintosh/.test(navigator.userAgent) && !navigator.maxTouchPoints && (
           <section>
             <h2>This Mac</h2>
             <div className="group"><Row name="Stash for Mac" small="Adds the Clipboard, Writing and Agents. It updates itself."><a className="btn" href="/Stash.zip" download>Download</a></Row></div>
@@ -83,13 +86,32 @@ function Me({ s }: { s: State }) {
   )
 }
 
-function ThisMac() {
+/** Off takes a tool out of the sidebar on this device, and stops what it does on this Mac; nothing it kept is deleted. */
+function Tools({ s, has }: { s: State, has: (t: Tool) => boolean }) {
+  const bots = useHasBots(s.auth)
+  const row = (t: Tool, name: string, small: string) => <Row name={name} small={small}><Switch label={name} on={has(t)} set={(on) => void setTool(t, on)} /></Row>
+  return (
+    <section>
+      <h2>Tools</h2>
+      <div className="group">
+        {mac && row('writing', 'Writing', 'Off also stops checking English while you type. ⌥⌘E still checks.')}
+        {mac && row('agents', 'Agents', 'Off also stops its notifications. The menu bar has its own switch.')}
+        {bots && row('bots', 'Bot', 'Off only hides it here. Rider keeps trading; Pause is on its page.')}
+        {row('subs', 'Subscriptions', 'Off only hides them here. The list is kept.')}
+      </div>
+    </section>
+  )
+}
+
+function ThisMac({ writing }: { writing: boolean }) {
   const [login, setLogin] = useState<Awaited<ReturnType<typeof atLogin>>>(null)
   const [english, setEnglish] = useState<WritingMode | null>(null)
   const [never, setNever] = useState<string[]>([])
   const [open, setOpen] = useState(false)
   const [bar, setBar] = useState<boolean | null>(null)
-  useEffect(() => { void menuBar().then(setBar); void atLogin().then(setLogin); void writingMode().then(setEnglish); void nevers().then(setNever) }, [])
+  useEffect(() => { void menuBar().then(setBar); void atLogin().then(setLogin) }, [])
+  // again when Writing is switched back on, which puts its mode back
+  useEffect(() => { if (writing) { void writingMode().then(setEnglish); void nevers().then(setNever) } }, [writing])
   return (
     <section>
       <h2>This Mac</h2>
@@ -97,10 +119,10 @@ function ThisMac() {
         {login && <Row name="Open at login" small={login === 'ask' ? 'macOS wants you to allow it: System Settings, General, Login Items.' : 'In the background, without its window. The Clipboard, Writing and notifications work only while Stash is open.'}>
           <Switch label="Open at login" on={login !== 'off'} set={(on) => void atLogin(on).then((v) => { setLogin(v ?? login); if (on && v === 'off') toast('macOS did not allow it') })} /></Row>}
         {bar !== null && <Row name="Show in the menu bar" small="The S at the top of the screen: which Claude sessions work or need you, and a quick note from any app."><Switch label="Show in the menu bar" on={bar} set={(on) => void menuBar(on).then((v) => setBar(v ?? bar))} /></Row>}
-        <Row name="Check English while typing" small="Quiet only keeps mistakes for the Writing page. On also underlines them, in any app and in your notes. ⌥⌘E checks either way.">
-          <Seg label="Check English while typing" at={english} of={[['off', 'Off'], ['quiet', 'Quiet'], ['on', 'On']]} set={(v) => v && void writingMode(v).then(setEnglish)} /></Row>
-        {never.length > 0 && <Row name="Not a mistake" small={`${never.length === 1 ? 'One thing' : `${never.length} things`} you told Stash not to flag.`}><button type="button" className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'}</button></Row>}
-        {open && never.map((k) => <Row key={k} name={k.replace('→', ' → ')}><button type="button" className="btn" onClick={() => { setNever(never.filter((x) => x !== k)); void flagAgain(k) }}>Flag again</button></Row>)}
+        {writing && <Row name="Check English while typing" small="Quiet only keeps mistakes for the Writing page. On also underlines them, in any app and in your notes. ⌥⌘E checks either way.">
+          <Seg label="Check English while typing" at={english} of={[['off', 'Off'], ['quiet', 'Quiet'], ['on', 'On']]} set={(v) => v && void writingMode(v).then(setEnglish)} /></Row>}
+        {writing && never.length > 0 && <Row name="Not a mistake" small={`${never.length === 1 ? 'One thing' : `${never.length} things`} you told Stash not to flag.`}><button type="button" className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'}</button></Row>}
+        {writing && open && never.map((k) => <Row key={k} name={k.replace('→', ' → ')}><button type="button" className="btn" onClick={() => { setNever(never.filter((x) => x !== k)); void flagAgain(k) }}>Flag again</button></Row>)}
       </div>
     </section>
   )
