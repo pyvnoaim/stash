@@ -10,7 +10,8 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
 | Surface | Token | Used for |
 | --- | --- | --- |
 | Ground | `--bg`, `--glass` | the window. In the Mac app `--glass` is clear and the `.sidebar` material shows through (Stash.swift) |
-| Sheet | `--card` + `--edge` | the open note, Due, Subscriptions, Trash, Settings, Writing, Bot, Agents: the solid panels, everything else is ground |
+| Paper | `--paper` | a note: its card on the canvas and the open note, the same colour |
+| Sheet | `--card` + `--edge` | Due, Subscriptions, Trash, Settings, Writing, Bot, Agents: the solid panels, everything else is ground |
 | Float | `--pop` + `--pop-edge` | menus and toasts, the only things with a shadow |
 | Panel | `--fg` at 3% + `--edge` | the note list and the Clipboard's: set apart from the sidebar, lighter than a sheet |
 | Hairline | `--line` | see-through, so it blends on any surface |
