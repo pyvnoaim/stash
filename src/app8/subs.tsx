@@ -5,6 +5,7 @@ import {
   BookOpen, Car, ChevronLeft, ChevronRight, Cloud, Code, CreditCard, Dumbbell, Gamepad2, Globe, HeartPulse, House, Mail, MessageCircle, Music, Play, Plus, Server,
   ShoppingBag, Smartphone, Sparkles, TrainFront, TrendingUp, Umbrella, Users, Wallet, Wifi, Zap, type LucideIcon,
 } from 'lucide-react'
+import { slides } from './motion.ts'
 import { CYCLES, monthlyCost, nextCharge } from '../lib/core.ts'
 import { logoOf } from '../lib/logos.ts'
 import { addMonths, anchorOn, chargesIn, daysIn, kindOf, sumOf, type Charge, type SubKind } from '../lib/subs.ts'
@@ -73,7 +74,7 @@ function SubEdit({ sub, onClose, onPlace }: { sub: Sub | null, onClose: () => vo
     <form ref={form} tabIndex={-1} noValidate className="sedit" onSubmit={(e) => { e.preventDefault(); onClose() }}
       onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); drop() } else if (e.key === 'Enter' && e.target === e.currentTarget) onClose() }}>
       {!sub && (
-        <div className="seg" role="group" aria-label="Which way the money goes">
+        <div ref={slides} className="seg" role="group" aria-label="Which way the money goes">
           {(['expense', 'income'] as const).map((k) => <button key={k} type="button" aria-pressed={d.kind === k} className={d.kind === k ? 'on' : ''} onClick={() => setD({ ...d, kind: k })}>{k === 'expense' ? 'Goes out' : 'Comes in'}</button>)}
         </div>
       )}
@@ -81,7 +82,7 @@ function SubEdit({ sub, onClose, onPlace }: { sub: Sub | null, onClose: () => vo
         <label>Name<input autoFocus={!sub?.name} value={d.name} placeholder={d.kind === 'expense' ? 'Netflix' : 'Salary'} onChange={(e) => setD({ ...d, name: e.target.value })} /></label>
         <label>Price<input type="number" inputMode="decimal" step="0.01" min="0" value={d.cost} placeholder="0.00" onChange={(e) => setD({ ...d, cost: e.target.value })} /></label>
       </div>
-      <div className="seg" role="group" aria-label="Every">
+      <div ref={slides} className="seg" role="group" aria-label="Every">
         {CYCLES.map((c) => <button key={c} type="button" aria-pressed={d.cycle === c} className={d.cycle === c ? 'on' : ''} onClick={() => setD({ ...d, cycle: c })}>{cap(EVERY[c])}</button>)}
       </div>
       <div className="sacts">
@@ -149,7 +150,7 @@ export function SubsSheet({ s }: { s: State }) {
             <h1>{total}</h1>
             <p aria-live="polite">{caption}</p>
           </div>
-          <div className="seg" role="group" aria-label="View">
+          <div ref={slides} className="seg" role="group" aria-label="View">
             {(['month', 'costs', 'year'] as const).map((v) => <button key={v} type="button" aria-pressed={view === v} className={view === v ? 'on' : ''} onClick={() => { setView(v); setOpen(null); setPlacing(null) }}>{cap(v)}</button>)}
           </div>
           <button type="button" className="btn sadd" onClick={() => { setView('month'); setPicked(null); setPlacing(null); setHeld(null); setOpen('new') }}><Plus size={16} aria-hidden="true" />Add</button>

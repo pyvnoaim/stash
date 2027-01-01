@@ -1,6 +1,7 @@
 /* The trash: deleted notes in a list by the day they went, beside it the one picked, to read, to put back, or to delete for good. */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, CornerUpLeft, Folder, Inbox } from 'lucide-react'
+import { useGlide } from './motion.ts'
 import { Sure } from './settings.tsx'
 import { closeToast, folderColor, folderPath, purge, restore, titleOf, toast, type Note, type State } from './store.ts'
 
@@ -25,6 +26,8 @@ export function TrashSheet({ s, go }: { s: State, go: (id: string) => void }) {
   // the next one takes its place, so several can go one after the other
   const on = (n: Note) => { const i = order.indexOf(n); setSel((order[i + 1] ?? order[i - 1])?.id ?? null); setReading(false) }
   const back = (n: Note) => { on(n); restore(n.id); toast(`Back in ${place(n)}`, () => { closeToast(); go(n.id) }, { label: 'Open' }) }
+  const box = useRef<HTMLDivElement>(null)
+  useGlide(box, [...days].map(([d, l]) => d + ':' + l.map((n) => n.id)).join(), true)
   // on the window: a click gives a row no focus in Safari and the Mac app
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -43,11 +46,11 @@ export function TrashSheet({ s, go }: { s: State, go: (id: string) => void }) {
       <section className={'list tr-list' + (reading ? ' behind' : '')} aria-label="Trash">
         <div className="list-head"><b>Trash</b><span className="muted" style={{ fontSize: 13 }}>{gone.length}</span>
           <Sure label="Empty trash" ask={`Delete ${gone.length === 1 ? 'it' : `all ${gone.length}`} for good?`} act={() => purge(...gone.map((n) => n.id))} /></div>
-        <div className="list-body scroll">{[...days].map(([d, notes]) => (
+        <div ref={box} className="list-body scroll">{[...days].map(([d, notes]) => (
           <div key={d}>
-            <h2 className="clip-day">{went(d)}{left(d)}</h2>
+            <h2 className="clip-day" data-k={'day' + d}>{went(d)}{left(d)}</h2>
             {notes.map((n) => (
-              <button key={n.id} type="button" className={'item' + (n === cur ? ' on' : '')} aria-current={n === cur || undefined} onClick={() => { setSel(n.id); setReading(true) }}>
+              <button key={n.id} data-k={n.id} type="button" className={'item' + (n === cur ? ' on' : '')} aria-current={n === cur || undefined} onClick={() => { setSel(n.id); setReading(true) }}>
                 <b className="nt">{titleOf(n) || 'Untitled'}</b><span className="nm">{where(n)}</span>
               </button>
             ))}

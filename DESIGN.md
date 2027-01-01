@@ -168,5 +168,11 @@ Sentence case. Plain words for what happens ("Delete note", "Moved to Work"). Un
 
 ## Motion
 
-One curve (`--ease`). Hovers 240ms, a canvas opening 460ms (readable after 200), the sidebar 300–420ms, toasts rise 300ms. A card growing into its page 360ms, one stepping aside 320ms, a point
+One curve (`--ease`). Hovers 240ms, a canvas opening 460ms (readable after 200), the sidebar 300–420ms, toasts 340ms. A card growing into its page 360ms, one stepping aside 320ms, a point
 finished 420ms. Everything respects `prefers-reduced-motion`.
+
+The shared ones are in `motion.ts`. A menu grows out of the spot that was clicked (150ms) and fades at once. On another page what stands on the panels comes up 8px (300ms), the panels stay.
+Folders made, moved or deleted, and notes leaving the trash, make the other rows glide to their places (260ms). The mark of a segmented control slides to the one picked.
+Typing, search results and ↑↓ are never animated.
+
+A message (`toast.tsx`) shows alone: a new one comes up in front as the last sinks behind it, and only the newest can be undone. It stays five seconds, longer while it is pointed at, and the ✕ or a pull down sends it away.

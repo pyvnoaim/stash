@@ -2,7 +2,7 @@
    be, and a heading it would go into lights up; let go, it and the rows around it glide to their places. While it is dragged
    React draws nothing. A finger scrolls the list instead. */
 import { flushSync } from 'react-dom'
-import { calm } from './board.tsx'
+import { calm } from './motion.ts'
 
 /** Beside `target`, or last in it. */
 type Goal = { target: string, at: boolean | 'in' }
@@ -90,11 +90,12 @@ export function dragFolder(e: React.PointerEvent<HTMLElement>, id: string, hasKi
     const soon = () => { setTimeout(eaten) }
     addEventListener('click', eat, true); addEventListener('pointerdown', eaten, true)
     if (drop) soon(); else addEventListener('pointerup', soon, true)
-    lit?.classList.remove('drop'); line!.remove(); document.documentElement.classList.remove('sorting')
+    lit?.classList.remove('drop'); line!.remove()
     const all = () => [...side.querySelectorAll<HTMLElement>('.row')]
     const was = new Map(all().map((el) => [el, el.getBoundingClientRect().top])), name = (el: Element) => el.querySelector<HTMLElement>('.nav')?.dataset.folder
     const byName = new Map([...was].flatMap(([el, t]): [string, number][] => { const n = name(el); return n ? [[n, t]] : [] }))
     if (to) flushSync(() => place(to))
+    document.documentElement.classList.remove('sorting')   // only now: it also keeps useGlide (motion.ts) from moving the same rows
     const mine = side.querySelector<HTMLElement>(`.nav[data-folder="${CSS.escape(id)}"]`)?.closest<HTMLElement>('.row')
     if (!calm() && to) for (const el of all()) {
       const t = was.get(el) ?? byName.get(name(el) ?? '')

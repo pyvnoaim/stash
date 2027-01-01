@@ -41,7 +41,7 @@ export interface State {
   view: View
   sel: string | null
   q: string
-  toast: { id: number, text: string, undo?: () => void, label?: string, stay?: boolean } | null
+  toast: { id: number, text: string, undo?: () => void, label?: string, stay?: boolean, strict?: boolean } | null
   /** what the server is serving against what is running: null until it has been asked */
   update: 'current' | 'app' | 'new' | null
   /** the Mac app around the page: null in a browser, or from an app too old to say */
@@ -398,10 +398,9 @@ export function moveDue({ note, line, due }: Due, to: string) {
 }
 export const setDone = (id: string, on: boolean) => withNote(id, ({ done: _, ...n }) => ({ ...n, ...(on && { done: now() }), edited: now() }))
 
-export function toast(text: string, undo?: () => void, opts: { label?: string, stay?: boolean } = {}) {
-  const id = now()
+export function toast(text: string, undo?: () => void, opts: { label?: string, stay?: boolean, /** gone after five seconds, pointed at or not */ strict?: boolean } = {}) {
+  const id = Math.max(now(), (state.toast?.id ?? 0) + 1)
   set({ toast: { id, text, undo, ...opts } })
-  if (!opts.stay) setTimeout(() => { if (state.toast?.id === id) set({ toast: null }) }, 5000)
 }
 
 /* ---------- updates: is the server serving a newer build than the one running? ---------- */

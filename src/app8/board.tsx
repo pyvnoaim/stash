@@ -9,11 +9,10 @@ import { flushSync } from 'react-dom'
 import { bound, depth, fit, GAP, HEAD, lay, push, snap, WIDE, zoom, type Box, type Dir, type Look, whole } from '../lib/board.ts'
 import { addLines, pointList, resolveDay, tasksIn } from '../lib/notes.ts'
 import { plain } from '../lib/format.ts'
+import { calm, EASE } from './motion.ts'
 import { useToday } from './due.tsx'
 import { boardOf, bucket, byPlace, dayLabel, finishPoint, folderColor, getState, homeless, isTodo, live, move, movePoint, openIn, setBoard, setBody, setTitle, foldersIn, titleOf, type Note, type State } from './store.ts'
 
-export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
-const EASE = 'cubic-bezier(0.2, 0.9, 0.25, 1)'
 
 /** From a card to its page and back: the one grows out of the other, and its title travels along. `from` and `to` give the box and the title. */
 type Pair = () => [Element | null | undefined, Element | null | undefined]

@@ -91,7 +91,7 @@ export function WritingSheet() {
     const back = () => setGone((g) => new Set([...g].filter((id) => !ids.includes(id))))
     setGone((g) => new Set([...g, ...ids]))
     const t = setTimeout(() => void neverWriting(ids).then((ok) => { if (!ok) { back(); toast('This needs the new Mac app. It installs itself, then asks for a restart.') } }), 5000)
-    toast('Stash will not flag that again', () => { clearTimeout(t); back(); closeToast() })
+    toast('Stash will not flag that again', () => { clearTimeout(t); back(); closeToast() }, { strict: true })
   }
   const days: { label: string, rows: Kept[] }[] = []
   for (const k of list.slice(0, many)) { const l = dayOf(k.date); if (days.at(-1)?.label !== l) days.push({ label: l, rows: [] }); days.at(-1)!.rows.push(k) }

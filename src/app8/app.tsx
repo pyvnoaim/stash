@@ -17,6 +17,8 @@ import { Mark } from './mark.tsx'
 import { DueSheet, useToday } from './due.tsx'
 import { SettingsSheet } from './settings.tsx'
 import { TrashSheet } from './trash.tsx'
+import { calm, EASE, fadeAway, useGlide } from './motion.ts'
+import { Toasts } from './toast.tsx'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, pinClip, keepClip, leftClips, pasteClip, pasteTo, readClips, removeClip, removing, thumbUrl, type Clip } from './mac.ts'
 import { WritingSheet } from './writing.tsx'
 import {
@@ -106,7 +108,7 @@ function NewFolder({ d, above, into, set }: { d: Draft, /** the folder it would 
   }
   const step: Draft | null = d.wrap ? null : d.parent ? { parent: null, after: d.parent } : above ? { parent: above.id } : null
   return (
-    <div className="fnew" style={{ paddingLeft: d.parent ? 42 : 16 }}>
+    <div className="fnew" data-k="draft" style={{ paddingLeft: d.parent ? 42 : 16 }}>
       <input ref={field} className="rename" autoFocus aria-label={into ? `New folder in ${into}` : d.wrap ? 'New group' : 'New folder'} placeholder={d.wrap ? 'Name of the group' : into ? `Folder in ${into}` : 'Folder name'}
         onBlur={leave}
         onKeyDown={(e) => {
@@ -182,13 +184,15 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
     { key: 'trash', label: 'Trash', icon: P.trash, on: v.kind === 'trash', go: () => setView({ kind: 'trash' }) },
     { key: 'settings', label: 'Settings', icon: P.settings, on: v.kind === 'settings', go: () => setView({ kind: 'settings' }) },
   ].filter((r) => !hidden.includes(r.key as Tool))
+  const side = useRef<HTMLElement>(null)
+  useGlide(side, rows.map((r) => r.key + (r.group ? '+' : '')).join())
   const row = (r: Node): React.ReactNode => {
     if (r.key === 'draft' && draft) return <NewFolder key="draft" d={draft} above={above} into={s.doc.folders.find((f) => f.id === draft.parent)?.name} set={setDraft} />
     const droppable = dragging && r.drop !== undefined
     const Tag = (r.head ? 'div' : 'button') as 'button'
     const indent = r.indent ?? 22   // 48 is where the text beside a 16px icon begins
     return (
-      <div key={r.key} className={'row' + (r.head ? ' label' : '') + (r.folder && r.on ? ' opened' : '') + (r.mt ? ' gap' : '') + (r.group ? ' fold-gap' : '') + (r.title ? ' fold-top' : '') + (r.both ? ' both' : '')}
+      <div key={r.key} data-k={bottom.some((b) => b.key === r.key) ? undefined : r.key} className={'row' + (r.head ? ' label' : '') + (r.folder && r.on ? ' opened' : '') + (r.mt ? ' gap' : '') + (r.group ? ' fold-gap' : '') + (r.title ? ' fold-top' : '') + (r.both ? ' both' : '')}
         onContextMenu={r.folder && editing !== r.key ? (e) => { e.preventDefault(); setSmenu(null); setFmenu({ id: r.folder!, x: e.clientX, y: e.clientY }) } : undefined}>
         {r.add && <button type="button" className="add" aria-label={r.addLabel ?? 'New folder'} title={r.addLabel ?? 'New folder'} onClick={r.add}><Icon d={Plus} size={14} w={1.75} /></button>}
         {r.folder && <button type="button" className={'add more' + (fmenu?.id === r.folder ? ' on' : '')} aria-label={`Rename, colour or delete ${r.label}`} title="Rename, colour, delete" aria-haspopup="menu"
@@ -226,7 +230,7 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
     )
   }
   return (
-    <nav aria-label="Sidebar" aria-hidden={off} className={'side scroll' + (off ? ' off' : '')}
+    <nav ref={side} aria-label="Sidebar" aria-hidden={off} className={'side scroll' + (off ? ' off' : '')}
       onContextMenu={(e) => { if (e.defaultPrevented || !e.currentTarget.contains(e.target as HTMLElement) || (e.target as HTMLElement).closest('input, .both')) return; e.preventDefault(); setFmenu(null); setSmenu({ x: e.clientX, y: e.clientY }) }}>
       {rows.map(row)}
       <div style={{ flex: 1, minHeight: 16 }} />
@@ -357,9 +361,13 @@ function Menu({ at, onClose, children }: { at: { x: number, y: number, up?: bool
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState(at)
   useLayoutEffect(() => {
-    const r = ref.current!.getBoundingClientRect()
-    setPos({ x: Math.max(8, Math.min(at.x, innerWidth - r.width - 8)), y: Math.max(8, Math.min(at.y, innerHeight - r.height - 8)) })
+    const e = ref.current!, x = Math.max(8, Math.min(at.x, innerWidth - e.offsetWidth - 8)), y = Math.max(8, Math.min(at.y, innerHeight - e.offsetHeight - 8))
+    setPos({ x, y })
+    // out of the spot that was clicked
+    e.style.transformOrigin = `${at.x - x}px ${at.up ? '100%' : at.y - y + 'px'}`
+    if (!calm()) e.animate([{ opacity: 0, transform: 'scale(0.95)' }, { opacity: 1, transform: 'none' }], { duration: 150, easing: EASE })
   }, [at])
+  useLayoutEffect(() => { const e = ref.current!; return () => fadeAway(e, {}, 90) }, [])
   return <div ref={ref} className="menu" role="menu" style={at.up ? { left: pos.x, bottom: innerHeight - at.y } : { left: pos.x, top: pos.y }} onMouseDown={(e) => e.stopPropagation()}>{children}</div>
 }
 
@@ -808,7 +816,7 @@ function ClipsView({ q }: { q: string }) {
   const order = groups.flatMap((g) => g.clips)
   const cur = order.find((c) => c.id === sel) ?? order[0]
   const remove = (c: Clip) => { const i = order.indexOf(c); setSel(order[i + 1]?.id ?? order[i - 1]?.id ?? null); removeClip(c.id); redraw((n) => n + 1)
-    toast('Removed', () => { keepClip(c.id); setSel(c.id); redraw((n) => n + 1); closeToast() })
+    toast('Removed', () => { keepClip(c.id); setSel(c.id); redraw((n) => n + 1); closeToast() }, { strict: true })
   }
 
   // ⌥⌘V (mac.ts) starts at the newest, whatever was picked last time, and Enter pastes into the app it was pressed in
@@ -974,6 +982,14 @@ export default function App() {
   const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 760px)').matches)
   const [drawer, setDrawer] = useState(false)
   const [reading, setReading] = useState(false)
+  // another page: what is on its panels comes up a little, the panels stay. Canvases have their own, and what is searched is just there
+  const page = useRef<HTMLDivElement>(null), paged = useRef(s.view.kind)
+  useLayoutEffect(() => {
+    const k = s.view.kind, same = paged.current === k
+    paged.current = k
+    if (same || k === 'board' || k === 'notes' || calm()) return
+    for (const e of page.current?.querySelectorAll(':scope > section > *') ?? []) e.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 300, easing: EASE })
+  }, [s.view.kind])
   useEffect(() => {
     const m = matchMedia('(max-width: 760px)')
     const on = () => setNarrow(m.matches)
@@ -1181,7 +1197,7 @@ export default function App() {
         {narrow && drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
         <Sidebar s={s} off={narrow ? !drawer : !s.ui.sidebar} dragging={dragging} act={rowAct} cur={cur?.id} into={into} />
         {!narrow && <Rail s={s} off={s.ui.sidebar} act={rowAct} into={into} />}
-        <div className={'page' + (s.ui.sidebar ? '' : ' narrow') + (reading && cur ? ' reading' : '')}><Broke key={board !== undefined && !narrow ? 'board' : v.kind}>
+        <div ref={page} className={'page' + (s.ui.sidebar ? '' : ' narrow') + (reading && cur ? ' reading' : '')}><Broke key={board !== undefined && !narrow ? 'board' : v.kind}>
           {board !== undefined && !narrow && <Board key={board ?? 'inbox'} doc={s.doc} saved={boardOf(s, board)} folder={board} naming={naming} under={onCanvas} act={canvas} />}
           {onCanvas && <div className="note-over" onMouseDown={(e) => { if (e.target === e.currentTarget) toCanvas() }}>{sheet}</div>}
           {v.kind === 'notes' && !onCanvas && (
@@ -1215,13 +1231,7 @@ export default function App() {
       </div>
 
       {menu && <NoteMenu s={s} at={menu} id={menu.id} onDelete={del} onClose={() => setMenu(null)} />}
-      {s.toast && (
-        <div role="status" className="toast">
-          <span>{s.toast.text}</span>
-          {s.toast.undo && <button type="button" onClick={s.toast.undo}>{s.toast.label ?? 'Undo'}</button>}
-          {!s.toast.undo && <button type="button" aria-label="Dismiss" onClick={closeToast}><Icon d={P.x} size={12} w={2} /></button>}
-        </div>
-      )}
+      <Toasts t={s.toast} />
     </div>
   )
 }

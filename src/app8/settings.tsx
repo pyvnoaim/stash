@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { askApp, atLogin, menuBar, flagAgain, mac, nevers, notifying, restartApp, setTool, writingMode, type Notify, type WritingMode } from './mac.ts'
 import { useHasBots } from './bots.tsx'
 import { Check } from 'lucide-react'
+import { slides } from './motion.ts'
 import { ago, flushDoc, getState, importDoc, live, readBackup, reload, setUi, titleOf, toast, type Doc, type State, type Tool } from './store.ts'
 import { sending, unsent } from './sync.ts'
 
@@ -15,7 +16,7 @@ export function Sure({ label, ask, del, act }: { label: string, ask: string, del
 const Switch = ({ label, on, set }: { label: string, on: boolean, set: (on: boolean) => void }) => <button type="button" role="switch" aria-label={label} aria-checked={on} className="switch" onClick={() => set(!on)} />
 function Seg<T extends string | number | null>({ label, at, of, set }: { label: string, at: T, of: [T, string][], set: (v: T) => void }) {
   return (
-    <div className="seg" role="group" aria-label={label}>
+    <div ref={slides} className="seg" role="group" aria-label={label}>
       {of.map(([v, text]) => <button key={text} type="button" aria-pressed={at === v} className={at === v ? 'on' : ''} onClick={() => set(v)}>{text}</button>)}
     </div>
   )

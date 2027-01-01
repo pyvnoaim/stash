@@ -2,6 +2,7 @@
    figures and the coin picked, that coin's chart, what the top traders open, the money, the coins and the trades. Its buttons trade on paper too. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Calculator, Fish, Hand, LogOut, Radar, ShieldAlert, TrendingUp, Zap } from 'lucide-react'
+import { slides } from './motion.ts'
 import { big, dayMove, doing, ENOUGH, gone, lean, long, nearest, next, percent, place, plan, price, signed, stuck, tone, wayOut, why, type Coin, type Live, type Open, type Page, type Step, type Who } from '../lib/bots.ts'
 import { Creature, Px, Wheel, type Cast } from './agents.tsx'
 import { toast } from './store.ts'
@@ -216,7 +217,7 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
         <div className="bt-money">
           <strong>{usd.format(money)}</strong>
           <p>From {usd.format(s.begin).replace('.00', '')}, {n ? <>{n} {n === 1 ? 'trade' : 'trades'}, <span className="up">{won} won</span>, <span className="down">{n - won} lost</span></> : 'no finished trade yet'}</p>
-          <div className="seg" role="group" aria-label="Whose money">{(['bot', 'you', 'whale'] as const).map((w) => <button key={w} type="button" className={who === w ? 'on' : ''} aria-pressed={who === w} onClick={() => setWho(w)}>{NAMES[w]}</button>)}</div>
+          <div ref={slides} className="seg" role="group" aria-label="Whose money">{(['bot', 'you', 'whale'] as const).map((w) => <button key={w} type="button" className={who === w ? 'on' : ''} aria-pressed={who === w} onClick={() => setWho(w)}>{NAMES[w]}</button>)}</div>
         </div>
       </header>
       <section className="ag-box" aria-label="At work">
@@ -255,8 +256,8 @@ export function BotsSheet({ onGone }: { onGone: () => void }) {
             </div>
             {!mine && <div className="bt-card" role="group" aria-label={`Trade ${coin} yourself`}>
               <p><b>Trade {coin} yourself</b><span className="muted">On paper</span></p>
-              <div className="seg" role="group" aria-label="For how much">{AMOUNTS.map((a) => <button key={a} type="button" className={usdIn === a ? 'on' : ''} aria-pressed={usdIn === a} onClick={() => setUsdIn(a)}>${a}</button>)}</div>
-              <div className="seg" role="group" aria-label="Leverage">{LEVERAGES.map((a) => <button key={a} type="button" className={lev === a ? 'on' : ''} aria-pressed={lev === a} onClick={() => setLev(a)}>{a}x</button>)}</div>
+              <div ref={slides} className="seg" role="group" aria-label="For how much">{AMOUNTS.map((a) => <button key={a} type="button" className={usdIn === a ? 'on' : ''} aria-pressed={usdIn === a} onClick={() => setUsdIn(a)}>${a}</button>)}</div>
+              <div ref={slides} className="seg" role="group" aria-label="Leverage">{LEVERAGES.map((a) => <button key={a} type="button" className={lev === a ? 'on' : ''} aria-pressed={lev === a} onClick={() => setLev(a)}>{a}x</button>)}</div>
               <div className="bt-do"><button type="button" className="btn" disabled={busy || bad} onClick={() => buy(coin, 1)}>Buy</button><button type="button" className="btn" disabled={busy || bad} onClick={() => buy(coin, -1)}>Go short</button></div>
               <small>A ${size} trade{size < wish && ', all that still fits'}. The stop is {percent((5 * c.atr) / px).replace('+', '')} away, set for you, and would lose about {usd.format(size * ((5 * c.atr) / px + 0.0011))}. You close it.{lev > 1 && ' If too little of your money is left, all your trades are liquidated.'}</small>
             </div>}
