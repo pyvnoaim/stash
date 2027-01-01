@@ -53,7 +53,7 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   while you drag, when you are well over them, and go back once you have passed; a flick past them moves nothing. A card never put anywhere goes to the first free place in three columns.
   "Tidy up" (only when something is out of that order) puts all back, without Undo. Dropped on a folder in the sidebar, a card's note moves there.
   Drag the ground or scroll to move the canvas (it glides, gives a little at the end and springs back; some of the cards always stay in sight), pinch or the buttons at the foot to zoom, the number between them to see everything.
-  Out only until everything shows. If no card is in sight, "Back to your cards" appears. The dots run up behind the title; cards fade out under it. Another folder's canvas comes in as one piece, from the side its row is on.
+  Out only until everything shows. If no card is in sight, "Back to your cards" appears. The dots run up behind the title; cards fade out under it. A canvas opens the same way every time, from another folder or another page: its cards lie a little closer together and spread to their places, those in the middle first, while the last canvas draws in and fades; the dots and buttons stand still.
   A folder with only folders in it offers those. Places are kept on the folder (`board`) and sync; the Inbox's, and how far you moved and zoomed, stay on the device. While anything moves React draws nothing: one `transform` a frame.
 - **Rail**: closing the sidebar (`⌘\`) lets the page slide over it and leaves a strip of icons as wide as the top bar is high (52px): New,
   Inbox, Folders and Tags on top (the last two open a menu beside their icon; Folders lists the notes too), with a number on Due, red once something is late.
@@ -168,5 +168,5 @@ Sentence case. Plain words for what happens ("Delete note", "Moved to Work"). Un
 
 ## Motion
 
-One curve (`--ease`). Hovers 240ms, another folder's canvas 280ms, the sidebar 300–420ms, toasts rise 300ms. A card growing into its page 360ms, one stepping aside 320ms, a point
+One curve (`--ease`). Hovers 240ms, a canvas opening 460ms (readable after 200), the sidebar 300–420ms, toasts rise 300ms. A card growing into its page 360ms, one stepping aside 320ms, a point
 finished 420ms. Everything respects `prefers-reduced-motion`.

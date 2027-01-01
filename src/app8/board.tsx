@@ -135,9 +135,8 @@ const keepLook = (key: string, v: Look | null) => {
   clearTimeout(lookTimer)
   lookTimer = window.setTimeout(() => { try { localStorage.setItem(LOOKS, JSON.stringify(looks)) } catch { /* private window */ } }, 400)
 }
-/** Which way the next canvas comes in: from where its folder is in the sidebar. */
-let way = 0
-const rowTop = (id: string | null) => document.querySelector(`.side [data-folder="${CSS.escape(id ?? '')}"]`)?.getBoundingClientRect().top ?? 0
+/** A picture of the canvas being left, which fades as the next one comes. */
+let left: HTMLElement | null = null
 
 type Grab = { sx: number, sy: number, px: number, py: number, moved: boolean, ptr: number } & (
   | { kind: 'pan', x: number, y: number }
@@ -474,26 +473,36 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
     addEventListener('stash:card', go)
     return () => removeEventListener('stash:card', go)
   }, [])
-  /* Another folder: the whole canvas slips away as the next one arrives, both the way you went in the sidebar. */
+  /* A canvas opens the same way every time, from another folder or another page: its cards lie a little closer together and spread to their places,
+     those in the middle first, as the last canvas draws in and fades. */
   useLayoutEffect(() => {
-    const w = world.current!, u = under.current!, h = host.current!
-    if (way && !calm()) {
-      w.animate([{ opacity: 0, translate: `0 ${32 * way}px` }, { opacity: 1, translate: '0 0' }], { duration: 280, delay: 50, easing: EASE, fill: 'backwards' })
-      h.querySelector('h1')!.animate([{ opacity: 0, translate: `0 ${8 * way}px` }, { opacity: 1, translate: '0 0' }], { duration: 280, easing: EASE })
+    const h = host.current!, u = under.current!, old = left
+    left = null
+    // opened by New: its card is typed into at once, and the canvas is still on its way to it
+    if (!calm() && !covered && !naming) {
+      const r = h.getBoundingClientRect(), mx = r.left + r.width / 2, my = r.top + r.height / 2, wait = old ? 40 : 0
+      const cards = [...u.querySelectorAll<HTMLElement>('.bd-in')].flatMap((e) => {
+        const c = e.getBoundingClientRect(), x = mx - c.left - c.width / 2, y = my - c.top - c.height / 2
+        return c.bottom > r.top && c.top < r.bottom && c.right > r.left && c.left < r.right ? [{ e, x, y, far: Math.hypot(x, y), k: c.width / e.offsetWidth }] : []
+      }).sort((a, b) => a.far - b.far)
+      cards.forEach(({ e, x, y, far, k }, i) => {
+        const pull = Math.min(0.07, 30 / (far || 1)) / k, delay = wait + Math.min(i * 22, 130)   // many cards take no longer than a few
+        e.animate([{ transform: `translate(${x * pull}px, ${y * pull}px) scale(0.97)` }, { transform: 'none' }], { duration: 460, delay, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'backwards' })
+        e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay, easing: 'ease-out', fill: 'backwards' })
+      })
+      h.querySelector('h1')!.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: wait, easing: EASE, fill: 'backwards' })
+      if (old) { h.append(old); old.animate([{}, { opacity: 0, transform: 'scale(0.985)' }], { duration: 120, easing: 'ease-out', fill: 'forwards' }).onfinish = () => old.remove() }
     }
-    way = 0
     return () => {
       const v = getState().view
       if (v.kind !== 'board' || v.folder === folder || calm()) return
-      way = rowTop(v.folder) < rowTop(folder) ? -1 : 1
-      const old = u.cloneNode(true) as HTMLElement, page = h.parentElement!
-      old.inert = true; old.classList.add('bd-old')
-      Object.assign(old.style, { left: h.offsetLeft + 'px', top: h.offsetTop + 'px', width: h.offsetWidth + 'px', height: h.offsetHeight + 'px' })
-      page.querySelectorAll('.bd-old').forEach((x) => x.remove())
-      page.append(old)
-      old.animate([{ opacity: 1, translate: '0 0' }, { opacity: 0, translate: `0 ${-20 * way}px` }], { duration: 130, easing: 'ease-in', fill: 'forwards' }).onfinish = () => old.remove()
+      left = u.cloneNode(true) as HTMLElement
+      left.inert = true; left.classList.add('bd-old')
+      // as far as they had come in, when the next click is quicker than they are
+      const now = u.querySelectorAll('.bd-in')
+      left.querySelectorAll<HTMLElement>('.bd-in').forEach((e, i) => { const c = getComputedStyle(now[i]); if (c.opacity !== '1') e.style.opacity = c.opacity })
     }
-  }, [folder])
+  }, [folder]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const name = folder ? doc.folders.find((f) => f.id === folder)?.name ?? '' : 'Inbox'
   return (
