@@ -9,21 +9,41 @@ import { flushSync } from 'react-dom'
 import { bound, depth, fit, GAP, HEAD, lay, push, snap, WIDE, zoom, type Box, type Dir, type Look, whole } from '../lib/board.ts'
 import { addLines, pointList, resolveDay, tasksIn } from '../lib/notes.ts'
 import { plain } from '../lib/format.ts'
-import { calm, EASE } from './motion.ts'
+import { calm, EASE, hung, turning } from './motion.ts'
 import { useToday } from './due.tsx'
 import { boardOf, bucket, byPlace, dayLabel, finishPoint, folderColor, getState, homeless, isTodo, live, move, movePoint, openIn, setBoard, setBody, setTitle, foldersIn, titleOf, type Note, type State } from './store.ts'
 
 
 /** From a card to its page and back: the one grows out of the other, and its title travels along. `from` and `to` give the box and the title. */
 type Pair = () => [Element | null | undefined, Element | null | undefined]
+let morphs = 0, shown: ReturnType<Pair> = [null, null]
 export function morph(from: Pair, change: () => void, to: Pair) {
   const a = from()
   if (!a[0] || !document.startViewTransition || calm()) { change(); return }
   const name = (p: ReturnType<Pair>, on: boolean) => p.forEach((e, i) => { if (e) (e as HTMLElement).style.viewTransitionName = on ? ['note', 'note-title'][i] : '' })
-  name(a, true)
-  let b: ReturnType<Pair> = [null, null]
-  const t = document.startViewTransition(() => { flushSync(change); name(a, false); b = to(); name(b, true) })
-  void t.finished.finally(() => name(b, false))
+  // one that is still running is cut short by this one, and its names and class are this one's now
+  name(shown, false)
+  name(a, true); shown = a
+  const html = document.documentElement, mine = ++morphs
+  html.classList.toggle('note-back', from === sheetOf)
+  const t = document.startViewTransition(() => {
+    turning.on = true; flushSync(change); turning.on = false
+    name(a, false)
+    if (mine !== morphs) return
+    shown = to(); name(shown, true)
+    // a finished note has no card to go back into: its page just fades
+    if (!shown[0]) html.classList.remove('note-back')
+  })
+  t.ready.catch(() => {})   // cut short by the next one
+  // meanwhile the browser gives every click to the page itself: a double-click on a folder still has to reach it, to rename it
+  const twice = (e: MouseEvent) => {
+    if (e.target !== html) return
+    t.skipTransition()
+    void t.finished.finally(() => document.elementFromPoint(e.clientX, e.clientY)?.closest('.side .nav')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+  }
+  html.addEventListener('dblclick', twice)
+  void t.finished.finally(() => html.removeEventListener('dblclick', twice))
+  void t.finished.finally(() => { if (mine === morphs) { name(shown, false); html.classList.remove('note-back') } })
 }
 export const cardOf: (id: string) => Pair = (id) => () => { const c = document.querySelector(`.board [data-card="${CSS.escape(id)}"]`); return [c?.querySelector('.bd-in'), c?.querySelector('.bd-t > span')] }
 export const sheetOf: Pair = () => [document.querySelector('.sheet.note'), document.querySelector('.sheet.note .title')]
@@ -144,7 +164,7 @@ type Grab = { sx: number, sy: number, px: number, py: number, moved: boolean, pt
 
 export interface BoardActions { open: (id: string) => void, menu: (id: string, x: number, y: number) => void, drag: (id: string | null) => void, add: (folder: string | null, made?: (id: string) => void) => void, folder: (id: string | null) => void, named: () => void }
 
-export const Board = memo(function Board({ doc, saved, folder, naming, under: covered, act }: { /** A note lies over it. */ under: boolean, /** The new card whose name is being typed. */ naming: string | null, doc: State['doc'], saved: ReturnType<typeof boardOf>, folder: string | null, act: BoardActions }) {
+export const Board = memo(function Board({ doc, saved, folder, naming, under: covered, open, act }: { /** A note lies over it. */ under: boolean, /** Which one: its card is away while it is a page. */ open?: string, /** The new card whose name is being typed. */ naming: string | null, doc: State['doc'], saved: ReturnType<typeof boardOf>, folder: string | null, act: BoardActions }) {
   const notes = useMemo(() => {
     const loose = homeless(doc)
     return live(doc).filter((n) => !n.done && (folder ? n.folder === folder : loose(n))).sort((a, b) => +(a.id === naming) - +(b.id === naming) || byPlace(a, b))   // a new one last, until it has its name
@@ -170,6 +190,7 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
     let dirs: Record<string, Dir> = {}, target: string | null | undefined, hot: Element | null = null
     let slot: { to: string | null, at: number } = { to: null, at: 0 }
     let opening = true
+    let hang = hung(0, 0), setT = 0
     const wrote = new Map<string, string>()
     const el = (id: string) => world.current?.querySelector<HTMLElement>(`[data-card="${CSS.escape(id)}"]`)
     const at = (id: string, x: number, y: number) => {
@@ -291,7 +312,7 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
       if (out === ghost.current!.hidden) { e.classList.toggle('out', out); now.current.act.drag(out ? m.id : null) }
       say(out ? titleOf(now.current.notes.find((n) => n.id === m.id)!) || 'Untitled' : null)
 
-      let drift = false
+      let drift = false, coming = false
       if (m.kind === 'card' && !out) {
         // at the edge of the window the canvas moves along under the card
         const E = 56, pull = (p: number, a: number, z: number) => (p < a + E ? Math.min(1, (a + E - p) / E) : p > z - E ? -Math.min(1, (p - z + E) / E) : 0)
@@ -304,7 +325,11 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
       }
       const raw = rawOf(m, me), wide = m.kind === 'size'
       if (wide) { raw.w = snap(raw, others, 8 / look.k, false, true).w; e.style.width = raw.w + 'px'; raw.h = e.offsetHeight }
-      else { const h = snap(raw, others, 8 / look.k); at(m.id, h.x, h.y) }
+      else {
+        coming = hang.to(raw.x, raw.y, performance.now() - vel.t < 60 ? vel.vx : 0)
+        at(m.id, hang.h.x, hang.h.y)
+        if (!calm()) e.querySelector<HTMLElement>('.bd-in')!.style.transform = hang.turn
+      }
 
       // cards make way as you go, once you are well over them, one move each; standing still settles it exactly
       const P = plan, still_ = performance.now() - vel.t > 70, slow = Math.hypot(vel.vx, vel.vy) < 1.3
@@ -318,7 +343,7 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
         plan = { raw, land, ids, live: !!live, to: r.to }
       }
       for (const o of others) { const q = out ? o : plan!.to.get(o.id) ?? o; at(o.id, q.x, q.y) }
-      if (drift) ask()
+      if (drift || coming) ask()
     }
     const ask = () => { frame ||= requestAnimationFrame(draw) }
 
@@ -349,7 +374,12 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
         ;(document.activeElement as HTMLElement | null)?.blur()
         host.current!.setPointerCapture(g.ptr)
         host.current!.classList.add('busy', g.kind)
-        if (g.kind === 'card' || g.kind === 'size') el(g.id)?.classList.add(g.kind === 'card' ? 'held' : 'sized')
+        if (g.kind === 'card' || g.kind === 'size') {
+          const e = el(g.id), b = boxes.find((a) => a.id === (g as { id: string }).id)
+          e?.classList.remove('set'); e?.classList.add(g.kind === 'card' ? 'held' : 'sized')
+          // it hangs from where it was taken
+          if (b && g.kind === 'card') { hang = hung(b.x, b.y); e!.querySelector<HTMLElement>('.bd-in')!.style.transformOrigin = `${g.ox}px ${g.oy}px` }
+        }
         plan = null; dirs = {}
       }
       const t = performance.now(), dt = vel.t ? Math.max(1, t - vel.t) : 16
@@ -363,7 +393,11 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
       const was = g
       g = null; plan = null
       host.current?.classList.remove('busy', 'pan', 'card', 'size', 'point')
-      if (was && 'id' in was) el(was.id)?.classList.remove('held', 'sized', 'out')
+      if (was && 'id' in was) {
+        const e = el(was.id)
+        e?.classList.remove('held', 'sized', 'out')
+        if (was.kind === 'card') e?.querySelector<HTMLElement>('.bd-in')?.style.removeProperty('transform')
+      }
       if (!ghost.current?.hidden && was?.kind === 'card') now.current.act.drag(null)
       hot?.classList.remove('drop'); hot = null
       if (ghost.current) ghost.current.hidden = true
@@ -398,7 +432,11 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
       if (m.kind === 'size') { const e = el(m.id)!; e.style.width = land.w + 'px'; land.h = e.offsetHeight }
       const { to: aside } = push(land, others, dirs)
       boxes = boxes.map((b) => (b.id === m.id ? land : aside.get(b.id) ?? b))
-      // written before it is stored, so the card glides from the hand to its place
+      // written before it is stored, so the card swings from the hand to its place
+      if (m.kind === 'card') {
+        world.current!.querySelector('.set')?.classList.remove('set'); el(m.id)?.classList.add('set')
+        clearTimeout(setT); setT = window.setTimeout(() => world.current?.querySelector('.set')?.classList.remove('set'), 500)
+      }
       for (const b of boxes) at(b.id, b.x, b.y)
       setBoard(folder, places())
     }
@@ -514,7 +552,7 @@ export const Board = memo(function Board({ doc, saved, folder, naming, under: co
           </article>
         ))}
         {notes.map((n) => (
-          <article key={n.id} className="bd-card" data-card={n.id} aria-label={titleOf(n) || 'Untitled'} onContextMenu={(e) => { e.preventDefault(); act.menu(n.id, e.clientX, e.clientY) }}>
+          <article key={n.id} className="bd-card" data-card={n.id} data-away={open === n.id || undefined} aria-label={titleOf(n) || 'Untitled'} onContextMenu={(e) => { e.preventDefault(); act.menu(n.id, e.clientX, e.clientY) }}>
             <Card n={n} today={today} named={naming === n.id ? act.named : undefined} gone={over?.from === n.id ? over.i : null} slot={over?.to === n.id ? over.at : null} />
           </article>
         ))}

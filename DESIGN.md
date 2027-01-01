@@ -43,13 +43,13 @@ Archivo for titles, calm motion. The code is `src/app8/`, styled with plain CSS 
   just has no number. A click on a folder opens its canvas beside the sidebar; no notes are listed here. The folder on screen is marked, also while a note of it is open. The + over the folders, a heading's + or a right-click beside the folders opens a field where the new folder will stand; nothing is made before it has a name.
   Enter makes it and asks for the next, Tab (or the button under the field) goes inside the folder above and ⇧Tab back out, so a group and what is in it are typed in one go; Esc, an empty Enter or a click elsewhere ends it.
   A folder's … (on hover; on a phone, on the open one) makes a note or a folder in it, renames, moves (to another heading, out of one, or into a new group named there), colours
-  or deletes it, and so does a right-click; a double-click renames. Drag a folder onto a heading to put it inside, or between two to order them (`sort.ts`): its name comes along beside the pointer, a line shows where it goes and how deep, the rest glides together once it is let go; Esc puts it back, and going into another folder has Undo. Drag a card or a search result
+  or deletes it, and so does a right-click; a double-click renames. Drag a folder onto a heading to put it inside, or between two to order them (`sort.ts`): its name hangs from where it was taken, the others make room where it would go, and a soft panel stands behind the whole group it would go into; let go, the name glides into the list. To the right is rather into a group, to the left out of it. Esc puts it back, and going into another folder has Undo. Drag a card or a search result
   onto a folder to move the note, a folder to reorder it. At the foot: Clipboard, Writing and Agents (Mac app), Bot
   (the owner), Subscriptions, Trash, Settings.
 - **Canvas** (`board.tsx`, where cards go in `src/lib/board.ts`): a folder is a dotted canvas with its notes as cards, `todo` and `ideas` first. The folders inside it are cards too, before the notes, a dot in the folder's colour, what is left to do, and the first five points of its `todo`, or else the open tasks in its other notes, or its notes' names. Opened again, a canvas on which everything fits is in the middle. A click goes to that folder's canvas. New (the button, ⌘N, a double-click on the ground) adds a card right there with the cursor in its title; Enter or a click elsewhere keeps it, and one without a title goes again. A card shows the note's
   first ten lines; a click makes it grow into the note, a popup over the dimmed canvas; the ✕, Esc or a click beside it shrinks it back into its place. A note opened from a search or a link lies over its own folder's canvas too. In a list the dot is the button: a click finishes the point (it fills, the line
   fades, the rest closes up; a checkbox is ticked instead), a drag takes it elsewhere in the list or into another one, its sub-points with it, both with Undo. "Add to todo" at the foot adds a line.
-  Cards are dragged by any other part, wider by their right edge. They always land in line with those around them, a full 24px apart, or on the dots; no lines are ever drawn. The others step aside once,
+  Cards are dragged by any other part, wider by their right edge. One in the hand comes after it with a little weight, leans up to 3.5° the way it goes, and swings once into its place (480ms). They always land in line with those around them, a full 24px apart, or on the dots; no lines are ever drawn. The others step aside once,
   while you drag, when you are well over them, and go back once you have passed; a flick past them moves nothing. A card never put anywhere goes to the first free place in three columns.
   "Tidy up" (only when something is out of that order) puts all back, without Undo. Dropped on a folder in the sidebar, a card's note moves there.
   Drag the ground or scroll to move the canvas (it glides, gives a little at the end and springs back; some of the cards always stay in sight), pinch or the buttons at the foot to zoom, the number between them to see everything.
@@ -168,7 +168,7 @@ Sentence case. Plain words for what happens ("Delete note", "Moved to Work"). Un
 
 ## Motion
 
-One curve (`--ease`). Hovers 240ms, a canvas opening 460ms (readable after 200), the sidebar 300–420ms, toasts 340ms. A card growing into its page 360ms, one stepping aside 320ms, a point
+One curve (`--ease`). Hovers 240ms, a canvas opening 460ms (readable after 200), the sidebar 300–420ms, toasts 340ms. A card growing into its page 360ms (its card is away meanwhile), the page going back into it 320ms as one solid box, one stepping aside 320ms, a point
 finished 420ms. Everything respects `prefers-reduced-motion`.
 
 The shared ones are in `motion.ts`. A menu grows out of the spot that was clicked (150ms) and fades at once. On another page what stands on the panels comes up 8px (300ms), the panels stay.

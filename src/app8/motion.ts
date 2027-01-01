@@ -12,10 +12,12 @@ export function fadeAway(el: HTMLElement, to: Keyframe, ms = 120, style: Partial
   ghost.inert = true; ghost.setAttribute('aria-hidden', 'true'); ghost.style.pointerEvents = 'none'
   for (const e of [ghost, ...ghost.querySelectorAll('[data-k], [data-folder], [id]')]) { e.removeAttribute('data-k'); e.removeAttribute('data-folder'); e.removeAttribute('id') }
   Object.assign(ghost.style, style)
+  const at = [...el.querySelectorAll('.scroll')].map((e) => e.scrollTop)
   queueMicrotask(() => {
     // still there: it was only looked at (StrictMode), not taken away
     if (el.isConnected || !home.isConnected) return
     home.append(ghost)
+    ghost.querySelectorAll('.scroll').forEach((e, i) => { e.scrollTop = at[i] })   // a copy starts at its top
     ghost.animate([{}, { opacity: 0, ...to }], { duration: ms, easing: 'ease-out', fill: 'forwards' }).onfinish = () => ghost.remove()
   })
 }
@@ -62,3 +64,27 @@ export const slides = (el: HTMLElement | null) => {
   look.observe(el, { subtree: true, attributeFilter: ['class'] })
   return () => look.disconnect()
 }
+
+/** What is in the hand, hanging from where it was taken: it comes after the hand on a stiff spring and leans the way that goes.
+ *  `to` moves it on by a frame (`vx`: how fast the hand goes sideways, px/ms) and says whether it is still on its way. */
+export function hung(x: number, y: number) {
+  const h = { x, y, vx: 0, vy: 0, lean: 0, up: 0, t: performance.now() }
+  return {
+    h,
+    to(tx: number, ty: number, vx: number) {
+      const t = performance.now(), dt = Math.min(32, t - h.t) / 1000
+      h.t = t
+      if (calm()) { h.x = tx; h.y = ty; return false }
+      for (let i = 0; i < 4; i++) {
+        h.vx += (900 * (tx - h.x) - 57 * h.vx) * dt / 4; h.vy += (900 * (ty - h.y) - 57 * h.vy) * dt / 4
+        h.x += h.vx * dt / 4; h.y += h.vy * dt / 4
+      }
+      const f = Math.min(1, dt * 11)
+      h.lean += (Math.max(-3.5, Math.min(3.5, vx * 3.2)) - h.lean) * f; h.up += (1 - h.up) * f
+      return Math.hypot(tx - h.x, ty - h.y) > 0.1 || Math.abs(h.lean) > 0.01 || h.up < 0.99
+    },
+    get turn() { return `rotate(${h.lean.toFixed(3)}deg) scale(${(1 + 0.03 * h.up).toFixed(4)})` },
+  }
+}
+/** A card is growing into its page or going back (board.tsx): what goes then does not fade by itself too. */
+export const turning = { on: false }

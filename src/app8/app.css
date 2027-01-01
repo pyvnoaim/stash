@@ -151,11 +151,13 @@ html:not(.mac) .app:not(.small) .top .brand { padding-left: 22px; }  /* over the
 @media (hover: none) { .row .add ~ .nav .n { opacity: 0.8; } }
 .nav.drop { background: color-mix(in oklab, var(--acc) 14%, transparent); color: var(--fg); box-shadow: inset 0 0 0 1px var(--acc); }
 
-/* a folder in the hand (sort.ts): its name on a label beside the pointer, its place kept faint */
-.side-ghost { position: fixed; z-index: 50; left: 0; top: 0; width: max-content; max-width: 220px; padding-right: 12px; background: var(--pop); color: var(--fg); box-shadow: var(--lift); pointer-events: none; will-change: transform; } .side-ghost.title { font-weight: 600; } .side-ghost .n { display: none; }
-.row.held > * { opacity: 0.3; } .row.held > .add { opacity: 0; } .sorting, .sorting * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; } .sorting .side .nav:not(.drop, .on) { background: transparent; } .sorting .row > .add { display: none; }
-.side-line { position: fixed; z-index: 49; left: 0; top: 0; height: 2px; border-radius: 1px; background: var(--acc); pointer-events: none; transition: transform 140ms var(--ease), width 140ms var(--ease), opacity 120ms; }
-.side-line::before { content: ''; position: absolute; left: -3px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--acc); }
+/* a folder in the hand (sort.ts): its name hangs where it was taken, the others make room */
+.side-ghost { position: fixed; z-index: 50; left: 0; top: 0; width: max-content; max-width: 220px; padding-right: 12px; background: var(--pop); color: var(--fg); box-shadow: var(--lift); pointer-events: none; will-change: transform; } .side-ghost.bold { font-weight: 600; } .side-ghost .n { display: none; }
+.row.held > * { opacity: 0 !important; transition: none !important; } .sorting, .sorting * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; } .sorting .side .nav:not(.drop, .on) { background: transparent; } .sorting .row > .add { display: none; }
+/* the group it would go into */
+.side > .side-group { position: absolute; z-index: -1; left: 0; top: 0; border-radius: 12px; background: var(--press); pointer-events: none; transition: transform 240ms var(--ease), height 240ms var(--ease), opacity 180ms; }
+.sorting .side { isolation: isolate; } .sorting .side .row { transition: transform 240ms var(--ease); }
+.side-ghost.lands { background: transparent; box-shadow: none; transition: background-color 220ms, box-shadow 220ms; }
 .add { position: absolute; z-index: 1; right: 6px; top: 5px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity 240ms var(--ease), background-color 240ms var(--ease); }
 .row:hover .add, .add:focus-visible { opacity: 1; }
 @media (hover: hover) { .add:hover { background: var(--hover); color: var(--fg); } }
@@ -832,10 +834,12 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 .bd-old { z-index: 1; } .bd-old * { pointer-events: none !important; }
 .bd-card { position: absolute; left: 0; top: 0; pointer-events: auto; }
 .board.ready .bd-card { transition: transform 320ms cubic-bezier(0.22, 0.8, 0.2, 1); }
+/* let go: it swings once into its place */
+.board.ready .bd-card.set { z-index: 2; transition: transform 480ms linear(0, 0.057, 0.189, 0.354, 0.519, 0.668, 0.792, 0.888, 0.957, 1.003, 1.03, 1.043, 1.046, 1.043, 1.037, 1.029, 1.022, 1.015, 1.009, 1.005, 1.002, 1, 0.999, 0.998, 1); }
 .board .bd-card:is(.held, .sized) { z-index: 2; transition: none; }
-.bd-card.held { will-change: transform; } .bd-card.out { opacity: 0; }
+.bd-card.held { will-change: transform; } .bd-card.out, .bd-card[data-away] { opacity: 0; }
 .bd-in { position: relative; padding: 15px 18px 14px; border-radius: 16px; background: var(--paper); box-shadow: var(--paper-edge); font-size: 14px; line-height: 22px; cursor: pointer; transition: transform 200ms var(--ease), box-shadow 200ms var(--ease); }
-.held .bd-in { transform: scale(1.02); box-shadow: var(--lift); cursor: grabbing; }
+.held .bd-in { transition: box-shadow 200ms var(--ease); box-shadow: var(--lift); cursor: grabbing; }
 .bd-t { display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; margin: 0 0 6px; padding: 0; border: 0; background: none; font-size: 15px; font-weight: 600; text-align: left; cursor: inherit; }
 .bd-t > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bd-f { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); } .bd-in p.one { display: block; white-space: nowrap; text-overflow: ellipsis; }
@@ -880,4 +884,10 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 ::view-transition-old(note), ::view-transition-new(note) { width: auto; height: auto; animation-duration: 240ms; }
 /* the page's title is as wide as the page: sized by its height, so the words grow and are not stretched */
 ::view-transition-old(note-title), ::view-transition-new(note-title) { width: auto; height: 100%; animation-duration: 240ms; }
+/* and back: one solid box all the way down, its page's text gone at once, the card's in it when it is about as small */
+.note-back::view-transition-group(note), .note-back::view-transition-group(note-title) { animation-duration: 320ms; }
+.note-back::view-transition-group(note) { background: var(--paper); box-shadow: var(--paper-edge); }
+.note-back::view-transition-old(note) { animation-duration: 90ms; }
+.note-back::view-transition-new(note) { animation-duration: 140ms; animation-delay: 90ms; animation-fill-mode: both; }
+.note-back::view-transition-old(note-title) { animation-duration: 120ms; }
 @media (prefers-reduced-motion: reduce) { .board .bd-card, .bd-in, .board.glide :is(.bd-world, .bd-dots) { transition: none; } }

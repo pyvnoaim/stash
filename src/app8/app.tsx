@@ -17,7 +17,7 @@ import { Mark } from './mark.tsx'
 import { DueSheet, useToday } from './due.tsx'
 import { SettingsSheet } from './settings.tsx'
 import { TrashSheet } from './trash.tsx'
-import { calm, EASE, fadeAway, useGlide } from './motion.ts'
+import { calm, EASE, fadeAway, turning, useGlide } from './motion.ts'
 import { Toasts } from './toast.tsx'
 import { appIcon, applyClip, clearClips, clipImage, copyClip, imageUrl, mac, onClips, pinClip, keepClip, leftClips, pasteClip, pasteTo, readClips, removeClip, removing, thumbUrl, type Clip } from './mac.ts'
 import { WritingSheet } from './writing.tsx'
@@ -125,6 +125,13 @@ function NewFolder({ d, above, into, set }: { d: Draft, /** the folder it would 
   )
 }
 
+/** A note over its canvas. Closed it goes back into its card (`morph`); gone any other way, to another folder or page, it fades, but not under what is being searched. */
+function Over({ close, children }: { close: () => void, children: React.ReactNode }) {
+  const el = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => { const e = el.current!; return () => { if (!turning.on && !getState().q) fadeAway(e, {}, 160) } }, [])
+  return <div ref={el} className="note-over" onMouseDown={(e) => { if (e.target === e.currentTarget) close() }}>{children}</div>
+}
+
 /** Which folders are headings, and what is left to do in each. */
 function tally(doc: State['doc'], notes: Note[]) {
   const heads = new Set(doc.folders.map((f) => f.parent)), left = new Map<string, number>()
@@ -213,7 +220,7 @@ function Sidebar({ s, off, dragging, act, cur, into }: { into: string | null, s:
           data-folder={r.folder ?? (r.key === 'inbox' ? '' : undefined)}
           className={'nav' + (r.on ? ' on' : '') + (r.head ? ' head' : '') + (droppable && over === r.key ? ' drop' : '')}
           data-child={r.folder && !r.top ? '1' : undefined}
-          onPointerDown={r.folder ? (e) => dragFolder(e, r.folder!, heads.has(r.folder!), (g) => placeFolder(r.folder!, g.target, g.at)) : undefined}
+          onPointerDown={r.folder ? (e) => dragFolder(e, r.folder!, (g) => placeFolder(r.folder!, g.target, g.at)) : undefined}
           style={{ paddingLeft: indent }}
           onClick={r.go} onDoubleClick={r.folder ? () => setEditing(r.folder!) : undefined}
           onDragOver={droppable ? (e) => { e.preventDefault(); setOver(r.key) } : undefined}
@@ -1037,7 +1044,8 @@ export default function App() {
   const rowAct = useMemo<RowActions>(() => ({
     add: (folder, made) => actRef.current.newNote(folder, '', made),
     open: (id) => actRef.current.openNote(id),
-    folder: (id) => actRef.current.goFolder(id),
+    // the folder whose canvas lies under the open note: the note is closed
+    folder: (id) => { if (closeRef.current && id === underRef.current) closeRef.current(); else actRef.current.goFolder(id) },
     // from the sidebar: the note's own folder becomes the place, so a title typed next is made there
     go: (id) => { const f = getState().doc.notes.find((n) => n.id === id)?.folder ?? null; actRef.current.goNote(id, f) },
     menu: (id, x, y) => { if (getState().view.kind !== 'board') select(id); actRef.current.setMenu({ id, x, y }) },
@@ -1081,6 +1089,8 @@ export default function App() {
   const board = s.view.kind === 'board' ? s.view.folder : onCanvas ? homeOf(cur!) : undefined
   const closeRef = useRef<(() => void) | null>(null)
   closeRef.current = onCanvas ? toCanvas : null
+  const underRef = useRef<string | null | undefined>(undefined)
+  underRef.current = board
   const del = (id: string) => { const to = onCanvas && cur?.id === id ? homeOf(cur) : undefined; remove(id); if (to !== undefined) goFolder(to) }
   const delRef = useRef(del)
   delRef.current = del
@@ -1198,8 +1208,8 @@ export default function App() {
         <Sidebar s={s} off={narrow ? !drawer : !s.ui.sidebar} dragging={dragging} act={rowAct} cur={cur?.id} into={into} />
         {!narrow && <Rail s={s} off={s.ui.sidebar} act={rowAct} into={into} />}
         <div ref={page} className={'page' + (s.ui.sidebar ? '' : ' narrow') + (reading && cur ? ' reading' : '')}><Broke key={board !== undefined && !narrow ? 'board' : v.kind}>
-          {board !== undefined && !narrow && <Board key={board ?? 'inbox'} doc={s.doc} saved={boardOf(s, board)} folder={board} naming={naming} under={onCanvas} act={canvas} />}
-          {onCanvas && <div className="note-over" onMouseDown={(e) => { if (e.target === e.currentTarget) toCanvas() }}>{sheet}</div>}
+          {board !== undefined && !narrow && <Board key={board ?? 'inbox'} doc={s.doc} saved={boardOf(s, board)} folder={board} naming={naming} under={onCanvas} open={onCanvas ? cur?.id : undefined} act={canvas} />}
+          {onCanvas && <Over close={toCanvas}>{sheet}</Over>}
           {v.kind === 'notes' && !onCanvas && (
             <>
               {/* the notes are in the sidebar now: the list is for a search, a tag, and a phone's one column */}
